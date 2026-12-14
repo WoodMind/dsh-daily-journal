@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "日报",
+    "description": "把一天的工作痕迹——会话、改动文件、Git 提交、待办——汇总成一份可读的日报,并写进 macOS 日历。左侧栏有独立页面,支持手动录入、指定目录读提交、导出 Markdown / Word / .ics,以及 Webhook / 企微 / 飞书推送。",
+    "detail": "docs/DETAIL.md"
+  }
+}

@@ -1,0 +1,1084 @@
+/**
+ * Daily report for DeepSeek Harness.
+ *
+ * One day of work — sessions, file changes, git commits, todos — folded into a
+ * readable report, stored in the plugin's own storage domain, exposed through a
+ * tool, a slash command, a Host-side daily timer and the right sidebar.
+ *
+ * Everything the report states is computed by `lib/collector.js`; a model may
+ * rewrite the prose, but it never invents the numbers.
+ *
+ * The daily run belongs to the Host, not to an agent: `lib/scheduler.js` arms
+ * one timer that builds the report and delivers it, so a report still arrives
+ * on a machine where nobody has a conversation open.
+ */
+import z from '@deepseek-ai/schemastery'
+import { defineTool } from '@deepseek-ai/dsh-tools'
+import { writeFile, mkdir } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
+
+import { openStore } from './lib/domain.js'
+import { collect } from './lib/collector.js'
+import { renderMarkdown } from './lib/render.js'
+import { pushTo } from './lib/push.js'
+import { renderDocx } from './lib/docx.js'
+import { PUSH_KINDS, labelOf, normaliseTarget, redactTarget } from './lib/targets.js'
+import { enabledRepos, normaliseRepo, repoLabel } from './lib/repos.js'
+import { entriesOf, hasEntries, normaliseEntry, entryKey } from './lib/entries.js'
+import { descriptionOf, renderIcs, summaryOf } from './lib/ics.js'
+import { writeCalendarEvent } from './lib/calendar.js'
+import { startDailyRunner } from './lib/scheduler.js'
+import { dayWindow, localDateKey, shiftDate, windowOf } from './lib/dates.js'
+
+/** Cordis plugin name. */
+export const name = 'daily-report'
+
+/** The services the plugin cannot work without. */
+export const inject = ['tools', 'sessionQuery', 'storageDomain']
+
+/** Plugin configuration. */
+export const Config = z.object({
+  scheduleEnabled: z.boolean().default(true),
+  scheduleTime: z.string().default('09:00'),
+  exportDir: z.string().default('daily-reports'),
+  maxSessions: z.number().default(40),
+  excludeCwd: z.array(z.string()).default([]),
+  pushEnabled: z.boolean().default(true),
+  /**
+   * Whether a built report also lands in Calendar.app.
+   *
+   * On by default: the report exists to be seen, and a report nobody opens is
+   * the same as no report. Nothing is written when the platform is not macOS.
+   */
+  calendarEnabled: z.boolean().default(true),
+  /** The calendar name written into the exported `.ics`. */
+  calendarName: z.string().default('DSH 日报'),
+  pushTargets: z
+    .array(
+      z.object({
+        kind: z.union(['webhook', 'wecom', 'feishu']).default('webhook'),
+        url: z.string().default(''),
+        token: z.string().default(''),
+        label: z.string().default(''),
+      }),
+    )
+    .default([]),
+})
+
+/** The title of the task older versions created; removed on sight. */
+const LEGACY_SCHEDULE_TITLE = 'DSH 日报'
+
+/**
+ * How long to wait after start before filling in a missing report.
+ *
+ * Long enough that the session store and the workspace index have settled, so
+ * the catch-up report sees the same data a manual build would.
+ */
+const CATCH_UP_DELAY_MS = 20_000
+
+/** Resolve the export directory for one report. */
+function exportDirOf(config, override) {
+  const target = typeof override === 'string' && override.length > 0 ? override : config.exportDir
+  return isAbsolute(target) ? target : resolve(join(homedir(), target))
+}
+
+/** Read a request body as JSON, with a size cap. */
+async function readJson(req) {
+  const chunks = []
+  let size = 0
+  for await (const chunk of req) {
+    size += chunk.length
+    if (size > 1 << 20) throw new Error('request body too large')
+    chunks.push(chunk)
+  }
+  if (size === 0) return {}
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'))
+}
+
+/** Write one JSON response. */
+function sendJson(res, status, value) {
+  const body = JSON.stringify(value)
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+  res.end(body)
+}
+
+/**
+ * Mount the daily-report plugin.
+ * @param {import('@deepseek-ai/cordis').Context} ctx - host context.
+ * @param {object} config - validated configuration.
+ */
+export async function apply(ctx, config) {
+  const lifetime = new AbortController()
+  const store = await openStore(ctx)
+  ctx.effect(() => () => store.close(), 'daily-report: domainClose')
+  ctx.effect(() => () => lifetime.abort(), 'daily-report: lifetime')
+
+  const logger = ctx.logger ?? console
+
+  /** Build (and store) one day's report. */
+  async function build(date, options = {}) {
+    const window = dayWindow(date)
+    const snapshot = await collect(
+      { sessionQuery: ctx.sessionQuery, subprocess: ctx.get('subprocess') ?? undefined },
+      window,
+      lifetime.signal,
+      {
+        maxSessions: config.maxSessions,
+        excludeCwd: config.excludeCwd,
+        repoDirs: enabledRepos(store.repos).map((repo) => repo.path),
+      },
+    )
+    // Hand-written lines are read fresh on every build: they are the person's
+    // own words about the day, and re-building must never drop them.
+    const entries = entriesOf(store.entries, date)
+    const markdown = options.markdown ?? renderMarkdown(snapshot, { includeStats: true, entries })
+    const previous = store.table.get(date)
+    const now = Date.now()
+    const record = {
+      date,
+      from: window.from,
+      to: window.to,
+      createdAt: previous?.createdAt ?? now,
+      updatedAt: now,
+      status: 'ready',
+      markdown,
+      snapshot,
+      stats: snapshot.stats,
+      sources: {
+        sessionIds: snapshot.sessions.map((session) => session.id),
+        repos: [...new Set(snapshot.commits.map((commit) => commit.repo))],
+      },
+      pushes: previous?.pushes ?? [],
+      entries: hasEntries(entries)
+        ? {
+            done: entries.done.map((entry) => entry.text),
+            doing: entries.doing.map((entry) => entry.text),
+            note: entries.note.map((entry) => entry.text),
+          }
+        : { done: [], doing: [], note: [] },
+      repos: snapshot.repos ?? [],
+    }
+    await store.table.put(date, record)
+    // The report belongs in the calendar, not in a folder. Doing it here rather
+    // than in each caller means the scheduled run, the catch-up, the tool, the
+    // web API and the panel button all land the same day in the same place.
+    // A failure is logged and ignored: the report itself is already stored, and
+    // no calendar problem is worth losing it over.
+    if (config.calendarEnabled) {
+      try {
+        const calendar = await putInCalendar(date)
+        if (!calendar.ok) logger.warn(`daily-report: could not write ${date} into Calendar: ${calendar.error ?? 'unknown error'}`)
+      } catch (error) {
+        logger.warn(`daily-report: could not write ${date} into Calendar: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+    return record
+  }
+
+  /** Read one stored report. */
+  function read(date) {
+    return store.table.get(date)
+  }
+
+  /** Every stored report, newest first, as metadata only. */
+  function list() {
+    const rows = []
+    for (const [key, value] of store.table.entries()) {
+      rows.push({
+        date: value.date ?? key,
+        status: value.status ?? 'ready',
+        updatedAt: value.updatedAt ?? 0,
+        stats: value.stats ?? {},
+      })
+    }
+    rows.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))
+    return rows
+  }
+
+  /**
+   * Write one report to disk.
+   * @param {string} date - the report's day.
+   * @param {string} [dir] - destination directory override.
+   * @param {'md'|'docx'} [format] - output format; Markdown when omitted.
+   * @returns {Promise<string>} the written path.
+   */
+  async function exportReport(date, dir, format) {
+    const record = read(date)
+    if (record === undefined) throw new Error(`no report for ${date}`)
+    const directory = exportDirOf(config, dir)
+    const extension = format === 'docx' ? 'docx' : 'md'
+    const file = join(directory, `${date}.${extension}`)
+    await mkdir(dirname(file), { recursive: true })
+    if (extension === 'docx') await writeFile(file, renderDocx(record.markdown))
+    else await writeFile(file, record.markdown, 'utf8')
+    return file
+  }
+
+  /**
+   * Seed the target table from configuration, once.
+   *
+   * Configuration is the bootstrap path — a profile written before the sidebar
+   * existed, or a deployment that wants the address pinned. Once seeded, the
+   * stored records win: the panel can then edit, disable or delete them without
+   * a config change undoing the edit on the next restart.
+   */
+  async function seedTargets() {
+    if (store.targets.size > 0) return
+    for (const entry of config.pushTargets ?? []) {
+      if (typeof entry?.url !== 'string' || entry.url.trim().length === 0) continue
+      try {
+        const record = normaliseTarget(entry)
+        await store.targets.put(record.id, record)
+      } catch (error) {
+        logger.warn(`daily-report: ignoring configured push target: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+  }
+
+  /** Every stored destination, secrets redacted. */
+  function listTargets() {
+    return [...store.targets.entries()]
+      .map(([, value]) => redactTarget(value))
+      .sort((a, b) => a.createdAt - b.createdAt)
+  }
+
+  /**
+   * Create or update one destination.
+   * @param {object} input - `{ id?, kind, url, token?, label?, enabled? }`.
+   * @returns {Promise<object>} the redacted record.
+   */
+  async function saveTarget(input) {
+    const previous = typeof input?.id === 'string' ? store.targets.get(input.id) : undefined
+    const record = normaliseTarget(input, previous)
+    await store.targets.put(record.id, record)
+    return redactTarget(record)
+  }
+
+  /**
+   * Remove one destination.
+   * @param {string} id - record id.
+   * @returns {Promise<boolean>} whether a record was removed.
+   */
+  async function removeTarget(id) {
+    if (store.targets.get(id) === undefined) return false
+    await store.targets.delete(id)
+    return true
+  }
+
+  // ------------------------------------------------------------ repositories ---
+
+  /** Every configured directory, with a display label. */
+  function listRepos() {
+    return [...store.repos.entries()]
+      .map(([, record]) => ({ ...record, display: repoLabel(record) }))
+      .sort((a, b) => a.createdAt - b.createdAt)
+  }
+
+  /**
+   * Create or update one directory.
+   * @param {object} input - `{ id?, path, label?, enabled? }`.
+   * @returns {Promise<object>} the stored record.
+   */
+  async function saveRepo(input) {
+    const previous = typeof input?.id === 'string' ? store.repos.get(input.id) : undefined
+    const record = normaliseRepo(input, previous)
+    await store.repos.put(record.id, record)
+    return { ...record, display: repoLabel(record) }
+  }
+
+  /**
+   * Remove one directory.
+   * @param {string} id - record id.
+   * @returns {Promise<boolean>} whether a record was removed.
+   */
+  async function removeRepo(id) {
+    if (store.repos.get(id) === undefined) return false
+    await store.repos.delete(id)
+    return true
+  }
+
+  /**
+   * Ask git about every configured directory, for the panel's "did it work" line.
+   *
+   * Deliberately a probe and not a report: it answers "is this a repository I
+   * can read" without collecting a day of commits, so the answer is immediate
+   * while the person is still typing the path.
+   * @returns {Promise<Array<{ path: string, ok: boolean, reason: string }>>}
+   */
+  async function checkRepos() {
+    const repos = listRepos()
+    const subprocess = ctx.get('subprocess')
+    if (subprocess === undefined) return repos.map((repo) => ({ path: repo.path, ok: false, reason: 'no-subprocess' }))
+    const { collectCommitsDetailed } = await import('./lib/git.js')
+    const result = await collectCommitsDetailed({ subprocess }, lifetime.signal, repos.map((repo) => repo.path), windowOf())
+    return repos.map((repo) => {
+      const status = result.repos.find((row) => row.path === repo.path)
+      return { path: repo.path, ok: status?.ok === true, reason: status?.reason ?? 'unknown' }
+    })
+  }
+
+  // ---------------------------------------------------------------- entries ---
+
+  /**
+   * One day's hand-written lines, flat and ordered.
+   * @param {string} date - `YYYY-MM-DD`.
+   * @returns {Array<object>}
+   */
+  function listEntries(date) {
+    const groups = entriesOf(store.entries, date)
+    return [...groups.done, ...groups.doing, ...groups.note]
+  }
+
+  /**
+   * Create or update one hand-written line.
+   *
+   * The report is re-rendered immediately so the stored Markdown and the panel
+   * never disagree about what the day contains.
+   * @param {object} input - `{ id?, date, kind?, text }`.
+   * @returns {Promise<object>} the stored record.
+   */
+  async function saveEntry(input) {
+    const date = String(input?.date ?? '')
+    const key = typeof input?.id === 'string' ? entryKey(date, input.id) : undefined
+    const previous = key === undefined ? undefined : store.entries.get(key)
+    const record = normaliseEntry({ ...input, date }, previous)
+    await store.entries.put(entryKey(record.date, record.id), record)
+    await reweave(record.date)
+    return record
+  }
+
+  /**
+   * Remove one hand-written line.
+   * @param {string} date - `YYYY-MM-DD`.
+   * @param {string} id - record id.
+   * @returns {Promise<boolean>} whether a record was removed.
+   */
+  async function removeEntry(date, id) {
+    const key = entryKey(date, id)
+    if (store.entries.get(key) === undefined) return false
+    await store.entries.delete(key)
+    await reweave(date)
+    return true
+  }
+
+  /**
+   * Re-render a stored report after its entries changed.
+   *
+   * The snapshot is already on the record, so this is a pure re-render: no
+   * session log is read and no git process runs. A day with no report yet is
+   * left alone — adding a note before the report exists should not create a
+   * half-empty one.
+   * @param {string} date - `YYYY-MM-DD`.
+   */
+  async function reweave(date) {
+    const record = read(date)
+    if (record === undefined) return
+    const markdown = renderMarkdown(record.snapshot ?? {}, { includeStats: true, entries: entriesOf(store.entries, date) })
+    await store.table.put(date, { ...record, markdown, updatedAt: Date.now() })
+  }
+
+  // --------------------------------------------------------------- calendar ---
+
+  /**
+   * Write one report as an `.ics` file, for readers other than Calendar.app.
+   * @param {string} date - the report's day.
+   * @param {string} [dir] - destination directory override.
+   * @returns {Promise<string>} the written path.
+   */
+  async function exportCalendar(date, dir) {
+    const record = read(date)
+    if (record === undefined) throw new Error(`no report for ${date}`)
+    const directory = exportDirOf(config, dir)
+    const file = join(directory, `${date}.ics`)
+    await mkdir(dirname(file), { recursive: true })
+    await writeFile(file, renderIcs(record, { prefix: config.calendarName, calendarName: config.calendarName }), 'utf8')
+    return file
+  }
+
+  /**
+   * Write one report into Calendar.app as an all-day event.
+   *
+   * The `.ics` export alone was the whole feature once, and it did not work: a
+   * file on disk is not an event until someone double-clicks it, and nobody
+   * does that every morning. This writes the event itself.
+   *
+   * @param {string} date - the report's day.
+   * @returns {Promise<{ ok: boolean, action?: string, error?: string }>}
+   */
+  async function putInCalendar(date) {
+    const record = read(date)
+    if (record === undefined) throw new Error(`no report for ${date}`)
+    return writeCalendarEvent(ctx.get('subprocess') ?? undefined, record, {
+      calendarName: config.calendarName,
+      prefix: config.calendarName,
+      summary: summaryOf(record, config.calendarName),
+      description: descriptionOf(record),
+      signal: lifetime.signal,
+    })
+  }
+
+  /**
+   * Put one report into Calendar.app, and leave an `.ics` beside it.
+   *
+   * The file is for readers other than Calendar — another machine, another app.
+   * Building a report only writes the event, because a folder filling up with
+   * one file per day is not what anyone asked for.
+   *
+   * @param {string} date - the report's day.
+   * @param {string} [dir] - destination directory override for the `.ics`.
+   * @returns {Promise<{ file: string, calendar: { ok: boolean, action?: string, error?: string } }>}
+   */
+  async function syncCalendar(date, dir) {
+    const file = await exportCalendar(date, dir)
+    const calendar = await putInCalendar(date)
+    if (!calendar.ok) {
+      logger.warn(`daily-report: could not write ${date} into Calendar: ${calendar.error ?? 'unknown error'}`)
+    }
+    return { file, calendar }
+  }
+
+  /** Deliver one report to every enabled destination. */
+  async function push(date) {
+    const record = read(date)
+    if (record === undefined) throw new Error(`no report for ${date}`)
+    const results = []
+    for (const [, target] of store.targets.entries()) {
+      if (target.enabled === false) continue
+      if (!PUSH_KINDS.includes(target.kind)) continue
+      const outcome = await pushTo(target, record, lifetime.signal)
+      results.push({ target: labelOf(target), ok: outcome.ok, at: Date.now(), error: outcome.error ?? '' })
+    }
+    if (results.length > 0) {
+      const updated = { ...record, pushes: [...(record.pushes ?? []), ...results], updatedAt: Date.now() }
+      await store.table.put(date, updated)
+    }
+    return results
+  }
+
+  /** The service the tool, the command and the Web API all share. */
+  const service = {
+    build,
+    read,
+    list,
+    exportReport,
+    exportCalendar,
+    putInCalendar,
+    syncCalendar,
+    push,
+    listTargets,
+    saveTarget,
+    removeTarget,
+    listRepos,
+    saveRepo,
+    removeRepo,
+    checkRepos,
+    listEntries,
+    saveEntry,
+    removeEntry,
+    config,
+  }
+  ctx.provide('dailyReport', service)
+
+  await seedTargets()
+
+  // ---------------------------------------------------------------- tools ---
+  ctx.inject(['tools'], (toolCtx) => {
+    toolCtx.effect(
+      () =>
+        toolCtx.tools.register(
+          defineTool({
+            name: 'daily_report',
+            description:
+              'Read or build the DSH daily report: a day of work folded from session logs, file changes, git commits and todos. ' +
+              'Actions: "build" collects and stores the report for a date (default yesterday), "read" returns the stored Markdown, ' +
+              '"list" lists stored dates, "export" writes the report into a directory as Markdown or Word, "export-ics" puts the ' +
+              'report into Calendar.app as an all-day event and leaves an .ics beside it, "push" delivers it to every enabled push target, "targets" lists them, "add-target" ' +
+              'and "remove-target" manage them, "repos"/"add-repo"/"remove-repo" manage the directories git history is read from, and ' +
+              '"entries"/"add-entry"/"remove-entry" manage lines the user dictated by hand. ' +
+              'Always prefer "build" over writing a report by hand: its numbers come from the session logs.',
+            parameters: {
+              action: {
+                type: 'string',
+                required: true,
+                enum: [
+                  'build',
+                  'read',
+                  'list',
+                  'export',
+                  'export-ics',
+                  'push',
+                  'targets',
+                  'add-target',
+                  'remove-target',
+                  'repos',
+                  'add-repo',
+                  'remove-repo',
+                  'entries',
+                  'add-entry',
+                  'remove-entry',
+                ],
+                description: 'What to do.',
+              },
+              date: {
+                type: 'string',
+                description: 'Target day as YYYY-MM-DD. Defaults to yesterday for "build" and today for the rest.',
+              },
+              dir: {
+                type: 'string',
+                description: 'For "export": destination directory. Absolute, or relative to the home directory.',
+              },
+              format: {
+                type: 'string',
+                enum: ['md', 'docx'],
+                description: 'For "export": output format. Defaults to "md".',
+              },
+              url: {
+                type: 'string',
+                description: 'For "add-target": the webhook address the report is POSTed to.',
+              },
+              kind: {
+                type: 'string',
+                enum: ['webhook', 'wecom', 'feishu'],
+                description: 'For "add-target": the body shape the destination expects. Defaults to "webhook".',
+              },
+              target: {
+                type: 'string',
+                description: 'For "remove-target": the id of the destination to delete.',
+              },
+              path: {
+                type: 'string',
+                description: 'For "add-repo": the directory to read git history from. "~" expands to the home directory.',
+              },
+              text: {
+                type: 'string',
+                description: 'For "add-entry": one hand-written line for the report, in the user\'s own words.',
+              },
+              entryKind: {
+                type: 'string',
+                enum: ['done', 'doing', 'note'],
+                description: 'For "add-entry": which section the line belongs to. Defaults to "done".',
+              },
+              entry: {
+                type: 'string',
+                description: 'For "remove-entry": the id of the line to delete.',
+              },
+            },
+            output: {
+              schema: {
+                type: 'object',
+                additionalProperties: false,
+                properties: {
+                  ok: { type: 'boolean' },
+                  action: { type: 'string' },
+                  date: { type: 'string' },
+                  message: { type: 'string' },
+                  markdown: { type: 'string' },
+                  file: { type: 'string' },
+                  error: { type: 'string' },
+                  calendar: {
+                    type: 'object',
+                    additionalProperties: false,
+                    properties: {
+                      ok: { type: 'boolean' },
+                      action: { type: 'string' },
+                      error: { type: 'string' },
+                    },
+                  },
+                  reports: {
+                    type: 'array',
+                    items: {
+                      type: 'object',
+                      additionalProperties: false,
+                      properties: {
+                        date: { type: 'string' },
+                        status: { type: 'string' },
+                        sessions: { type: 'number' },
+                        filesChanged: { type: 'number' },
+                        commits: { type: 'number' },
+                      },
+                    },
+                  },
+                  targets: {
+                    type: 'array',
+                    items: {
+                      type: 'object',
+                      additionalProperties: false,
+                      properties: {
+                        id: { type: 'string' },
+                        kind: { type: 'string' },
+                        label: { type: 'string' },
+                        url: { type: 'string' },
+                        token: { type: 'string' },
+                        enabled: { type: 'boolean' },
+                        createdAt: { type: 'number' },
+                        updatedAt: { type: 'number' },
+                      },
+                    },
+                  },
+                  repos: {
+                    type: 'array',
+                    items: {
+                      type: 'object',
+                      additionalProperties: false,
+                      properties: {
+                        id: { type: 'string' },
+                        path: { type: 'string' },
+                        label: { type: 'string' },
+                        display: { type: 'string' },
+                        enabled: { type: 'boolean' },
+                        createdAt: { type: 'number' },
+                        updatedAt: { type: 'number' },
+                      },
+                    },
+                  },
+                  entries: {
+                    type: 'array',
+                    items: {
+                      type: 'object',
+                      additionalProperties: false,
+                      properties: {
+                        id: { type: 'string' },
+                        date: { type: 'string' },
+                        kind: { type: 'string' },
+                        text: { type: 'string' },
+                        done: { type: 'boolean' },
+                        createdAt: { type: 'number' },
+                        updatedAt: { type: 'number' },
+                      },
+                    },
+                  },
+                },
+              },
+              render: (_args, value) => [{ type: 'text', text: value.message ?? '' }],
+            },
+            async execute(args) {
+              const action = args.action
+              const date = typeof args.date === 'string' && args.date.length > 0 ? args.date : defaultDateFor(action)
+              try {
+                if (action === 'build') {
+                  const record = await build(date)
+                  return {
+                    ok: true,
+                    action,
+                    date,
+                    markdown: record.markdown,
+                    message: `已生成 ${date} 的日报:${record.stats.sessions} 个会话、${record.stats.turns} 轮对话、${record.stats.filesChanged} 个文件、${record.stats.commits} 次提交。`,
+                  }
+                }
+                if (action === 'read') {
+                  const record = read(date)
+                  if (record === undefined) return { ok: false, action, date, error: `没有 ${date} 的日报`, message: `没有 ${date} 的日报,请先 build。` }
+                  return { ok: true, action, date, markdown: record.markdown, message: record.markdown }
+                }
+                if (action === 'list') {
+                  const rows = list()
+                  return {
+                    ok: true,
+                    action,
+                    reports: rows.map((row) => ({
+                      date: row.date,
+                      status: row.status,
+                      sessions: row.stats?.sessions ?? 0,
+                      filesChanged: row.stats?.filesChanged ?? 0,
+                      commits: row.stats?.commits ?? 0,
+                    })),
+                    message: rows.length === 0 ? '还没有任何日报。' : rows.map((row) => `${row.date} · ${row.stats?.sessions ?? 0} 个会话`).join('\n'),
+                  }
+                }
+                if (action === 'export') {
+                  const file = await exportReport(date, args.dir, args.format)
+                  return { ok: true, action, date, file, message: `已导出到 ${file}` }
+                }
+                if (action === 'export-ics') {
+                  const { file, calendar } = await syncCalendar(date, args.dir)
+                  const where = calendar.ok
+                    ? calendar.action === 'updated'
+                      ? `已更新日历事件(${config.calendarName})`
+                      : `已写入日历(${config.calendarName})`
+                    : `日历未写入:${calendar.error ?? '未知原因'}`
+                  return { ok: calendar.ok, action, date, file, calendar, message: `${where},文件已导出到 ${file}` }
+                }
+                if (action === 'repos') {
+                  const rows = listRepos()
+                  return {
+                    ok: true,
+                    action,
+                    repos: rows,
+                    message:
+                      rows.length === 0
+                        ? '还没有配置 git 目录。用 add-repo 指定一个目录。'
+                        : rows.map((row) => `${row.enabled ? '' : '(停用) '}${row.display} · ${row.path}`).join('\n'),
+                  }
+                }
+                if (action === 'add-repo') {
+                  const saved = await saveRepo({ path: args.path })
+                  return { ok: true, action, repos: listRepos(), message: `已添加 git 目录:${saved.display}(${saved.path})` }
+                }
+                if (action === 'remove-repo') {
+                  const removed = await removeRepo(String(args.target ?? ''))
+                  return {
+                    ok: removed,
+                    action,
+                    repos: listRepos(),
+                    message: removed ? '已删除该 git 目录。' : `没有 id 为 "${args.target ?? ''}" 的 git 目录。`,
+                  }
+                }
+                if (action === 'entries') {
+                  const rows = listEntries(date)
+                  return {
+                    ok: true,
+                    action,
+                    date,
+                    entries: rows,
+                    message: rows.length === 0 ? `${date} 还没有手动录入的内容。` : rows.map((row) => `[${row.kind}] ${row.text}`).join('\n'),
+                  }
+                }
+                if (action === 'add-entry') {
+                  const text = String(args.text ?? '').trim()
+                  if (text.length === 0) return { ok: false, action, date, error: 'text is empty', message: '手动录入的内容不能为空。' }
+                  const saved = await saveEntry({ date, kind: args.entryKind, text })
+                  return { ok: true, action, date, entries: listEntries(date), message: `已录入到 ${date} 的日报:${saved.text}` }
+                }
+                if (action === 'remove-entry') {
+                  const removed = await removeEntry(date, String(args.entry ?? ''))
+                  return {
+                    ok: removed,
+                    action,
+                    date,
+                    entries: listEntries(date),
+                    message: removed ? '已删除该条录入。' : `没有 id 为 "${args.entry ?? ''}" 的录入。`,
+                  }
+                }
+                if (action === 'targets') {
+                  const rows = listTargets()
+                  return {
+                    ok: true,
+                    action,
+                    targets: rows,
+                    message:
+                      rows.length === 0
+                        ? '还没有配置推送目标。'
+                        : rows
+                            .map((row) => `${row.enabled ? '' : '(停用) '}${row.label} · ${row.kind} · ${row.url}`)
+                            .join('\n'),
+                  }
+                }
+                if (action === 'add-target') {
+                  const saved = await saveTarget({ kind: args.kind, url: args.url })
+                  return { ok: true, action, targets: [saved], message: `已添加推送目标:${saved.label}(${saved.kind})` }
+                }
+                if (action === 'remove-target') {
+                  const removed = await removeTarget(String(args.target ?? ''))
+                  return {
+                    ok: removed,
+                    action,
+                    targets: listTargets(),
+                    message: removed ? '已删除该推送目标。' : `没有 id 为 "${args.target ?? ''}" 的推送目标。`,
+                  }
+                }
+                const results = await push(date)
+                const failed = results.filter((result) => !result.ok)
+                return {
+                  ok: failed.length === 0,
+                  action,
+                  date,
+                  message:
+                    results.length === 0
+                      ? '没有启用中的推送目标。'
+                      : results.map((result) => `${result.target}: ${result.ok ? '成功' : `失败(${result.error})`}`).join('\n'),
+                }
+              } catch (error) {
+                const message = error instanceof Error ? error.message : String(error)
+                return { ok: false, action, date, error: message, message: `日报操作失败:${message}` }
+              }
+            },
+          }),
+        ),
+      'daily-report: tool',
+    )
+  })
+
+  /** The date an action defaults to. */
+  function defaultDateFor(action) {
+    const today = windowOf()
+    if (action === 'build' || action === 'export-ics') return shiftDate(today.date, -1)
+    return today.date
+  }
+
+  // -------------------------------------------------------------- command ---
+  ctx.inject(['commands'], (commandCtx) => {
+    commandCtx.effect(
+      () =>
+        commandCtx.commands.register({
+          name: 'daily',
+          description: '生成或查看当日/指定日期的日报',
+          input: { hint: '[YYYY-MM-DD]' },
+          async handler({ rawInput }) {
+            const input = String(rawInput ?? '').trim()
+            const date = input.length > 0 ? input : shiftDate(localDateKey(Date.now()), -1)
+            try {
+              const record = await build(date)
+              return {
+                kind: 'success',
+                text: `已生成 ${date} 的日报。\n\n${record.markdown}`,
+              }
+            } catch (error) {
+              const message = error instanceof Error ? error.message : String(error)
+              return { kind: 'error', text: `生成 ${date} 的日报失败:${message}` }
+            }
+          },
+        }),
+      'daily-report: command',
+    )
+  })
+
+  // ---------------------------------------------------------- daily runner ---
+  //
+  // The Host builds and delivers the report itself. No conversation is opened
+  // and no model is asked to call a tool: a scheduled agent turn would do
+  // nothing whenever the model is unreachable, and the report is bookkeeping,
+  // not something that needs to be written by one.
+  if (config.scheduleEnabled) {
+    // The runner only fires while the app is open. A machine that was asleep at
+    // the scheduled minute would otherwise never get that day's report, so the
+    // startup path fills in yesterday whenever it is still missing.
+    ctx.effect(() => {
+      let disposed = false
+      const timer = setTimeout(() => {
+        if (disposed) return
+        const date = shiftDate(localDateKey(Date.now()), -1)
+        if (read(date) !== undefined) return
+        void (async () => {
+          try {
+            const record = await build(date)
+            if (!config.pushEnabled) return
+            await push(date)
+            logger.info?.(`daily-report: caught up ${date} (${record.stats.sessions} sessions)`)
+          } catch (error) {
+            logger.warn(`daily-report: could not catch up ${date}: ${error instanceof Error ? error.message : String(error)}`)
+          }
+        })()
+      }, CATCH_UP_DELAY_MS)
+      if (typeof timer?.unref === 'function') timer.unref()
+      return () => {
+        disposed = true
+        clearTimeout(timer)
+      }
+    }, 'daily-report: catch up')
+
+    ctx.effect(() => {
+      let stop
+      try {
+        stop = startDailyRunner({
+          time: config.scheduleTime,
+          logger,
+          run: async () => {
+            const date = shiftDate(localDateKey(Date.now()), -1)
+            const record = await build(date)
+            if (!config.pushEnabled) return
+            const results = await push(date)
+            if (results.length === 0) return
+            const failed = results.filter((result) => !result.ok)
+            if (failed.length > 0) {
+              logger.warn(`daily-report: ${date} delivered to ${results.length - failed.length}/${results.length} targets`)
+            }
+            logger.info?.(`daily-report: ${date} built (${record.stats.sessions} sessions) and pushed to ${results.length} targets`)
+          },
+        })
+      } catch (error) {
+        logger.warn(`daily-report: the daily runner could not start: ${error instanceof Error ? error.message : String(error)}`)
+      }
+      return () => stop?.()
+    }, 'daily-report: daily runner')
+  }
+
+  // -------------------------------------------------- legacy task cleanup ---
+  //
+  // Earlier versions created an agent-delivered schedule under this title. It
+  // would now fire an agent turn that duplicates the Host runner, so any task
+  // carrying that title is deleted once.
+  ctx.inject(['schedule'], (scheduleCtx) => {
+    scheduleCtx.effect(() => {
+      let disposed = false
+      const clean = async () => {
+        try {
+          const page = await scheduleCtx.schedule.list({ limit: 200 })
+          for (const task of page?.items ?? []) {
+            if (disposed) return
+            if (task.title !== LEGACY_SCHEDULE_TITLE) continue
+            await scheduleCtx.schedule.edit({ id: task.id, action: 'delete' })
+            logger.info?.(`daily-report: removed the legacy agent-delivered task "${task.title}"`)
+          }
+        } catch (error) {
+          logger.warn(`daily-report: could not clean up the legacy schedule: ${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
+      void clean()
+      return () => {
+        disposed = true
+      }
+    }, 'daily-report: legacy schedule')
+  })
+
+  // ------------------------------------------------------------- web API ----
+  ctx.inject(['webServer'], (webCtx) => {
+    webCtx.effect(
+      () =>
+        webCtx.webServer.register({
+          kind: 'prefix',
+          path: '/daily-report/api',
+          handler: async (req, res) => {
+            const rejection = webCtx.get('connection')?.requestRejection?.(req)
+            if (rejection !== undefined && rejection !== null) {
+              sendJson(res, 403, { ok: false, error: 'forbidden' })
+              return
+            }
+            const url = new URL(req.url ?? '/', 'http://dsh.internal')
+            const method = url.pathname.slice('/daily-report/api'.length).replace(/^\//, '')
+            try {
+              if (method === 'list' && req.method === 'GET') {
+                sendJson(res, 200, { ok: true, reports: list() })
+                return
+              }
+              if (method === 'config' && req.method === 'GET') {
+                // The panel has to be able to say when the next report is due.
+                // A reader who does not know there is a timer behind the panel
+                // has no way to tell "not built yet" from "will never be built",
+                // so the schedule travels with the panel.
+                sendJson(res, 200, {
+                  ok: true,
+                  config: {
+                    scheduleEnabled: config.scheduleEnabled,
+                    scheduleTime: config.scheduleTime,
+                    calendarEnabled: config.calendarEnabled,
+                    calendarName: config.calendarName,
+                    pushEnabled: config.pushEnabled,
+                    exportDir: config.exportDir,
+                  },
+                })
+                return
+              }
+              if (method === 'targets' && req.method === 'GET') {
+                sendJson(res, 200, { ok: true, targets: listTargets() })
+                return
+              }
+              if (method === 'repos' && req.method === 'GET') {
+                sendJson(res, 200, { ok: true, repos: listRepos() })
+                return
+              }
+              if (method === 'entries' && req.method === 'GET') {
+                const date = url.searchParams.get('date') ?? defaultDateFor('entries')
+                sendJson(res, 200, { ok: true, date, entries: listEntries(date) })
+                return
+              }
+              if (method === 'targets' && req.method === 'POST') {
+                const body = await readJson(req)
+                if (body.op === 'remove') {
+                  const removed = await removeTarget(String(body.id ?? ''))
+                  sendJson(res, removed ? 200 : 404, removed ? { ok: true, targets: listTargets() } : { ok: false, error: 'not found' })
+                  return
+                }
+                const saved = await saveTarget({
+                  id: typeof body.id === 'string' ? body.id : undefined,
+                  kind: body.kind,
+                  url: body.url,
+                  token: body.token,
+                  label: body.label,
+                  enabled: body.enabled,
+                })
+                sendJson(res, 200, { ok: true, target: saved, targets: listTargets() })
+                return
+              }
+              if (method === 'get' && req.method === 'GET') {
+                const date = url.searchParams.get('date') ?? ''
+                const record = read(date)
+                sendJson(res, record === undefined ? 404 : 200, record === undefined ? { ok: false, error: 'not found' } : { ok: true, report: record })
+                return
+              }
+              if (req.method !== 'POST') {
+                sendJson(res, 405, { ok: false, error: 'method not allowed' })
+                return
+              }
+              const body = await readJson(req)
+              if (method === 'build') {
+                const date = typeof body.date === 'string' && body.date.length > 0 ? body.date : defaultDateFor('build')
+                const record = await build(date)
+                sendJson(res, 200, { ok: true, report: record })
+                return
+              }
+              if (method === 'export') {
+                const date = typeof body.date === 'string' ? body.date : defaultDateFor('export')
+                let dir = typeof body.dir === 'string' ? body.dir : undefined
+                if (dir === undefined && typeof body.sessionId === 'string' && body.sessionId.length > 0) {
+                  try {
+                    const { session } = await ctx.sessionQuery.readSession(body.sessionId)
+                    if (typeof session?.cwd === 'string') dir = join(session.cwd, 'reports')
+                  } catch {
+                    // Fall back to the configured directory.
+                  }
+                }
+                const file = await exportReport(date, dir, body.format)
+                sendJson(res, 200, { ok: true, file })
+                return
+              }
+              if (method === 'repos') {
+                if (body.op === 'remove') {
+                  const removed = await removeRepo(String(body.id ?? ''))
+                  sendJson(res, removed ? 200 : 404, removed ? { ok: true, repos: listRepos() } : { ok: false, error: 'not found' })
+                  return
+                }
+                if (body.op === 'check') {
+                  sendJson(res, 200, { ok: true, status: await checkRepos() })
+                  return
+                }
+                const saved = await saveRepo({
+                  id: typeof body.id === 'string' ? body.id : undefined,
+                  path: body.path,
+                  label: body.label,
+                  enabled: body.enabled,
+                })
+                sendJson(res, 200, { ok: true, repo: saved, repos: listRepos() })
+                return
+              }
+              if (method === 'entries') {
+                if (body.op === 'remove') {
+                  const removed = await removeEntry(String(body.date ?? ''), String(body.id ?? ''))
+                  sendJson(res, removed ? 200 : 404, removed ? { ok: true, entries: listEntries(String(body.date ?? '')) } : { ok: false, error: 'not found' })
+                  return
+                }
+                const saved = await saveEntry({ date: body.date, kind: body.kind, text: body.text })
+                sendJson(res, 200, { ok: true, entry: saved, entries: listEntries(saved.date) })
+                return
+              }
+              if (method === 'ics') {
+                const date = typeof body.date === 'string' ? body.date : defaultDateFor('ics')
+                let dir = typeof body.dir === 'string' ? body.dir : undefined
+                if (dir === undefined && typeof body.sessionId === 'string' && body.sessionId.length > 0) {
+                  try {
+                    const { session } = await ctx.sessionQuery.readSession(body.sessionId)
+                    if (typeof session?.cwd === 'string') dir = join(session.cwd, 'reports')
+                  } catch {
+                    // Fall back to the configured directory.
+                  }
+                }
+                const { file, calendar } = await syncCalendar(date, dir)
+                sendJson(res, 200, { ok: calendar.ok, file, calendar })
+                return
+              }
+              if (method === 'push') {
+                const date = typeof body.date === 'string' ? body.date : defaultDateFor('push')
+                const results = await push(date)
+                sendJson(res, 200, { ok: results.every((result) => result.ok), results })
+                return
+              }
+              sendJson(res, 404, { ok: false, error: `unknown method "${method}"` })
+            } catch (error) {
+              sendJson(res, 500, { ok: false, error: error instanceof Error ? error.message : String(error) })
+            }
+          },
+        }),
+      'daily-report: web api',
+    )
+  })
+}

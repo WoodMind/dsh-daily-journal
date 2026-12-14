@@ -1,0 +1,250 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8" />
+<style>
+  :root {
+    /* Sampled from the running Host, not guessed: in the light theme the
+       "brand" colour is near-black, and the borders are translucent black
+       rather than fixed greys. A preview built on brighter values makes the
+       panel look better here than it does in the app. */
+    --dsw-alias-bg-base: #ffffff;
+    --dsw-alias-bg-layer-1: #f9fafb;
+    --dsw-alias-bg-layer-2: #ffffff;
+    --dsw-alias-bg-layer-3: #ffffff;
+    --dsw-alias-border-l1: rgba(0, 0, 0, .04);
+    --dsw-alias-border-l2: rgba(0, 0, 0, .1);
+    --dsw-alias-border-l3: rgba(0, 0, 0, .12);
+    --dsw-alias-border-l4: rgba(0, 0, 0, .16);
+    --dsw-alias-label-primary: #0f1115;
+    --dsw-alias-label-secondary: #61666b;
+    --dsw-alias-label-tertiary: #979da6;
+    --dsw-alias-label-primary-inverted: #ffffff;
+    --dsw-alias-brand-primary: #0f1115;
+    --dsw-alias-button-primary-fill: #0f1115;
+    --dsw-alias-button-primary-hover: #2c2c2e;
+    --dsw-alias-interactive-bg-hover: rgba(38, 49, 72, .06);
+    --dsw-alias-interactive-bg-active: rgba(38, 49, 72, .1);
+    --dsw-alias-state-error-primary: #d93a3a;
+    --dsw-alias-state-success-primary: #1f9d55;
+    --dsw-font-family: -apple-system, "PingFang SC", system-ui, sans-serif;
+    --dsw-font-mono: ui-monospace, "SF Mono", Menlo, monospace;
+    --dsw-font-m-14: 14px;
+    --dsw-font-xxs-12: 12px;
+    --dsw-font-xxxs-11: 11px;
+  }
+  html, body { margin: 0; }
+  body { background: #f2f2f4; font-family: var(--dsw-font-family); }
+  #host { display: flex; background: #fff; overflow: hidden; }
+  #metrics { font: 12px monospace; white-space: pre; padding: 8px; background: #111; color: #0f0; }
+</style>
+</head>
+<body>
+<div id="host"></div>
+<pre id="metrics"></pre>
+
+<script>
+let currentCell = null
+const pendingEffects = []
+function createElement(type, props, ...children) {
+  const flat = children.length === 0 ? undefined : children.length === 1 ? children[0] : children
+  return { type, props: { ...(props ?? {}), children: flat } }
+}
+const React = {
+  createElement,
+  useState(initial) {
+    const cell = currentCell
+    const i = cell.cursor++
+    if (!(i in cell.cells)) cell.cells[i] = typeof initial === 'function' ? initial() : initial
+    return [cell.cells[i], (next) => { cell.cells[i] = typeof next === 'function' ? next(cell.cells[i]) : next; schedule() }]
+  },
+  useCallback: (fn) => fn,
+  useMemo: (fn) => fn(),
+  useEffect(fn) { pendingEffects.push(fn) },
+}
+</script>
+
+<script>
+let bundle = null
+window.__ModuleLoader__ = { load: (spec) => { bundle = spec } }
+document.baseURI = 'dsh-app://app/'
+
+const fakeData = {
+  list: { ok: true, reports: [
+    { date: '2026-11-30', status: 'ready', stats: { sessions: 2, filesChanged: 24 } },
+    { date: '2026-11-29', status: 'ready', stats: { sessions: 11, filesChanged: 62 } },
+    { date: '2026-11-28', status: 'ready', stats: { sessions: 16, filesChanged: 11 } },
+  ] },
+  get: { ok: true, report: {
+    date: '2026-11-30',
+    stats: { sessions: 2, turns: 12, userMessages: 12, toolCalls: 1428, filesChanged: 24, commits: 3, todosDone: 4, todosOpen: 6 },
+    markdown: [
+      '# 日报 · 2026-11-30', '', '> 00:00 – 24:00 · 2 个会话 · 12 轮对话', '',
+      '## 今日完成', '',
+      '- 重写了日报面板：工具栏分组、正文按章节分卡片',
+      '- 提交 `4a1c9e2` 把定时生成从 agent 挪到 Host 内部定时器',
+      '- 完成待办：把推送地址存进 targets 表', '',
+      '## 进行中', '',
+      '- 进行中：核实 timer / 存储域版本迁移 / schedule 删除 API',
+      '- 待开始：端到端验证并更新文档', '',
+      '## 在做的事', '',
+      '- **插件** — 我想做一个日报的插件。帮我梳理下目标功能',
+      '  - 不要过于依赖agent。此外推送能力，推送的地址要可配置',
+      '- **中国大陆系** — 获取中国大陆的军事坦克所有型号及相关详细数据', '',
+      '## 改动文件', '',
+      '- **/Users/liyu/Desktop/插件/dsh-daily-report/lib**',
+      '  - `collector.js`（2 个会话改过）', '  - `render.js`', '  - `ics.js`',
+      '- **/Users/liyu/Desktop/插件/dsh-daily-report**', '  - `index.js`', '  - `client.js`', '',
+      '## 会话明细', '',
+      '| 会话 | 开始 | 提问 | 轮次 | 工具调用 |',
+      '| --- | --- | --- | --- | --- |',
+      '| 插件 | 21:45 | 6 | 6 | 772 |',
+      '| 中国大陆系 | 21:03 | 6 | 6 | 656 |', '',
+    ].join('\n'),
+  } },
+  targets: { ok: true, targets: [
+    { id: 't-aaa', kind: 'feishu', label: 'open.feishu.cn', enabled: true, url: '…/abc…456' },
+    { id: 't-bbb', kind: 'wecom', label: 'qyapi.weixin.qq.com', enabled: false, url: '…/send' },
+  ] },
+  repos: { ok: true, repos: [
+    { id: 'r-aaa', path: '/Users/liyu/Desktop/插件/dsh-daily-report', label: '日报插件', display: '~/Desktop/插件/dsh-daily-report', enabled: true },
+  ] },
+  entries: { ok: true, entries: [
+    { id: 'e-aaa', date: '2026-11-30', kind: 'done', text: '重写了日报面板，工具栏按用途分组' },
+    { id: 'e-bbb', date: '2026-11-30', kind: 'note', text: '明天补 .ics 的时区测试' },
+  ] },
+  config: { ok: true, config: { scheduleEnabled: true, scheduleTime: '09:00', calendarEnabled: true, calendarName: 'DSH 日报' } },
+}
+window.fetch = async (url) => {
+  const key = String(url).split('/').pop().split('?')[0]
+  return { ok: true, status: 200, text: async () => JSON.stringify(fakeData[key] ?? { ok: true }) }
+}
+
+let rootNode = null
+const slots = []
+let pending = false
+function schedule() {
+  if (pending) return
+  pending = true
+  setTimeout(() => { pending = false; paint() }, 0)
+}
+function renderTree(node, index) {
+  if (node === null || node === undefined || node === false || node === true) return document.createComment('')
+  if (Array.isArray(node)) {
+    const fragment = document.createDocumentFragment()
+    node.forEach((child, i) => fragment.appendChild(renderTree(child, index * 100 + i + 1)))
+    return fragment
+  }
+  if (typeof node === 'string' || typeof node === 'number') return document.createTextNode(String(node))
+  if (typeof node.type === 'function') {
+    const cell = slots[index] ?? (slots[index] = { cells: [], cursor: 0 })
+    cell.cursor = 0
+    const saved = currentCell
+    currentCell = cell
+    let out
+    try { out = node.type(node.props) } finally { currentCell = saved }
+    return renderTree(out, index)
+  }
+  const element = document.createElement(node.type)
+  const { children, style, ...rest } = node.props ?? {}
+  if (style) Object.assign(element.style, style)
+  for (const [key, value] of Object.entries(rest)) {
+    if (key === 'key' || value === undefined || value === null || value === false) continue
+    if (key.startsWith('on') && typeof value === 'function') element.addEventListener(key.slice(2).toLowerCase(), value)
+    // `className` is what the panel passes; the DOM calls the attribute
+    // `class`. Without this translation every class name lands on a
+    // meaningless attribute and the hover/focus rules never match.
+    else element.setAttribute(key === 'className' ? 'class' : key, value === true ? '' : value)
+  }
+  const kids = Array.isArray(children) ? children : children === undefined ? [] : [children]
+  kids.forEach((child, i) => element.appendChild(renderTree(child, index * 100 + i + 1)))
+  return element
+}
+function paint() {
+  pendingEffects.length = 0
+  const host = document.getElementById('host')
+  host.replaceChildren(renderTree(rootNode, 0))
+  const effects = pendingEffects.slice()
+  pendingEffects.length = 0
+  for (const fn of effects) fn()
+}
+</script>
+
+<script src="../../client.js"></script>
+<script>
+const registered = []
+const ctx = {
+  effect(fn) { fn() },
+  locale: { active: 'zh', register: () => () => {} },
+  slots: { inject: (_n, cb) => cb(), register: (spec, component) => { registered.push({ spec, component }); return () => {} } },
+  inject: (_deps, cb) => cb({ get: () => ({ register: () => () => {} }) }),
+  get: (name) => (name === 'layout' ? { selectPanel: () => {} } : undefined),
+}
+const exported = bundle.factory((name) => { if (name === 'react') return React; throw new Error(name) })
+exported.apply(ctx)
+
+const params = new URLSearchParams(location.search)
+const width = Number(params.get('w') ?? 560)
+const height = Number(params.get('h') ?? 900)
+const mode = params.get('mode') ?? 'page'
+const host = document.getElementById('host')
+host.style.width = width + 'px'
+host.style.height = height + 'px'
+const slotName = mode === 'tab' ? 'sidebar.right.pane.tab' : 'main'
+const entry = registered.find((r) => r.spec.name === slotName)
+rootNode = React.createElement(entry.component, entry.spec.inject('session-123'))
+paint()
+
+const pane = params.get('pane')
+if (pane !== null) {
+  const target = [...document.querySelectorAll('button')].find((b) => b.textContent.startsWith(pane))
+  if (target) target.click()
+}
+
+setTimeout(() => {
+  const out = []
+  const rect = (el) => { const r = el.getBoundingClientRect(); return `${Math.round(r.width)}x${Math.round(r.height)}@${Math.round(r.left)},${Math.round(r.top)}` }
+  const hostRect = host.getBoundingClientRect()
+  out.push(`host ${Math.round(hostRect.width)}x${Math.round(hostRect.height)}`)
+
+  // overflow check: anything wider than its parent, or content clipped
+  const overflowing = []
+  for (const el of host.querySelectorAll('*')) {
+    const r = el.getBoundingClientRect()
+    if (r.width === 0 && r.height === 0) continue
+    if (r.right > hostRect.right + 1) overflowing.push(`${el.tagName.toLowerCase()}.${el.className || '-'} right=${Math.round(r.right)}`)
+    if (r.bottom > hostRect.bottom + 400) overflowing.push(`${el.tagName.toLowerCase()} bottom=${Math.round(r.bottom)}`)
+  }
+  out.push('overflow: ' + (overflowing.length === 0 ? 'none' : [...new Set(overflowing)].slice(0, 8).join(' | ')))
+
+  // toolbar rows
+  const buttons = [...host.querySelectorAll('button')]
+  const rows = new Map()
+  for (const b of buttons) {
+    const r = b.getBoundingClientRect()
+    const key = Math.round(r.top)
+    rows.set(key, (rows.get(key) ?? []).concat(`${b.textContent}(${Math.round(r.width)})`))
+  }
+  for (const [top, list] of [...rows.entries()].sort((a, b) => a[0] - b[0])) out.push(`row y=${top}: ${list.join(' ')}`)
+
+  // selects
+  for (const s of host.querySelectorAll('select')) out.push(`select ${rect(s)} value=${s.value}`)
+
+  // cards and their titles
+  for (const s of host.querySelectorAll('section')) {
+    const title = s.querySelector('div')
+    out.push(`card ${rect(s)} title="${title ? title.textContent.slice(0, 14) : ''}"`)
+  }
+  const table = host.querySelector('table')
+  if (table) out.push(`table ${rect(table)} rows=${table.querySelectorAll('tr').length}`)
+
+  // the scroll container: is the body actually scrollable, i.e. taller than the box?
+  const scroller = [...host.querySelectorAll('div')].find((d) => d.style.overflow === 'auto' || getComputedStyle(d).overflowY === 'auto')
+  if (scroller) out.push(`scroller ${rect(scroller)} scrollH=${scroller.scrollHeight} clientH=${scroller.clientHeight}`)
+
+  document.getElementById('metrics').textContent = out.join('\n')
+  document.title = 'ready'
+}, 400)
+</script>
+</body>
+</html>

@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Daily Report",
+    "description": "Fold a day of work — sessions, file changes, git commits, todos — into one readable report, and put it in macOS Calendar. Left-sidebar page, hand-written entries, commits from directories you name, Markdown / Word / .ics export, and webhook / WeCom / Feishu push.",
+    "detail": "docs/DETAIL.md"
+  }
+}
