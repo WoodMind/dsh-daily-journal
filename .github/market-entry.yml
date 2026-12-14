@@ -1,0 +1,10 @@
+# Submission for https://github.com/awesome-dsh-plugin/awesome-dsh-plugin
+# Copy this file to data/plugins/WoodMind__dsh-daily-journal.yml in a fork,
+# then open a PR. Gates: repo at least 1 day old, topic "dsh-plugin" on the
+# repo, dsh.bundle declared (it is), description checked against the code.
+url: https://github.com/WoodMind/dsh-daily-journal
+name: WoodMind/dsh-daily-journal
+category: session
+description:
+  en: 'Folds one day of DSH work into a single Markdown report, shown in a right-sidebar tab: sessions, turns, questions, tool calls, the files each session touched, and git commits. Exports Word or Markdown, writes an all-day Calendar event, pushes to WeCom, Feishu or any webhook, and can build itself on a daily schedule.'
+  zh: '把一天的工作折成一份 Markdown 日报，右侧栏直接看：会话、轮次、提问、工具调用、每个会话改过哪些文件、git 提交。可导出 Word 或 Markdown、写进日历全天事件、推送到企业微信/飞书/任意 webhook，也能按天定时自动生成。'
