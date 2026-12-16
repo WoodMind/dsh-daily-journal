@@ -92,6 +92,19 @@ check('dedupes repeated directories', gathered.repos.length, 2)
 check('reads the work tree once per repo', gathered.repos[0].ok, true)
 check('sorts commits by time', gathered.commits.length, 1)
 
+// A repository root and one of its subdirectories report the same commits.
+// Both were read and every commit was listed twice under two repo names.
+const nested = await collectCommitsDetailed(
+  { subprocess: fakeSubprocess({ stdout: logLine('abc', '2026-12-01T10:00:00+08:00', 'one') }) },
+  undefined,
+  ['/repo', '/repo/sub'],
+  window,
+)
+check('a repo root and its subdirectory count a shared commit once', nested.commits.length, 1)
+check('the shared commit belongs to the ancestor repository', nested.commits[0].repo, '/repo')
+check('the subdirectory reports no duplicate count', nested.repos.find((row) => row.path === '/repo/sub').count, 0)
+check('the root repository keeps the count', nested.repos.find((row) => row.path === '/repo').count, 1)
+
 const notATree = await collectCommitsDetailed(
   { subprocess: fakeSubprocess({ isWorkTree: false }) },
   undefined,

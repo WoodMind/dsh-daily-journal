@@ -82,6 +82,21 @@ function createElement(type, props, ...children) {
   return { type, props: { ...(props ?? {}), children: flat } }
 }
 
+function sameDeps(a, b) {
+  if (a === undefined || b === undefined) return false
+  if (a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) if (!Object.is(a[i], b[i])) return false
+  return true
+}
+function memoCell(fn, deps) {
+  const cell = currentCell
+  const i = cell.cursor++
+  const prev = cell.cells[i]
+  if (prev && sameDeps(prev.deps, deps)) return prev.value
+  cell.cells[i] = { deps, value: fn }
+  return fn
+}
+
 const React = {
   createElement,
   useState(initial) {
@@ -96,9 +111,24 @@ const React = {
       },
     ]
   },
-  useCallback: (fn) => fn,
-  useMemo: (fn) => fn(),
-  useEffect(fn) {
+  useCallback(fn, deps) {
+    return memoCell(fn, deps)
+  },
+  useMemo(fn, deps) {
+    const cell = currentCell
+    const i = cell.cursor++
+    const prev = cell.cells[i]
+    if (prev && sameDeps(prev.deps, deps)) return prev.value
+    const value = fn()
+    cell.cells[i] = { deps, value }
+    return value
+  },
+  useEffect(fn, deps) {
+    const cell = currentCell
+    const i = cell.cursor++
+    const prev = cell.cells[i]
+    if (prev && sameDeps(prev.deps, deps)) return
+    cell.cells[i] = { deps }
     pendingEffects.push(fn)
   },
 }
@@ -125,7 +155,7 @@ const fakeData = {
       '',
       '## 总结',
       '',
-      '- **工作**：2 个会话 · 3 次提交 · 完成 1 项。重点：重写日报面板：工具栏分组、正文按章节分卡片、把定时生成从 agent 挪到 Host 内部定时器',
+      '- **工作**：2 个会话 · 3 次提交 · 完成 1 项。重点：重写日报面板：工具栏分组、正文按章节分卡片 ｜ 把定时生成从 agent 挪到 Host 内部定时器',
       '- **学习**：今天没有记录。',
       '- **个人研究**：1 个会话。重点：拆分 collector 的重试逻辑',
       '',
@@ -139,8 +169,12 @@ const fakeData = {
       '',
       '### 进行中',
       '',
-      '- 进行中：核实 timer / 存储域版本迁移 / schedule 删除 API',
-      '- 待开始：端到端验证并更新文档',
+      '- 核实 timer / 存储域版本迁移 / schedule 删除 API',
+      '',
+      '### 待开始',
+      '',
+      '- 端到端验证并更新文档',
+      '- 补一条回滚说明',
       '',
       '### 在做',
       '',
@@ -169,11 +203,28 @@ const fakeData = {
   config: { ok: true, config: { scheduleEnabled: true, scheduleTime: '09:00', calendarEnabled: true, calendarName: 'DSH 日报' } },
 }
 
+// The preview is opened on a different day than the sample report was
+// written, so anchor the demo dates to today: one ready report on yesterday.
+{
+  const fmt = (t) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` }
+  const today = fmt(Date.now()), yday = fmt(Date.now() - 86400000), dby = fmt(Date.now() - 2 * 86400000)
+  const demoStats = { sessions: 2, turns: 12, userMessages: 12, toolCalls: 1428, filesChanged: 24, commits: 3, todosDone: 4, todosOpen: 6 }
+  fakeData.list = { ok: true, reports: [{ date: yday, status: 'ready', stats: demoStats }, { date: dby, status: 'ready' }] }
+  fakeData.get.report.date = yday
+  fakeData.get.report.from = '00:00'
+  fakeData.get.report.to = '24:00'
+  fakeData.get.report.updatedAt = new Date().toISOString()
+  fakeData.entries.entries.forEach((e) => { e.date = yday })
+  window.__fakeDates = { today, yday, dby }
+}
+
+let failOnce = new URLSearchParams(location.search).get('fail') === '1'
 window.fetch = async (url) => {
   const key = String(url).split('/').pop().split('?')[0]
   // `?fail=1` makes the first load fail, which is the only way to look at the
   // error banner — it is the one line in the panel nobody sees while testing.
-  if (key === 'list' && new URLSearchParams(location.search).get('fail') === '1') {
+  if (key === 'list' && failOnce) {
+    failOnce = false
     return { ok: false, status: 403, text: async () => JSON.stringify({ ok: false, error: 'forbidden' }) }
   }
   // `?none=1` renders the panel with no reports at all, which is the only way
@@ -183,6 +234,18 @@ window.fetch = async (url) => {
   }
   if (key === 'get' && new URLSearchParams(location.search).get('none') === '1') {
     return { ok: false, status: 404, text: async () => JSON.stringify({ ok: false, error: 'not found' }) }
+  }
+  const wanted = new URL(String(url), location.href).searchParams.get('date')
+  // A day only has a report if `list` said so. Answering every date with the
+  // one sample report made the panel show yesterday's stats under today's
+  // heading (visible in the failure state once the date falls back to today).
+  if (key === 'get') {
+    const known = (fakeData.list?.reports ?? []).some((row) => row.date === wanted)
+    if (!known) return { ok: false, status: 404, text: async () => JSON.stringify({ ok: false, error: 'not found' }) }
+    return { ok: true, status: 200, text: async () => JSON.stringify({ ...fakeData.get, report: { ...fakeData.get.report, date: wanted ?? fakeData.get.report.date } }) }
+  }
+  if (key === 'entries') {
+    return { ok: true, status: 200, text: async () => JSON.stringify({ ...fakeData.entries, entries: (fakeData.entries?.entries ?? []).filter((entry) => !wanted || entry.date === wanted) }) }
   }
   const body = fakeData[key] ?? { ok: true }
   return { ok: true, status: 200, text: async () => JSON.stringify(body) }
@@ -201,11 +264,21 @@ function schedule() {
   }, 0)
 }
 
-function renderTree(node, index) {
+const SVG_ATTRS = {
+  viewBox: 'viewBox',
+  strokeWidth: 'stroke-width',
+  strokeLinecap: 'stroke-linecap',
+  strokeLinejoin: 'stroke-linejoin',
+  fillRule: 'fill-rule',
+  clipRule: 'clip-rule',
+  strokeDasharray: 'stroke-dasharray',
+}
+
+function renderTree(node, index, inSvg = false) {
   if (node === null || node === undefined || node === false || node === true) return document.createComment('')
   if (Array.isArray(node)) {
     const fragment = document.createDocumentFragment()
-    node.forEach((child, i) => fragment.appendChild(renderTree(child, index * 100 + i + 1)))
+    node.forEach((child, i) => fragment.appendChild(renderTree(child, index * 100 + i + 1, inSvg)))
     return fragment
   }
   if (typeof node === 'string' || typeof node === 'number') return document.createTextNode(String(node))
@@ -220,9 +293,16 @@ function renderTree(node, index) {
     } finally {
       currentCell = saved
     }
-    return renderTree(out, index)
+    return renderTree(out, index, inSvg)
   }
-  const element = document.createElement(node.type)
+  // SVG elements live in a different namespace: `createElement` makes them
+  // HTMLUnknownElements, which never paint, and attributes such as viewBox or
+  // stroke-width would be lower-cased. The panel's icons are all SVG, so the
+  // preview has to create the whole subtree with createElementNS.
+  const svg = inSvg || node.type === 'svg'
+  const element = svg
+    ? document.createElementNS('http://www.w3.org/2000/svg', node.type)
+    : document.createElement(node.type)
   const { children, style, ...rest } = node.props ?? {}
   if (style) Object.assign(element.style, style)
   for (const [key, value] of Object.entries(rest)) {
@@ -231,10 +311,10 @@ function renderTree(node, index) {
     // `className` is what the panel passes; the DOM calls the attribute
     // `class`. Without this translation every class name lands on a
     // meaningless attribute and the hover/focus rules never match.
-    else element.setAttribute(key === 'className' ? 'class' : key, value === true ? '' : value)
+    else element.setAttribute(key === 'className' ? 'class' : (svg ? (SVG_ATTRS[key] ?? key) : key), value === true ? '' : value)
   }
   const kids = Array.isArray(children) ? children : children === undefined ? [] : [children]
-  kids.forEach((child, i) => element.appendChild(renderTree(child, index * 100 + i + 1)))
+  kids.forEach((child, i) => element.appendChild(renderTree(child, index * 100 + i + 1, svg)))
   // A select's value is a DOM property, not an attribute: it has to be set
   // after the options exist or the browser keeps showing the first one.
   if (element.tagName === 'SELECT' && rest.value !== undefined && rest.value !== null) element.value = String(rest.value)
@@ -286,14 +366,155 @@ rootNode = React.createElement(entry.component, entry.spec.inject('session-123')
 if (mode === 'narrow') document.getElementById('host').classList.add('narrow')
 paint()
 
-// Open one management pane when asked, so each can be screenshotted.
+// Open one management pane / form / inline confirm when asked, so each can be
+// screenshotted. `open` is 'form' (click the "＋ 添加…" button) or 'confirm'
+// (click the first 删除, which turns the row into its 确认删除 state).
 const openPane = params.get('pane')
-if (openPane !== null) {
+const openWhat = params.get('open')
+// `?today=1` lands on today while yesterday's report is ready, which is the
+// only way to see the "查看昨天" shortcut in the empty state.
+if (params.get('today') === '1') {
   setTimeout(() => {
-    const buttons = [...document.querySelectorAll('button')]
-    const target = buttons.find((b) => b.textContent.startsWith(openPane))
-    if (target) target.click()
+    const select = document.querySelector('select')
+    if (select !== null && window.__fakeDates !== undefined) {
+      select.value = window.__fakeDates.today
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    }
+  }, 400)
+}
+if (openPane !== null || openWhat !== null) {
+  const clickText = (text, exact) => {
+    const target = [...document.querySelectorAll('button')].find((b) => {
+      const label = b.textContent.trim()
+      return exact ? label === text : label.startsWith(text)
+    })
+    if (target) { target.click(); return true }
+    return false
+  }
+  setTimeout(() => {
+    // `open=retry` presses the error banner's 重试 button on the (read) view,
+    // so `?fail=1&open=retry` shows what the panel does once the list is back.
+    if (openPane === null) {
+      if (openWhat === 'retry') clickText('重试', true)
+      return
+    }
+    // Management now lives behind the top-level 管理 switch; click it first,
+    // then the pane tab once the repaint has landed.
+    clickText('管理')
+    clickText(openPane)
+    setTimeout(() => {
+      clickText(openPane)
+      setTimeout(() => {
+        if (openWhat === 'form') clickText('＋')
+        else if (openWhat === 'confirm') clickText('删除', true)
+      }, 120)
+    }, 200)
   }, 120)
+}
+
+// `?audit=1` appends a text report (sizes, overflow, contrast, tap targets) to
+// the page for headless `--dump-dom`; measure.html is the friendly entry point.
+if (params.get('audit') === '1') {
+  setTimeout(() => {
+    const host = document.getElementById('host')
+    const out = []
+    out.push(`host ${host.clientWidth}x${host.clientHeight} · viewport ${window.innerWidth} · document scrollW=${document.documentElement.scrollWidth} (artifact-free: should equal viewport)`)
+    const rect = (el) => el.getBoundingClientRect()
+    // Horizontal overflow: content wider than the host, or elements that
+    // scroll horizontally on their own.
+    const overflow = []
+    for (const el of host.querySelectorAll('*')) {
+      const r = rect(el)
+      if (r.width === 0 || r.height === 0) continue
+      if (r.right > rect(host).right + 1) overflow.push(`${el.tagName.toLowerCase()}.${el.className || '-'} right=${Math.round(r.right)}`)
+      if (el.scrollWidth > el.clientWidth + 1 && el.clientWidth > 0) overflow.push(`scroll ${el.tagName.toLowerCase()}.${el.className || '-'} ${el.scrollWidth}>${el.clientWidth}`)
+    }
+    out.push(`overflow: ${overflow.length === 0 ? 'none' : [...new Set(overflow)].slice(0, 12).join(' | ')}`)
+    // Parser
+    const parse = (c) => {
+      const m = /rgba?\(([^)]+)\)/.exec(c || '')
+      if (!m) return null
+      const p = m[1].split(/[,/ ]+/).filter(Boolean).map(Number)
+      return { r: p[0], g: p[1], b: p[2], a: p.length > 3 ? p[3] : 1 }
+    }
+    const over = (top, bottom) => {
+      if (!top) return bottom
+      if (!bottom) return top
+      const a = top.a + bottom.a * (1 - top.a)
+      if (a === 0) return { r: 0, g: 0, b: 0, a: 0 }
+      return {
+        r: (top.r * top.a + bottom.r * bottom.a * (1 - top.a)) / a,
+        g: (top.g * top.a + bottom.g * bottom.a * (1 - top.a)) / a,
+        b: (top.b * top.a + bottom.b * bottom.a * (1 - top.a)) / a,
+        a,
+      }
+    }
+    const lum = (c) => {
+      const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4) }
+      return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b)
+    }
+    const bgOf = (el) => {
+      let c = { r: 0, g: 0, b: 0, a: 0 }
+      const chain = []
+      for (let n = el; n; n = n.parentElement) chain.push(n)
+      for (let i = chain.length - 1; i >= 0; i--) c = over(parse(getComputedStyle(chain[i]).backgroundColor), c)
+      return c
+    }
+    const ratio = (a, b) => { const x = lum(a), y = lum(b); return ((Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)) }
+    // Low contrast text (direct text nodes only) — WCAG AA small text 4.5,
+    // large (>=18.66px bold / 24px) 3.0. Skip disabled buttons.
+    const low = []
+    for (const el of host.querySelectorAll('*')) {
+      if (el.closest('svg')) continue
+      const own = [...el.childNodes].filter((n) => n.nodeType === 3 && n.textContent.trim().length > 0).map((n) => n.textContent.trim()).join(' ')
+      if (!own) continue
+      const r = rect(el)
+      if (r.width === 0 || r.height === 0) continue
+      const cs = getComputedStyle(el)
+      if (parseFloat(cs.opacity) < 0.99 || el.closest('button:disabled') || cs.visibility === 'hidden') continue
+      const fg = parse(cs.color), bg = bgOf(el)
+      if (!fg || !bg) continue
+      const cr = ratio(fg, bg)
+      const size = parseFloat(cs.fontSize), weight = Number(cs.fontWeight) || 400
+      const need = (size >= 24 || (size >= 18.66 && weight >= 700)) ? 3 : 4.5
+      if (cr < need) low.push(`"${own.slice(0, 14)}" ${size}px/${weight} ${cr.toFixed(2)} < ${need} color=${cs.color} bg=rgb(${Math.round(bg.r)},${Math.round(bg.g)},${Math.round(bg.b)})`)
+    }
+    out.push(`low-contrast: ${low.length === 0 ? 'none' : low.join(' | ')}`)
+    // Tap targets under 32px in either dimension.
+    const small = []
+    for (const b of host.querySelectorAll('button, select, input')) {
+      const r = rect(b)
+      if (r.width === 0 || r.height === 0) continue
+      if (r.height < 32 || r.width < 32) small.push(`${b.tagName.toLowerCase()}"${b.textContent.trim().slice(0, 8) || b.getAttribute('aria-label') || ''}" ${Math.round(r.width)}x${Math.round(r.height)}`)
+    }
+    out.push(`tap<32: ${small.length === 0 ? 'none' : small.join(' | ')}`)
+    // Type scale actually in use.
+    const sizes = new Map()
+    for (const el of host.querySelectorAll('*')) {
+      if (el.closest('svg')) continue
+      const own = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim().length > 0)
+      if (!own) continue
+      const r = rect(el)
+      if (r.width === 0 || r.height === 0) continue
+      const cs = getComputedStyle(el)
+      const key = `${cs.fontSize}/${cs.fontWeight}/${cs.lineHeight}`
+      const row = sizes.get(key) ?? { n: 0, sample: '' }
+      row.n += 1
+      row.sample = row.sample || el.textContent.trim().slice(0, 12)
+      sizes.set(key, row)
+    }
+    out.push('type: ' + [...sizes.entries()].sort((a, b) => parseFloat(b[0]) - parseFloat(a[0])).map(([k, v]) => `${k} ×${v.n} (${v.sample})`).join(' | '))
+    // Key rects
+    for (const el of host.querySelectorAll('h2, select, main, [role="tablist"], [role="alert"], table')) {
+      const r = rect(el)
+      out.push(`${el.tagName.toLowerCase()}${el.getAttribute('role') ? `[role=${el.getAttribute('role')}]` : ''} ${Math.round(r.width)}x${Math.round(r.height)}@${Math.round(r.x)},${Math.round(r.y)}${el.tagName === 'SELECT' ? ` value="${el.value}" label="${(el.selectedOptions[0]?.textContent ?? '').trim()}"` : ''}${el.getAttribute('role') === 'alert' ? ` text="${el.textContent.trim().slice(0, 60)}"` : ''}`)
+    }
+    const pre = document.createElement('pre')
+    pre.id = 'metrics'
+    pre.style.cssText = 'display:block;box-sizing:border-box;margin:0;padding:12px 14px;background:#111;color:#0f0;font:11px/1.5 monospace;white-space:pre-wrap;overflow-wrap:anywhere;width:100%'
+    pre.textContent = out.join('\n')
+    document.body.appendChild(pre)
+  }, 900)
 }
 </script>
 </body>

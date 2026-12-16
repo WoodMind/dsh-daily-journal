@@ -148,7 +148,7 @@ ok(
 )
 ok(
   'the study line counts the finished todo and the manual note',
-  markdown.includes('- **学习**：完成 2 项。重点：手写一条学习笔记、读一章书'),
+  markdown.includes('- **学习**：完成 2 项。重点：手写一条学习笔记 ｜ 读一章书'),
 )
 ok(
   'the research line counts the open todo',
@@ -156,11 +156,46 @@ ok(
 )
 ok('the summary names highlights', markdown.includes('重点：拆分超长页面'))
 
+// A highlight is an outcome the reader may never open the tab to see, so a
+// long commit subject is written in full instead of being clipped mid-word.
+const longSubject =
+  'chore(security): nginx 安全加固（响应头/限流/TLS模板）+ 占位页裁决注释 + 改进计划文档'
+const longReport = renderMarkdown(
+  { ...snapshot, commits: [{ repo: '/Users/liyu/work/web/healthy-finances', hash: 'ccc3333', time: day + 3000, subject: longSubject }] },
+  { entries: {} },
+)
+const longSummary = longReport.split('## 总结')[1].split('\n## ')[0]
+ok('a highlight longer than 24 characters is shown in full', longSummary.includes(`重点：${longSubject}`))
+ok('the summary does not clip a highlight with an ellipsis', !longSummary.includes('…'))
+
+// A checklist item nobody has started is not work in progress: the summary
+// used to call both "进行中" and inflate the count of a busy-looking day.
+const mixedTodos = renderMarkdown(
+  {
+    ...snapshot,
+    commits: [{ repo: '/Users/liyu/work/web/healthy-finances', hash: 'ddd4444', time: day + 4000, subject: '修好对账表' }],
+    todos: [
+      { content: '正在改的页面', status: 'in_progress', cwd: '/Users/liyu/work/web/healthy-finances' },
+      { content: '还没开始的测试', status: 'pending', cwd: '/Users/liyu/work/web/healthy-finances' },
+      { content: '另一条待开始', status: 'pending', cwd: '/Users/liyu/work/web/healthy-finances' },
+    ],
+  },
+  { entries: {} },
+)
+ok(
+  'the summary counts in-progress todos separately from not-started ones',
+  mixedTodos.includes('- **工作**：1 个会话 · 1 次提交 · 进行中 1 项 · 待开始 2 项。'),
+)
+const mixedDoingBlock = mixedTodos.split('### 进行中')[1]?.split('### ')[0] ?? ''
+const mixedPendingBlock = mixedTodos.split('### 待开始')[1]?.split('### ')[0] ?? ''
+ok('a not-started todo is listed under its own 待开始 block', mixedPendingBlock.includes('- 还没开始的测试') && mixedPendingBlock.includes('- 另一条待开始'))
+ok('the 进行中 block only holds work actually underway', mixedDoingBlock.includes('- 正在改的页面') && !mixedDoingBlock.includes('还没开始的测试') && !mixedDoingBlock.includes('另一条待开始'))
+
 ok('the work section lists its commit under 完成', markdown.includes('- 提交 `aaa1111` 修好对账表'))
 ok('the work section lists its session under 在做', markdown.includes('- **healthy-finances** — 把对账表修好'))
 ok('the study section lists the manual note', markdown.includes('- 手写一条学习笔记'))
 ok('the research section has a note block', markdown.includes('### 备注') && markdown.includes('- 明天带伞'))
-ok('the research section lists the open todo', markdown.includes('- 进行中：打磨图表'))
+ok('the research section lists the open todo under 进行中', markdown.includes('### 进行中\n\n- 打磨图表'))
 
 ok('the old changed-files section is gone', !markdown.includes('## 改动文件'))
 ok('the old overview is gone', !markdown.includes('## 数据概览'))
@@ -235,6 +270,32 @@ const many = Array.from({ length: 25 }, (_, index) => ({
 const crowded = renderMarkdown({ ...snapshot, commits: many, sessions: [], todos: [] }, { entries: {} })
 ok('a crowded category says how many commits are left', crowded.includes('- …… 另有 5 次提交'))
 ok('it still lists the first twenty', crowded.includes('`c000019`') && !crowded.includes('`c000020`'))
+
+// A todo written by an older version has no cwd. It must not disappear from
+// the report just because the category lookup has nothing to match.
+const legacyGroups = categoryGroups(
+  { ...snapshot, sessions: [], commits: [], todos: [{ content: '旧版本的待办', status: 'pending' }] },
+  {},
+  [],
+)
+ok('a todo without a cwd falls back to work instead of being dropped', legacyGroups.get('work').todosOpen.length === 1)
+ok('a todo without a cwd is not moved into research', legacyGroups.get('research').todosOpen.length === 0)
+
+// A hand-written entry pasted with line breaks must stay one bullet. Otherwise
+// its second line is rendered as a stray paragraph outside the list.
+const pasted = renderMarkdown(
+  { ...snapshot, sessions: [], commits: [], todos: [] },
+  {
+    entries: {
+      done: [{ text: '第一行\n第二行', category: 'work' }],
+      doing: [{ text: '正在做\n第二段', category: 'work' }],
+      note: [{ text: '备注一行\n备注二行', category: 'work' }],
+    },
+  },
+)
+ok('a pasted multi-line done entry stays on one bullet', pasted.includes('- 第一行 第二行') && !pasted.includes('第一行\n第二行'))
+ok('a pasted multi-line in-progress entry stays on one bullet', pasted.includes('- 正在做 第二段') && !pasted.includes('正在做\n第二段'))
+ok('a pasted multi-line note stays on one bullet', pasted.includes('- 备注一行 备注二行') && !pasted.includes('备注一行\n备注二行'))
 
 console.log('')
 if (failures > 0) {

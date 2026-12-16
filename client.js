@@ -25,13 +25,12 @@ window.__ModuleLoader__.load({
       title: '日报',
       guideTitle: '日报',
       guideDesc: '把一天的工作痕迹汇总成可读的日报',
-      build: '生成',
-      buildYesterday: '昨天',
       buildYesterdayHint: '生成昨天的日报',
       export: '导出',
+      menuFormatMd: 'Markdown',
+      menuFormatDocx: 'Word',
       push: '推送',
       refresh: '刷新',
-      empty: '还没有任何日报。',
       loading: '加载中……',
       pickDate: '选择日期',
       today: '今天',
@@ -58,7 +57,7 @@ window.__ModuleLoader__.load({
       check: '检查',
       entries: '手动录入',
       entriesEmpty: '这一天还没有手动录入。',
-      entriesHint: '把工具记不下来的事写进来:会议结论、手工发现的 bug、决定不做的事。',
+      entriesHint: '把工具记不下来的事写进来：会议结论、手工发现的 bug、决定不做的事。',
       entryPlaceholder: '今天做了什么……',
       addEntry: '录入',
       kindDone: '完成',
@@ -91,6 +90,7 @@ window.__ModuleLoader__.load({
       refreshed: '已刷新',
       noReportHint: '这一天还没有日报',
       noReportShort: '未生成',
+      reportReadyShort: '已生成',
       dismiss: '关闭',
       updatedAt: '更新于',
       pushLine: '推送',
@@ -98,15 +98,16 @@ window.__ModuleLoader__.load({
       pushFailed: '失败',
       noPushTargets: '还没有推送地址。先在「推送地址」里加一个,再推送。',
       errNoReport: '这一天还没有日报,先生成再操作。',
-      errForbidden: '请求被拒绝:面板没有拿到会话凭据。刷新页面再试。',
+      errForbidden: '请求被拒绝：面板没有拿到会话凭据。刷新页面再试。',
       errNotFound: '找不到这一天的日报。',
       errNetwork: '连不上本机服务。请确认 DSH 还在运行。',
       errCalendar: '日历写入失败。通常是 macOS 缺少自动化权限:系统设置 → 隐私与安全性 → 自动化。',
       errNoCalendar: '只有 macOS 能写入日历。',
       errEmptyText: '内容不能为空。',
+      errTextTooLong: '一条录入最多 500 字，请拆成多条。',
       errGeneric: '操作失败',
       scheduleLine: '每天 {time} 自动生成昨天的日报',
-      scheduleOff: '自动生成已关闭,日报要手动点「生成」。',
+      scheduleOff: '自动生成已关闭，日报要手动点「生成」。',
       scheduleUnknown: '自动生成时间未知。',
       buildFor: '生成 {date}',
       buildForHint: '生成 {date} 的日报',
@@ -121,19 +122,55 @@ window.__ModuleLoader__.load({
       errPushRejected: '对方拒收了这份日报。',
       errNoSubprocess: '这个环境没有子进程权限,写不了日历。',
       errBadRecord: '日报数据有问题。',
+      read: '阅读',
+      manage: '管理',
+      other: '其他',
+      prevDay: '前一天',
+      nextDay: '后一天',
+      entryTextLabel: '做了什么',
+      kindLabel: '类型',
+      cancel: '取消',
+      repoPathLabel: '仓库目录',
+      webhookLabel: 'Webhook 地址',
+      targetKindLabel: '推送类型',
+      kindWebhook: 'Webhook',
+      kindWecom: '企业微信',
+      kindFeishu: '飞书',
+      confirmRemove: '删除这条？',
+      entryDateLabel: '录入到',
+      addEntryOpen: '＋ 添加录入',
+      entriesLoading: '手动录入加载中……',
+      addRepoOpen: '＋ 添加目录',
+      available: '可用',
+      addTargetOpen: '＋ 添加推送地址',
+      dateTitle: '{m}月{d}日',
+      todaySeal: '今',
+      regenerate: '重新生成此日日报',
+      buildYesterdayFor: '生成昨天 {date}',
+      viewYesterdayFor: '查看昨天 {date}',
+      viewYesterdayHint: '昨天已有日报，直接打开昨天的日报',
+      moreActions: '更多操作',
+      noEnabledTargets: '未配置启用的推送地址',
+      goAddTarget: '去管理添加',
+      retry: '重试',
+      summaryLabel: '摘要',
+      tabsLabel: '日报内容分类',
+      noCategoryItems: '这一天没有{c}记录。',
+      entriesPending: '已录入 {n} 条，生成时一并写入',
+      viewSwitch: '视图切换',
+      manageTabsLabel: '管理分区',
       errServer: '服务端出错了。',
     }
     const en = {
       title: 'Daily',
       guideTitle: 'Daily report',
       guideDesc: 'Fold a day of work into one readable report',
-      build: 'Build',
-      buildYesterday: 'Yesterday',
       buildYesterdayHint: "Build yesterday's report",
       export: 'Export',
+      menuFormatMd: 'Markdown',
+      menuFormatDocx: 'Word',
       push: 'Push',
       refresh: 'Refresh',
-      empty: 'No reports yet.',
       loading: 'Loading…',
       pickDate: 'Pick a date',
       today: 'Today',
@@ -193,6 +230,7 @@ window.__ModuleLoader__.load({
       refreshed: 'Refreshed',
       noReportHint: 'No report for this day yet',
       noReportShort: 'not built',
+      reportReadyShort: 'ready',
       dismiss: 'Dismiss',
       updatedAt: 'updated',
       pushLine: 'Push',
@@ -206,6 +244,7 @@ window.__ModuleLoader__.load({
       errCalendar: 'Calendar write failed. Usually macOS automation permission is missing: Settings → Privacy & Security → Automation.',
       errNoCalendar: 'Only macOS can be written to Calendar.',
       errEmptyText: 'The text cannot be empty.',
+      errTextTooLong: 'An entry can be at most 500 characters; split it into several entries.',
       errGeneric: 'Something went wrong',
       scheduleLine: 'Every day at {time} yesterday’s report is built automatically',
       scheduleOff: 'Automatic builds are off — build the report by hand.',
@@ -223,6 +262,43 @@ window.__ModuleLoader__.load({
       errPushRejected: 'The target rejected the report.',
       errNoSubprocess: 'This environment has no subprocess access, so Calendar cannot be written.',
       errBadRecord: 'The stored report is malformed.',
+      read: 'Read',
+      manage: 'Manage',
+      other: 'Other',
+      prevDay: 'Previous day',
+      nextDay: 'Next day',
+      entryTextLabel: 'What did you do?',
+      kindLabel: 'Type',
+      cancel: 'Cancel',
+      repoPathLabel: 'Repository directory',
+      webhookLabel: 'Webhook URL',
+      targetKindLabel: 'Target type',
+      kindWebhook: 'Webhook',
+      kindWecom: 'WeCom',
+      kindFeishu: 'Feishu',
+      confirmRemove: 'Delete this?',
+      entryDateLabel: 'Entries for',
+      addEntryOpen: '+ Add entry',
+      entriesLoading: 'Loading manual entries…',
+      addRepoOpen: '+ Add directory',
+      available: 'Available',
+      addTargetOpen: '+ Add push target',
+      dateTitle: '{m}/{d}',
+      todaySeal: 'Now',
+      regenerate: 'Regenerate this day’s report',
+      buildYesterdayFor: 'Build yesterday ({date})',
+      viewYesterdayFor: 'View yesterday ({date})',
+      viewYesterdayHint: 'Yesterday’s report is ready — open it',
+      moreActions: 'More actions',
+      noEnabledTargets: 'No enabled push target',
+      goAddTarget: 'Add in Manage',
+      retry: 'Retry',
+      summaryLabel: 'Summary',
+      tabsLabel: 'Report sections',
+      noCategoryItems: 'No {c} entries for this day.',
+      entriesPending: '{n} manual entries will be included when built',
+      viewSwitch: 'Switch view',
+      manageTabsLabel: 'Manage sections',
       errServer: 'The server failed.',
     }
 
@@ -397,6 +473,7 @@ window.__ModuleLoader__.load({
         return t('errCalendar')
       }
       if (lower.includes('text is empty')) return t('errEmptyText')
+      if (lower.includes('text is too long')) return t('errTextTooLong')
       if (lower.includes('request body too large')) return t('errTooLarge')
       if (lower.includes('method not allowed') || lower.startsWith('unknown method')) return t('errMethod')
       if (lower.includes('the subprocess capability is not available')) return t('errNoSubprocess')
@@ -543,11 +620,12 @@ window.__ModuleLoader__.load({
         const paragraph = []
         while (index < lines.length) {
           const current = lines[index].trim()
+          const startsTable = current.startsWith('|') && isTableSeparator(lines[index + 1] ?? '')
           if (
             current.length === 0 ||
-            current.startsWith('#') ||
+            /^#{1,3}\s+/.test(current) ||
             current.startsWith('> ') ||
-            current.startsWith('|') ||
+            startsTable ||
             /^[-*]\s+/.test(current) ||
             /^\d+\.\s+/.test(current)
           ) {
@@ -557,6 +635,15 @@ window.__ModuleLoader__.load({
           index += 1
         }
         if (paragraph.length > 0) blocks.push({ kind: 'paragraph', text: paragraph.join(' ') })
+        else {
+          // A line the narrow vocabulary does not know (`#### ...`, `#tag`,
+          // or a lone `|` cell without a separator) used to satisfy every
+          // break condition above without any branch consuming it: the
+          // paragraph stayed empty and the loop never advanced. Show such a
+          // line as plain text instead of hanging the whole panel.
+          blocks.push({ kind: 'paragraph', text: trimmed })
+          index += 1
+        }
       }
       return blocks
     }
@@ -617,1772 +704,1474 @@ window.__ModuleLoader__.load({
       )
     }
 
-    /** Render one block. */
-    function renderBlock(block, key) {
-      if (block.kind === 'heading') {
-        const style = block.level === 1 ? styles.h1 : block.level === 2 ? styles.h2 : styles.h3
-        return h('div', { key, style }, inline(block.text, key))
-      }
-      if (block.kind === 'table') return tableBlock(block, key)
-      if (block.kind === 'list') return listBlock(block, key)
-      if (block.kind === 'ordered') {
-        return h(
-          'ol',
-          { key, style: styles.ol },
-          block.items.map((item, index) => h('li', { key: index, style: styles.li }, inline(item, `${key}-${index}`))),
-        )
-      }
-      if (block.kind === 'quote') return h('div', { key, style: styles.quote }, inline(block.text, key))
-      return h('p', { key, style: styles.p }, inline(block.text, key))
+    // ---------------------------------------------------------------- design ---
+
+    const CLASS = { table: 'dsh-dr-table' }
+    const CATEGORY_ORDER = ['work', 'study', 'research']
+    const CATEGORY_COLORS = { work: '#3f8fd6', study: '#d49a2e', research: '#8a6fe8' }
+    const CATEGORY_LOCALE = { work: 'categoryWork', study: 'categoryStudy', research: 'categoryResearch' }
+    function categoryLabel(key, t) {
+      if (key === 'work') return t('categoryWork')
+      if (key === 'study') return t('categoryStudy')
+      if (key === 'research') return t('categoryResearch')
+      return key
+    }
+    const MONO = 'var(--dsw-font-mono, ui-monospace, "SF Mono", Menlo, monospace)'
+    const HAIRLINE = '1px solid var(--dsw-alias-border-l1)'
+    const GHOST_BORDER = '1px solid var(--dsw-alias-border-l2)'
+    let instanceSeq = 0
+
+    function addDays(date, delta) {
+      const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(date ?? ''))
+      if (!m) return dateKey(Date.now() + delta * 86400000)
+      return dateKey(new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + delta).getTime())
     }
 
-    /**
-     * Render the whole report.
-     *
-     * A `##` heading starts a card and every block up to the next `##` belongs
-     * to it: the report is a set of independent sections (done, doing, files,
-     * errors, sessions, stats), and boxing each one is what makes a long day
-     * scannable instead of a wall of lines.
-     * @param {string} source - the Markdown body.
-     * @returns {Array<*>} React children.
-     */
-    function renderReport(source) {
+    function scrollToTop(id) {
+      if (typeof document === 'undefined' || typeof document.getElementById !== 'function') return
+      const el = typeof id === 'string' ? document.getElementById(id) : null
+      if (el && typeof el.scrollTo === 'function') el.scrollTo({ top: 0 })
+    }
+
+    // One small inline icon set: no font, no image, dark/light safe (currentColor).
+    function Icon({ name, size = 16 }) {
+      const common = {
+        width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+        strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true',
+        focusable: 'false', style: { display: 'block', flex: 'none' },
+      }
+      if (name === 'more') {
+        return h('svg', common, [
+          h('circle', { key: 0, cx: 5, cy: 12, r: 1.4, fill: 'currentColor', stroke: 'none' }),
+          h('circle', { key: 1, cx: 12, cy: 12, r: 1.4, fill: 'currentColor', stroke: 'none' }),
+          h('circle', { key: 2, cx: 19, cy: 12, r: 1.4, fill: 'currentColor', stroke: 'none' }),
+        ])
+      }
+      const paths = {
+        left: ['M15 18l-6-6 6-6'],
+        right: ['M9 18l6-6-6-6'],
+        down: ['M6 9l6 6 6-6'],
+        refresh: ['M20 11a8 8 0 1 0-2.4 5.8', 'M20 4v7h-7'],
+        close: ['M6 6l12 12', 'M18 6L6 18'],
+        check: ['M5 12.5l4.5 4.5L19 7.5'],
+      }[name] ?? []
+      return h('svg', common, paths.map((d, i) => h('path', { key: i, d })))
+    }
+
+    // ------------------------------------------------------------------ style ---
+    // Everything is a token from the host theme, so the panel follows light/dark
+    // and the accent colour without shipping its own palette.
+
+    const PANEL_CSS = `
+.dsh-dr-root { container-type: inline-size; }
+.dsh-dr-root *, .dsh-dr-root *::before, .dsh-dr-root *::after { box-sizing: border-box; }
+.dsh-dr-root button, .dsh-dr-root select, .dsh-dr-root input { font-family: inherit; }
+.dsh-dr-root button { transition: background-color .12s ease-out, color .12s ease-out, border-color .12s ease-out, box-shadow .12s ease-out; }
+.dsh-dr-root button:disabled { opacity: .45; cursor: default; }
+.dsh-dr-root button:focus-visible, .dsh-dr-root select:focus-visible, .dsh-dr-root input:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 2px; }
+.dsh-dr-root select, .dsh-dr-root input { font-size: 12.5px; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; height: 34px; padding: 0 10px; outline: none; }
+.dsh-dr-root input { width: 100%; }
+.dsh-dr-root select { padding-right: 24px; }
+.dsh-dr-root select:hover:not(:disabled), .dsh-dr-root input:hover:not(:disabled) { border-color: var(--dsw-alias-border-l4); }
+.dsh-dr-root select:focus-visible, .dsh-dr-root input:focus-visible { outline: none; border-color: var(--dsw-alias-brand-primary); box-shadow: 0 0 0 3px var(--dsw-alias-interactive-bg-hover); }
+.dsh-dr-root input::placeholder { color: var(--dsw-alias-label-tertiary); }
+.dsh-dr-root .dsh-dr-table { border-collapse: collapse; }
+.dsh-dr-root .dsh-dr-ghost:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover) !important; color: var(--dsw-alias-label-primary) !important; }
+.dsh-dr-root .dsh-dr-icon:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover) !important; color: var(--dsw-alias-label-primary) !important; }
+.dsh-dr-root .dsh-dr-action:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover) !important; color: var(--dsw-alias-label-primary) !important; }
+.dsh-dr-root .dsh-dr-linkbtn:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover) !important; color: var(--dsw-alias-label-primary) !important; }
+.dsh-dr-root .dsh-dr-danger:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover) !important; color: var(--dsw-alias-state-error-primary) !important; }
+.dsh-dr-root .dsh-dr-primary:hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover, var(--dsw-alias-button-primary-fill)) !important; }
+.dsh-dr-root .dsh-dr-segbtn:hover:not(.is-on):not(:disabled) { background: var(--dsw-alias-interactive-bg-hover) !important; color: var(--dsw-alias-label-primary) !important; }
+.dsh-dr-root .dsh-dr-tab:hover:not(.is-on):not(:disabled) { color: var(--dsw-alias-label-primary) !important; }
+.dsh-dr-root .dsh-dr-menuitem:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover) !important; }
+.dsh-dr-root .dsh-dr-chip:hover:not(:disabled) { border-color: var(--dsw-alias-border-l4) !important; }
+.dsh-dr-root .dsh-dr-item:hover { background: var(--dsw-alias-bg-layer-1); }
+.dsh-dr-root .dsh-dr-datein { background: transparent !important; border-color: transparent !important; padding-left: 8px !important; padding-right: 8px !important; height: 32px !important; font-family: ${MONO} !important; font-size: 12px !important; color: var(--dsw-alias-label-secondary) !important; text-overflow: ellipsis; }
+.dsh-dr-root .dsh-dr-datein:hover:not(:disabled) { border-color: var(--dsw-alias-border-l2) !important; }
+.dsh-dr-root .dsh-dr-datein:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary) !important; outline-offset: 1px; }
+.dsh-dr-root .dsh-dr-tabs::-webkit-scrollbar { display: none; }
+.dsh-dr-root .dsh-dr-body::-webkit-scrollbar { width: 8px; }
+.dsh-dr-root .dsh-dr-body::-webkit-scrollbar-thumb { background: var(--dsw-alias-border-l2); border-radius: 4px; }
+.dsh-dr-root .dsh-dr-body::-webkit-scrollbar-track { background: transparent; }
+.dsh-dr-prose > *:first-child { margin-top: 0 !important; }
+.dsh-dr-prose ul { list-style: none; margin: 8px 0; padding: 0; }
+.dsh-dr-prose ul > li { position: relative; padding-left: 18px; }
+.dsh-dr-prose ul > li::before { content: ""; position: absolute; left: 0; top: .82em; width: 8px; height: 2px; border-radius: 1px; background: var(--dsw-alias-label-tertiary); }
+.dsh-dr-prose ul ul { margin: 4px 0 0; }
+.dsh-dr-prose strong { font-weight: 600; }
+.dsh-dr-prose code { font-family: ${MONO}; overflow-wrap: anywhere; }
+@keyframes dsh-dr-pulse { 0% { opacity: .55; } 50% { opacity: 1; } 100% { opacity: .55; } }
+.dsh-dr-skel { height: 12px; border-radius: 6px; background: linear-gradient(90deg, var(--dsw-alias-bg-layer-1), var(--dsw-alias-border-l1), var(--dsw-alias-bg-layer-1)); background-size: 200% 100%; animation: dsh-dr-pulse 1.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .dsh-dr-root *, .dsh-dr-root *::before, .dsh-dr-root *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; }
+}
+@container (max-width: 480px) {
+  .dsh-dr-root .dsh-dr-daytitle { font-size: 22px !important; }
+  .dsh-dr-root .dsh-dr-content { padding-left: 16px !important; padding-right: 16px !important; }
+  .dsh-dr-root .dsh-dr-top { padding-left: 16px !important; padding-right: 16px !important; }
+  .dsh-dr-root .dsh-dr-brandsub { display: none !important; }
+}
+`
+
+    const styles = {
+      root: {
+        display: 'flex', flexDirection: 'column', height: '100%', width: '100%', minHeight: 0,
+        background: 'var(--dsw-alias-bg-base)', color: 'var(--dsw-alias-label-primary)',
+        fontFamily: 'var(--dsw-font-family)', fontSize: '13.5px', lineHeight: 1.6,
+        overflow: 'hidden', position: 'relative',
+      },
+      top: {
+        display: 'flex', alignItems: 'center', gap: '12px', flex: 'none', height: '48px',
+        padding: '0 20px', borderBottom: HAIRLINE, background: 'var(--dsw-alias-bg-base)',
+      },
+      brand: { flex: '1 1 0', minWidth: 0, display: 'flex', alignItems: 'baseline', gap: '8px' },
+      brandTitle: { fontSize: '14px', fontWeight: 600, lineHeight: 1.4, letterSpacing: '0.02em', whiteSpace: 'nowrap' },
+      brandSub: { fontSize: '11px', color: 'var(--dsw-alias-label-secondary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' },
+      topRight: { flex: '1 1 0', display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '4px' },
+      seg: {
+        display: 'inline-flex', alignItems: 'center', gap: '2px', padding: '2px', flex: 'none',
+        borderRadius: '8px', background: 'var(--dsw-alias-bg-layer-1)', border: HAIRLINE,
+      },
+      segBtn: {
+        height: '32px', padding: '0 12px', border: '1px solid transparent', borderRadius: '6px',
+        background: 'transparent', color: 'var(--dsw-alias-label-secondary)', fontSize: '12.5px',
+        lineHeight: 1, fontWeight: 500, whiteSpace: 'nowrap',
+      },
+      segBtnOn: {
+        background: 'var(--dsw-alias-bg-base)', color: 'var(--dsw-alias-label-primary)',
+        border: '1px solid var(--dsw-alias-border-l2)', fontWeight: 600,
+      },
+      iconBtn: {
+        width: '32px', height: '32px', padding: 0, border: 'none', borderRadius: '8px',
+        background: 'transparent', color: 'var(--dsw-alias-label-secondary)',
+        display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flex: 'none',
+      },
+      body: { flex: '1 1 auto', minHeight: 0, overflowY: 'auto', overflowX: 'hidden', outline: 'none' },
+      content: { width: '100%', maxWidth: '720px', margin: '0 auto', padding: '14px 20px 36px' },
+      dateNav: { display: 'flex', alignItems: 'center', gap: '4px', marginBottom: '4px', minWidth: 0 },
+      dateSelect: {
+        flex: '1 1 auto', minWidth: 0, width: '100%', textOverflow: 'ellipsis',
+      },
+      ghost: {
+        height: '32px', padding: '0 10px', border: '1px solid transparent', borderRadius: '8px',
+        background: 'transparent', color: 'var(--dsw-alias-label-secondary)', fontSize: '12.5px',
+        lineHeight: 1, whiteSpace: 'nowrap', flex: 'none',
+      },
+      masthead: { paddingTop: '10px' },
+      mastTop: { display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0, flexWrap: 'wrap' },
+      dayTitle: {
+        margin: 0, fontSize: '28px', fontWeight: 600, lineHeight: 1.15, letterSpacing: '-0.01em',
+        fontVariantNumeric: 'tabular-nums', color: 'var(--dsw-alias-label-primary)', whiteSpace: 'nowrap',
+      },
+      seal: {
+        display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: '0 5px',
+        minWidth: '22px', height: '22px', border: '1px solid #d9512f', borderRadius: '4px',
+        color: 'color-mix(in srgb, #c2410c 68%, var(--dsw-alias-label-primary))', fontSize: '12px', fontWeight: 600, lineHeight: 1, flex: 'none',
+      },
+      mastMeta: {
+        marginLeft: 'auto', display: 'flex', alignItems: 'baseline', gap: '6px', fontSize: '11.5px',
+        color: 'var(--dsw-alias-label-secondary)', fontFamily: MONO, whiteSpace: 'nowrap',
+      },
+      mastSub: {
+        marginTop: '6px', fontSize: '11.5px', lineHeight: 1.5, color: 'var(--dsw-alias-label-secondary)',
+        fontFamily: MONO, display: 'flex', flexWrap: 'wrap', gap: '2px 8px',
+      },
+      stats: {
+        display: 'grid', gridTemplateColumns: 'repeat(4, minmax(0, 1fr))', gap: '8px',
+        marginTop: '16px', paddingBottom: '16px', borderBottom: HAIRLINE,
+      },
+      stat: { display: 'flex', flexDirection: 'column', gap: '1px', minWidth: 0 },
+      statValue: {
+        fontSize: '20px', fontWeight: 600, lineHeight: 1.2, fontVariantNumeric: 'tabular-nums',
+        color: 'var(--dsw-alias-label-primary)',
+      },
+      statLabel: { fontSize: '11.5px', color: 'var(--dsw-alias-label-secondary)', lineHeight: 1.5 },
+      rule: { height: '1px', background: 'var(--dsw-alias-border-l1)', marginTop: '16px' },
+      actions: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '2px', marginTop: '8px', position: 'relative' },
+      action: {
+        height: '32px', padding: '0 10px', border: 'none', borderRadius: '8px', background: 'transparent',
+        color: 'var(--dsw-alias-label-secondary)', fontSize: '12.5px', lineHeight: 1, fontWeight: 500,
+        display: 'inline-flex', alignItems: 'center', gap: '4px', whiteSpace: 'nowrap',
+      },
+      actionPrimary: { color: 'var(--dsw-alias-label-primary)', fontWeight: 600 },
+      actionDisabledNote: { fontSize: '11.5px', color: 'var(--dsw-alias-label-secondary)', marginLeft: '4px' },
+      actionNote: { fontSize: '11.5px', color: 'var(--dsw-alias-label-secondary)', marginTop: '2px' },
+      menu: {
+        position: 'absolute', top: 'calc(100% + 4px)', right: 0, zIndex: 21, minWidth: '200px',
+        padding: '4px', background: 'var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-overlay))',
+        border: '1px solid var(--dsw-alias-border-l2)', borderRadius: '10px',
+        boxShadow: '0 8px 24px rgba(0, 0, 0, .18)', display: 'flex', flexDirection: 'column', gap: '2px',
+      },
+      menuItem: {
+        display: 'flex', alignItems: 'center', gap: '8px', width: '100%', height: '34px', padding: '0 10px',
+        border: 'none', borderRadius: '6px', background: 'transparent', color: 'var(--dsw-alias-label-primary)',
+        fontSize: '12.5px', textAlign: 'left', whiteSpace: 'nowrap',
+      },
+      summarySection: { marginTop: '16px' },
+      sectionTitle: { margin: '0 0 10px', fontSize: '13px', fontWeight: 600, color: 'var(--dsw-alias-label-primary)', letterSpacing: '0.02em', lineHeight: 1.5 },
+      summaryList: { listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: '10px' },
+      summaryItem: { display: 'flex', alignItems: 'flex-start', gap: '8px', fontSize: '13px', lineHeight: 1.65 },
+      dot: { display: 'inline-block', width: '6px', height: '6px', borderRadius: '50%', alignSelf: 'start', marginTop: '0.62em' },
+      summaryBody: { flex: '1 1 0', minWidth: 0 },
+      summaryHead: { display: 'flex', flexWrap: 'wrap', alignItems: 'baseline', columnGap: '8px', rowGap: '1px' },
+      summaryLabel: { fontWeight: 600, color: 'var(--dsw-alias-label-primary)', whiteSpace: 'nowrap' },
+      summaryMeta: { color: 'var(--dsw-alias-label-secondary)', fontSize: '12px', lineHeight: 1.6 },
+      summaryText: { color: 'var(--dsw-alias-label-primary)', minWidth: 0, overflowWrap: 'anywhere' },
+      summaryPoints: { listStyle: 'none', margin: '2px 0 0', padding: 0, display: 'flex', flexDirection: 'column', gap: '2px' },
+      summaryPoint: { color: 'var(--dsw-alias-label-primary)', overflowWrap: 'anywhere' },
+      tabs: { display: 'flex', alignItems: 'center', borderBottom: HAIRLINE, overflowX: 'auto', scrollbarWidth: 'none', marginTop: '18px' },
+      tabBtn: {
+        height: '36px', padding: '0 2px', margin: '0 18px 0 0', border: 'none', borderBottom: '2px solid transparent',
+        borderRadius: 0, background: 'transparent', color: 'var(--dsw-alias-label-secondary)', fontSize: '13px',
+        fontWeight: 500, display: 'inline-flex', alignItems: 'center', gap: '5px', whiteSpace: 'nowrap', flex: 'none',
+      },
+      tabBtnOn: { color: 'var(--dsw-alias-label-primary)', fontWeight: 600, borderBottom: '2px solid var(--dsw-alias-label-primary)' },
+      tabCount: { fontSize: '11px', fontFamily: MONO, fontWeight: 500, color: 'var(--dsw-alias-label-secondary)', lineHeight: 1 },
+      tabCountOn: { color: 'var(--dsw-alias-label-secondary)' },
+      tabPanel: { paddingTop: '14px', minHeight: '80px' },
+      prose: { fontSize: '13.5px', lineHeight: 1.7, color: 'var(--dsw-alias-label-primary)', wordBreak: 'break-word' },
+      subhead: { margin: '16px 0 6px', fontSize: '13.5px', fontWeight: 600, lineHeight: 1.5, color: 'var(--dsw-alias-label-primary)' },
+      otherSection: { marginTop: '4px' },
+      otherTitle: { margin: '4px 0 8px', fontSize: '12.5px', fontWeight: 600, lineHeight: 1.5, color: 'var(--dsw-alias-label-secondary)' },
+      paragraph: { margin: '8px 0' },
+      list: { margin: '8px 0', padding: 0, listStyle: 'none' },
+      listItem: { margin: '5px 0' },
+      listItemNested: { marginTop: '4px' },
+      ordered: { margin: '8px 0', paddingLeft: '22px' },
+      quote: { margin: '12px 0', paddingLeft: '12px', borderLeft: '2px solid var(--dsw-alias-border-l3)', color: 'var(--dsw-alias-label-secondary)' },
+      inlineCode: {
+        fontFamily: MONO, fontSize: '0.92em', background: 'var(--dsw-alias-bg-layer-2, var(--dsw-alias-bg-layer-1))',
+        borderRadius: '4px', padding: '1px 4px', color: 'var(--dsw-alias-label-primary)',
+      },
+      tableWrap: { margin: '12px 0', overflowX: 'auto' },
+      table: { width: '100%', borderCollapse: 'collapse', fontSize: '12.5px', lineHeight: 1.55 },
+      th: { textAlign: 'left', padding: '7px 10px 7px 0', borderBottom: '1px solid var(--dsw-alias-border-l3)', color: 'var(--dsw-alias-label-secondary)', fontSize: '11.5px', fontWeight: 600, whiteSpace: 'nowrap' },
+      td: { padding: '7px 10px 7px 0', borderBottom: HAIRLINE, verticalAlign: 'top', overflowWrap: 'anywhere' },
+      trAlt: undefined,
+      categoryEmpty: { margin: '14px 0', color: 'var(--dsw-alias-label-secondary)', fontSize: '13px' },
+      footer: { marginTop: '28px', paddingTop: '12px', borderTop: HAIRLINE, display: 'flex', flexDirection: 'column', gap: '4px', fontSize: '11.5px', lineHeight: 1.6, color: 'var(--dsw-alias-label-secondary)', fontFamily: MONO },
+      empty: { paddingTop: '26px' },
+      emptyTitle: { margin: '0 0 6px', fontSize: '16px', fontWeight: 600, lineHeight: 1.5, color: 'var(--dsw-alias-label-primary)' },
+      emptyText: { margin: '0 0 14px', fontSize: '12.5px', color: 'var(--dsw-alias-label-secondary)', lineHeight: 1.7 },
+      emptyEntries: { margin: '0 0 14px', fontSize: '12.5px', color: 'var(--dsw-alias-label-primary)', lineHeight: 1.6 },
+      emptyActions: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px' },
+      emptyNote: { margin: '16px 0 0', fontSize: '11.5px', color: 'var(--dsw-alias-label-secondary)', lineHeight: 1.6 },
+      primary: {
+        height: '36px', padding: '0 16px', border: 'none', borderRadius: '8px',
+        background: 'var(--dsw-alias-button-primary-fill)', color: 'var(--dsw-alias-label-primary-inverted)',
+        fontSize: '13px', fontWeight: 600, lineHeight: 1, whiteSpace: 'nowrap', flex: 'none',
+      },
+      loadingWrap: { padding: '26px 0 12px', display: 'flex', flexDirection: 'column', gap: '10px' },
+      loadingText: { marginTop: '2px', fontSize: '11.5px', color: 'var(--dsw-alias-label-secondary)', lineHeight: 1.5 },
+      errorBar: {
+        display: 'flex', alignItems: 'flex-start', gap: '6px', padding: '10px 10px 10px 12px',
+        marginBottom: '10px', borderRadius: '8px',
+        background: 'color-mix(in srgb, var(--dsw-alias-state-error-primary) 7%, transparent)',
+        border: '1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary) 24%, transparent)',
+        color: 'var(--dsw-alias-label-primary)', fontSize: '12.5px', lineHeight: 1.6,
+      },
+      errorBarInline: { marginTop: '14px', marginBottom: 0 },
+      errorText: { flex: '1 1 auto', minWidth: 0, overflowWrap: 'anywhere', alignSelf: 'center' },
+      linkBtn: {
+        height: '32px', padding: '0 8px', border: 'none', borderRadius: '6px', background: 'transparent',
+        color: 'var(--dsw-alias-label-secondary)', fontSize: '12px', lineHeight: 1, whiteSpace: 'nowrap', flex: 'none',
+      },
+      linkBtnDanger: { color: 'var(--dsw-alias-state-error-primary)' },
+      errorIconBtn: {
+        width: '32px', height: '32px', padding: 0, border: 'none', borderRadius: '6px', background: 'transparent',
+        color: 'var(--dsw-alias-label-secondary)', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', flex: 'none',
+      },
+      toast: {
+        position: 'absolute', left: '50%', bottom: '18px', transform: 'translateX(-50%)', zIndex: 30,
+        maxWidth: 'calc(100% - 32px)', padding: '8px 14px', borderRadius: '8px',
+        background: 'var(--dsw-alias-bg-overlay, var(--dsw-alias-bg-layer-2))', border: '1px solid var(--dsw-alias-border-l2)',
+        boxShadow: '0 6px 20px rgba(0, 0, 0, .18)', color: 'var(--dsw-alias-label-primary)',
+        fontSize: '12.5px', lineHeight: 1.55, overflowWrap: 'anywhere', textAlign: 'center',
+      },
+      // Manage panes
+      manageTabs: { marginTop: 0 },
+      pane: { paddingTop: '16px' },
+      paneHead: { display: 'flex', alignItems: 'flex-start', gap: '10px', marginBottom: '8px' },
+      paneHint: { margin: 0, flex: '1 1 auto', fontSize: '12px', lineHeight: 1.65, color: 'var(--dsw-alias-label-secondary)', maxWidth: '62ch' },
+      paneDate: { display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px', minWidth: 0 },
+      paneDateLabel: { fontSize: '11.5px', color: 'var(--dsw-alias-label-secondary)', whiteSpace: 'nowrap', flex: 'none' },
+      addWrap: { marginTop: '12px' },
+      addToggle: {
+        height: '36px', padding: '0 12px', border: GHOST_BORDER, borderRadius: '8px', background: 'transparent',
+        color: 'var(--dsw-alias-label-primary)', fontSize: '12.5px', lineHeight: 1, fontWeight: 500, whiteSpace: 'nowrap',
+      },
+      form: {
+        display: 'flex', flexDirection: 'column', gap: '10px', padding: '12px', marginTop: '2px',
+        border: GHOST_BORDER, borderRadius: '10px', background: 'var(--dsw-alias-bg-layer-1)',
+      },
+      field: { display: 'flex', flexDirection: 'column', gap: '4px', flex: '1 1 100%', minWidth: 0 },
+      fieldLabel: { fontSize: '11px', lineHeight: 1.4, color: 'var(--dsw-alias-label-secondary)' },
+      formRow: { display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', gap: '8px' },
+      formField: { display: 'flex', flexDirection: 'column', gap: '4px', flex: '0 0 auto', minWidth: 0 },
+      formActions: { display: 'flex', alignItems: 'center', gap: '4px', marginLeft: 'auto' },
+      formSubmit: { height: '34px', padding: '0 16px' },
+      item: {
+        display: 'flex', flexWrap: 'wrap', alignItems: 'flex-start', gap: '8px 12px', padding: '14px 8px', margin: '0',
+        borderBottom: HAIRLINE, borderRadius: '4px', transition: 'background-color .12s ease-out',
+      },
+      itemMain: { flex: '1 1 auto', minWidth: 0, display: 'flex', flexDirection: 'column', gap: '4px' },
+      itemTitle: { fontSize: '13.5px', lineHeight: 1.6, color: 'var(--dsw-alias-label-primary)', overflowWrap: 'anywhere' },
+      itemMeta: { fontSize: '11.5px', lineHeight: 1.5, color: 'var(--dsw-alias-label-secondary)', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px 6px', minWidth: 0 },
+      itemMetaLine: { fontSize: '11.5px', lineHeight: 1.5, color: 'var(--dsw-alias-label-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0, margin: 0 },
+      itemSide: { flex: 'none', display: 'flex', alignItems: 'center', gap: '2px', paddingTop: '1px' },
+      kindText: { color: 'var(--dsw-alias-label-secondary)', fontSize: '11.5px', lineHeight: 1.5 },
+      catLabel: { display: 'inline-flex', alignItems: 'center', gap: '5px' },
+      badge: {
+        display: 'inline-flex', alignItems: 'center', height: '22px', padding: '0 8px', border: GHOST_BORDER,
+        borderRadius: '999px', fontSize: '11px', color: 'var(--dsw-alias-label-secondary)', whiteSpace: 'nowrap', lineHeight: 1,
+      },
+      badgeOk: { borderColor: 'color-mix(in srgb, var(--dsw-alias-state-success-primary) 40%, transparent)', color: 'color-mix(in srgb, var(--dsw-alias-state-success-primary) 60%, var(--dsw-alias-label-primary))' },
+      badgeBad: { borderColor: 'color-mix(in srgb, var(--dsw-alias-state-error-primary) 40%, transparent)', color: 'var(--dsw-alias-state-error-primary)' },
+      chips: { display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '4px' },
+      chip: {
+        display: 'inline-flex', alignItems: 'center', gap: '5px', height: '32px', padding: '0 10px',
+        border: GHOST_BORDER, borderRadius: '999px', background: 'transparent',
+        color: 'var(--dsw-alias-label-secondary)', fontSize: '11.5px', lineHeight: 1, whiteSpace: 'nowrap',
+      },
+      chipOn: (color) => ({
+        borderColor: `color-mix(in srgb, ${color} 45%, transparent)`,
+        background: `color-mix(in srgb, ${color} 12%, transparent)`,
+        color: 'var(--dsw-alias-label-primary)', fontWeight: 600,
+      }),
+      confirm: { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', flexWrap: 'wrap', gap: '6px', maxWidth: '240px' },
+      confirmRow: { flexBasis: '100%', display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: '6px' },
+      confirmText: { fontSize: '12px', color: 'var(--dsw-alias-label-primary)', whiteSpace: 'nowrap' },
+      dangerSolid: {
+        height: '32px', padding: '0 10px', border: 'none', borderRadius: '6px',
+        background: 'var(--dsw-alias-state-error-primary)', color: 'var(--dsw-alias-label-primary-inverted)',
+        fontSize: '12px', fontWeight: 600, lineHeight: 1, whiteSpace: 'nowrap',
+      },
+      probeRow: { marginTop: '2px', display: 'flex' },
+      emptyLine: { margin: '18px 0', fontSize: '12.5px', color: 'var(--dsw-alias-label-secondary)' },
+      loadingLine: { margin: '14px 0', fontSize: '12px', color: 'var(--dsw-alias-label-secondary)' },
+      // Full page
+      page: {
+        width: '100%', height: '100%', display: 'flex', flexDirection: 'column', minHeight: 0,
+        background: 'var(--dsw-alias-bg-base)', color: 'var(--dsw-alias-label-primary)', fontFamily: 'var(--dsw-font-family)',
+      },
+      pageHeader: {
+        display: 'flex', alignItems: 'center', gap: '12px', padding: '12px 24px', borderBottom: HAIRLINE, flex: 'none',
+      },
+      pageHeading: { flex: '1 1 auto', minWidth: 0, display: 'flex', flexDirection: 'column', gap: '2px' },
+      pageTitle: { fontSize: '15px', fontWeight: 600, lineHeight: 1.4 },
+      pageSubtitle: { fontSize: '11.5px', color: 'var(--dsw-alias-label-secondary)', lineHeight: 1.5 },
+      pageBody: { flex: '1 1 auto', minHeight: 0, display: 'flex', flexDirection: 'column' },
+    }
+
+    function installPanelCss() {
+      if (typeof document === 'undefined' || !document.head) return
+      let tag = document.getElementById('dsh-daily-journal-panel')
+      if (!tag) {
+        tag = document.createElement('style')
+        tag.id = 'dsh-daily-journal-panel'
+        document.head.appendChild(tag)
+      }
+      if (tag.textContent !== PANEL_CSS) tag.textContent = PANEL_CSS
+    }
+
+    // --------------------------------------------------------------- markdown ---
+
+    function renderBlock(block, key) {
+      if (block.kind === 'heading') {
+        return h('h3', { key, style: styles.subhead }, inline(block.text, key))
+      }
+      if (block.kind === 'list') {
+        return h('ul', { key, style: styles.list }, block.items.map((item, i) => {
+          if (item.children !== undefined && item.children.length > 0) {
+            return h('li', { key: i, style: { ...styles.listItem, ...styles.listItemNested } }, [
+              h('span', { key: 't' }, inline(item.text, `${key}-${i}`)),
+              h('ul', { key: 'c' }, item.children.map((child, j) => h('li', { key: j, style: { ...styles.listItem, ...styles.listItemNested } }, inline(typeof child === 'string' ? child : (child?.text ?? ''), `${key}-${i}-${j}`)))),
+            ])
+          }
+          return h('li', { key: i, style: styles.listItem }, inline(typeof item === 'string' ? item : item.text, `${key}-${i}`))
+        }))
+      }
+      if (block.kind === 'ordered') {
+        return h('ol', { key, style: styles.ordered }, block.items.map((item, i) => h('li', { key: i }, inline(typeof item === 'string' ? item : item.text, `${key}-${i}`))))
+      }
+      if (block.kind === 'quote') {
+        return h('blockquote', { key, style: styles.quote }, inline(block.text, key))
+      }
+      if (block.kind === 'table') {
+        return tableBlock(block, key)
+      }
+      return h('p', { key, style: styles.paragraph }, inline(block.text, key))
+    }
+
+    const SUMMARY_CATEGORY = { 工作: 'work', 学习: 'study', 个人研究: 'research', work: 'work', study: 'study', research: 'research' }
+
+    function summaryItems(section) {
+      const rows = []
+      if (!section) return rows
+      for (const block of section.blocks) {
+        if (block.kind === 'list' || block.kind === 'ordered') {
+          for (const item of block.items) {
+            const text = typeof item === 'string' ? item : item.text
+            rows.push(summaryRow(text))
+          }
+        } else if (block.kind === 'paragraph') {
+          rows.push(summaryRow(block.text))
+        }
+      }
+      return rows
+    }
+
+    function summaryRow(raw) {
+      // Only the generated `**工作**：` prefix is markup here. Everything after
+      // it is the person's own text (a commit subject, todo or handwritten
+      // line) and may contain literal backticks or `**` — stripping those
+      // blindly used to turn "a**b" into "ab" and "**x** ... **y**" into
+      // garbage. Keep the body raw and let `inline()` parse real pairs.
+      const source = String(raw ?? '')
+      let m = /^\*\*(工作|学习|个人研究|work|study|research)\*\*\s*[:：]\s*(.*)$/i.exec(source)
+      if (m === null) m = /^(工作|学习|个人研究|work|study|research)\s*[:：]\s*(.*)$/i.exec(source)
+      const body = m ? m[2] : source
+      const category = m ? (SUMMARY_CATEGORY[m[1]] ?? SUMMARY_CATEGORY[m[1].toLowerCase()] ?? '') : ''
+      const cut = body.indexOf('重点：')
+      if (cut < 0) {
+        return { category, labelKey: category ? CATEGORY_LOCALE[category] : '', text: body, meta: '', points: [] }
+      }
+      // Counts never intentionally contain markup; unescape only the meta
+      // part, never the highlights.
+      const meta = body.slice(0, cut).replace(/\*\*([^*]+)\*\*/g, '$1').replace(/`([^`]+)`/g, '$1').replace(/[。.\s]+$/, '')
+      const points = body.slice(cut + 3).split(' ｜ ').map((point) => point.trim()).filter((point) => point.length > 0)
+      return { category, labelKey: category ? CATEGORY_LOCALE[category] : '', text: body, meta, points }
+    }
+
+    function categoryOfTitle(title) {
+      if (title.startsWith('工作') || /^work\b/i.test(title)) return 'work'
+      if (title.startsWith('学习') || /^study\b/i.test(title)) return 'study'
+      if (title.startsWith('个人研究') || /^research\b/i.test(title)) return 'research'
+      return ''
+    }
+
+    function buildReportModel(source, t) {
       const blocks = parseMarkdown(source)
       const sections = []
       let current = { title: '', blocks: [] }
+      let seenTitle = false
       for (const block of blocks) {
+        if (block.kind === 'heading' && block.level === 1) { seenTitle = true; continue }
         if (block.kind === 'heading' && block.level === 2) {
           if (current.title.length > 0 || current.blocks.length > 0) sections.push(current)
           current = { title: block.text, blocks: [] }
           continue
         }
-        if (block.kind === 'heading' && block.level === 1) {
-          // The report title is the page header's job, not a card.
-          continue
-        }
         current.blocks.push(block)
       }
       if (current.title.length > 0 || current.blocks.length > 0) sections.push(current)
-      // The stats strip already shows these four numbers; the same lines again
-      // as a card is noise.
-      const visible = sections.filter((section) => section.title !== '数据概览')
-      return visible.map((section, index) => {
-        // Anything before the first `##` (the time window line) has no title to
-        // hang a card on, so it renders as plain text instead of an empty box.
-        // The untitled leading section is the window line (`00:00 – 24:00 ·
-        // 2 个会话`). The day banner above the report states the same thing in
-        // a form that also names the weekday, so it is dropped here.
-        const kept = section.title.length === 0 ? section.blocks.filter((block) => block.kind !== 'quote') : section.blocks
-        if (kept.length === 0 && section.title.length === 0) return null
-        const blocks = kept.map((block, blockIndex) => renderBlock(block, `s${index}b${blockIndex}`))
-        if (section.title.length === 0) return h('div', { key: `s${index}`, style: styles.cardless }, ...blocks)
-        const tone = toneOf(section.title, index)
-        return h(
-          'section',
-          {
-            key: `s${index}`,
-            style: {
-              ...styles.card,
-              // A wash of the section's own colour in the top third: enough to
-              // tell two cards apart in peripheral vision, not enough to read as
-              // a banner.
-              backgroundImage: `linear-gradient(180deg, ${tintOf(tone, 7)} 0%, ${tintOf(tone, 0)} 46%)`,
-            },
-          },
-          h(
-            'div',
-            { className: CLASS.cardTitle, style: styles.cardTitle },
-            h('span', { key: 'dot', style: { ...styles.cardDot, background: tone } }),
-            h('span', { key: 'text', style: { color: inkOf(tone) } }, section.title),
-          ),
-          blocks,
-        )
+
+      let summary = null
+      const groups = { work: [], study: [], research: [], other: [] }
+      for (const section of sections) {
+        const title = section.title.trim()
+        if (title === '数据概览' || title === 'Overview') continue
+        if (/^总结(?:$|\s|\b)/.test(title) || /^summary\b/i.test(title)) {
+          summary = section
+          continue
+        }
+        if (title.length === 0) {
+          const rest = section.blocks.filter((b) => b.kind !== 'quote')
+          if (rest.length > 0) groups.other.push({ title: '', blocks: rest })
+          continue
+        }
+        const category = categoryOfTitle(title)
+        if (category) groups[category].push(section)
+        else groups.other.push(section)
+      }
+
+      const countSection = (section) => section.blocks.reduce((n, b) => {
+        if (b.kind === 'list' || b.kind === 'ordered') return n + b.items.length
+        // Headings are decoration; a table, paragraph or quote is content
+        // even though it has no list items. Counting only bullets made a tab
+        // whose only content was a table look empty and hid it entirely.
+        if (b.kind === 'heading') return n
+        return n + 1
+      }, 0)
+      const tabs = CATEGORY_ORDER.map((key) => {
+        const list = groups[key]
+        return { key, label: categoryLabel(key, t), sections: list, count: list.reduce((n, s) => n + countSection(s), 0) }
       })
-    }
-
-    // ---------------------------------------------------------------- design ---
-    //
-    // One spacing scale and one radius scale, used everywhere. A panel that
-    // mixes 6px and 8px gaps reads as accidental even when every individual
-    // value is reasonable, so nothing below picks its own numbers.
-    //
-    // The resting look lives inline, next to the markup it belongs to. What
-    // inline styles cannot say — hover, focus, the scrollbar — lives in one
-    // injected stylesheet keyed by the class names below.
-    const SPACE = { xs: '4px', sm: '8px', md: '12px', lg: '16px', xl: '24px' }
-    const RADIUS = { sm: '6px', md: '9px', lg: '12px', pill: '999px' }
-
-    /**
-     * The colours each section is allowed to use.
-     *
-     * A card with a title only is a box with a label in it; a colour that means
-     * the same thing every time ("green is what got finished") is what lets the
-     * reader find that card without reading. Hues are mixed with
-     * `label-primary` — near black in a light theme, near white in a dark one —
-     * so one recipe stays readable on both instead of asking which theme is on.
-     */
-    const TONE = {
-      brand: 'var(--dsw-alias-brand-primary)',
-      green: '#0e9f6e',
-      amber: '#d97706',
-      sky: '#0284c7',
-      violet: '#7c3aed',
-      red: 'var(--dsw-alias-state-error-primary)',
-    }
-    const tintOf = (colour, percent) => `color-mix(in srgb, ${colour} ${percent}%, transparent)`
-    const inkOf = (colour) => `color-mix(in srgb, ${colour} 74%, var(--dsw-alias-label-primary))`
-    /** Colour is spent by meaning first, and by position only when it is left over. */
-    const SECTION_TONES = [
-      ['总结', 'brand'],
-      ['工作', 'sky'],
-      ['学习', 'amber'],
-      ['个人研究', 'violet'],
-      ['今日完成', 'green'],
-      ['完成', 'green'],
-      ['进行中', 'amber'],
-      ['在做', 'sky'],
-      ['改动文件', 'violet'],
-      ['遇到的错误', 'red'],
-      ['会话明细', 'brand'],
-      ['备注', 'brand'],
-    ]
-    function toneOf(title, index) {
-      const hit = SECTION_TONES.find((entry) => title.startsWith(entry[0]))
-      const name = hit === undefined ? ['brand', 'sky', 'violet', 'green'][index % 4] : hit[1]
-      return TONE[name]
-    }
-
-    /** The handful of hooks the injected stylesheet hangs on. */
-    const CLASS = {
-      root: 'dsh-dr-root',
-      body: 'dsh-dr-body',
-      primary: 'dsh-dr-primary',
-      cardTitle: 'dsh-dr-card-title',
-      item: 'dsh-dr-item',
-      table: 'dsh-dr-table',
-    }
-    const STYLE_ID = 'dsh-daily-journal-panel'
-
-    /**
-     * The interactive states, and only those.
-     *
-     * `!important` is required because the resting colours are inline, and an
-     * inline declaration outranks every class rule — so a hover rule has to
-     * shout to be heard. The reduced-motion block is not decoration: this panel
-     * sits beside a text editor someone reads in all day.
-     */
-    const PANEL_CSS = `
-.dsh-dr-root button {
-  transition: background .14s ease, color .14s ease, border-color .14s ease, box-shadow .14s ease;
-}
-.dsh-dr-root button:hover:not(:disabled) {
-  background: var(--dsw-alias-interactive-bg-hover) !important;
-  color: var(--dsw-alias-label-primary);
-}
-.dsh-dr-root button:active:not(:disabled) {
-  background: var(--dsw-alias-interactive-bg-active, var(--dsw-alias-interactive-bg-hover)) !important;
-}
-.dsh-dr-root button:disabled { opacity: .42; cursor: default; }
-.dsh-dr-root button:focus-visible { outline: 2px solid var(--dsw-alias-brand-primary); outline-offset: 1px; }
-.dsh-dr-root .dsh-dr-primary:hover:not(:disabled) {
-  background: var(--dsw-alias-button-primary-hover, var(--dsw-alias-button-primary-fill)) !important;
-  color: var(--dsw-alias-label-primary-inverted, #fff);
-}
-.dsh-dr-root select:hover:not(:disabled),
-.dsh-dr-root input:hover:not(:disabled) { border-color: var(--dsw-alias-border-l3); }
-.dsh-dr-root select:focus-visible,
-.dsh-dr-root input:focus-visible {
-  outline: none;
-  border-color: var(--dsw-alias-brand-primary);
-  box-shadow: 0 0 0 3px var(--dsw-alias-interactive-bg-hover);
-}
-.dsh-dr-root input::placeholder { color: var(--dsw-alias-label-tertiary); }
-.dsh-dr-root .dsh-dr-item:hover {
-  background: var(--dsw-alias-interactive-bg-hover) !important;
-  border-color: var(--dsw-alias-border-l2) !important;
-}
-.dsh-dr-root .dsh-dr-table tbody tr:hover td { background: var(--dsw-alias-interactive-bg-hover); }
-.dsh-dr-root .dsh-dr-table tbody tr:last-child td { border-bottom: 0; }
-.dsh-dr-body { scrollbar-width: thin; scrollbar-color: var(--dsw-alias-border-l3) transparent; }
-.dsh-dr-body::-webkit-scrollbar { width: 9px; height: 9px; }
-.dsh-dr-body::-webkit-scrollbar-track { background: transparent; }
-.dsh-dr-body::-webkit-scrollbar-thumb {
-  border: 2px solid transparent;
-  border-radius: 999px;
-  background: var(--dsw-alias-border-l3);
-  background-clip: content-box;
-}
-.dsh-dr-body::-webkit-scrollbar-thumb:hover {
-  background: var(--dsw-alias-border-l4);
-  background-clip: content-box;
-}
-@media (prefers-reduced-motion: reduce) {
-  .dsh-dr-root button { transition: none; }
-}
-`
-
-    /**
-     * Put that stylesheet in the page once.
-     *
-     * Guarded for the places the panel runs without a real document: the `vm`
-     * test harness hands over only `document.baseURI`, and a Host that renders
-     * to a string has no head to append to.
-     *
-     * An existing sheet is rewritten rather than skipped: a hot-reloaded bundle
-     * re-runs `apply` with new rules, and leaving the old text in place would
-     * silently keep the previous look.
-     */
-    function installPanelCss() {
-      if (typeof document === 'undefined' || typeof document.createElement !== 'function') return
-      const existing = typeof document.getElementById === 'function' ? document.getElementById(STYLE_ID) : null
-      const element = existing ?? document.createElement('style')
-      element.id = STYLE_ID
-      element.textContent = PANEL_CSS
-      if (existing !== null) return
-      const host = document.head ?? document.documentElement
-      if (host !== undefined && host !== null) host.appendChild(element)
-    }
-
-    const styles = {
-      // -- shell ---------------------------------------------------------
-      root: {
-        display: 'flex',
-        flexDirection: 'column',
-        flex: '1 1 auto',
-        width: '100%',
-        height: '100%',
-        minHeight: 0,
-        minWidth: 0,
-        fontFamily: 'var(--dsw-font-family)',
-        color: 'var(--dsw-alias-label-primary)',
-        background: 'var(--dsw-alias-bg-base)',
-        WebkitFontSmoothing: 'antialiased',
-      },
-
-      // -- toolbar -------------------------------------------------------
-      // Two rows, each with one job: the top row chooses the day and builds
-      // it, the second row holds the lists and the ways out of the panel.
-      // Buttons are bare text (a hover tint is enough); the pill boxes that
-      // used to group them just added borders without adding meaning.
-      header: {
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '6px',
-        padding: `${SPACE.sm} ${SPACE.lg} ${SPACE.sm}`,
-        borderBottom: '1px solid var(--dsw-alias-border-l1)',
-        background: 'var(--dsw-alias-bg-base)',
-      },
-      headerRow: {
-        display: 'flex',
-        flexWrap: 'wrap',
-        alignItems: 'center',
-        gap: '6px',
-      },
-      headerSpacer: { flex: '1 1 auto' },
-      select: {
-        height: '26px',
-        borderRadius: RADIUS.sm,
-        border: '1px solid var(--dsw-alias-border-l2)',
-        background: 'var(--dsw-alias-bg-base)',
-        color: 'var(--dsw-alias-label-primary)',
-        fontSize: 'var(--dsw-font-xxs-12)',
-        padding: '0 5px',
-        cursor: 'pointer',
-      },
-      // The life-area pills under one directory. They wrap instead of
-      // scrolling: three short words always fit a 380px sidebar on one line.
-      chips: {
-        display: 'flex',
-        flexWrap: 'wrap',
-        gap: '4px',
-        marginTop: '4px',
-      },
-      chip: {
-        display: 'inline-flex',
-        alignItems: 'center',
-        height: '21px',
-        padding: '0 8px',
-        borderRadius: RADIUS.pill,
-        border: '1px solid var(--dsw-alias-border-l2)',
-        background: 'var(--dsw-alias-bg-base)',
-        color: 'var(--dsw-alias-label-tertiary)',
-        fontSize: 'var(--dsw-font-xxxs-11)',
-        lineHeight: 1,
-        cursor: 'pointer',
-      },
-      // The day picker is the one control every action below depends on, and
-      // its labels carry the day's size ("2 会话 · 24 文件"). It gets a line of
-      // its own: sharing that line with the buttons clipped the label at 380px.
-      dateSelect: {
-        flex: '1 1 300px',
-        maxWidth: '340px',
-        height: '30px',
-        padding: '0 8px',
-        fontWeight: 500,
-        background: 'var(--dsw-alias-bg-layer-1)',
-        border: '1px solid var(--dsw-alias-border-l1)',
-      },
-      button: {
-        height: '26px',
-        padding: `0 ${SPACE.sm}`,
-        borderRadius: RADIUS.sm,
-        border: '1px solid transparent',
-        background: 'transparent',
-        color: 'var(--dsw-alias-label-secondary)',
-        fontSize: 'var(--dsw-font-xxs-12)',
-        fontWeight: 500,
-        whiteSpace: 'nowrap',
-        cursor: 'pointer',
-      },
-      primary: {
-        border: '1px solid var(--dsw-alias-button-primary-fill)',
-        // A top-lit gradient and a real shadow: the one button that does the
-        // work should sit above the surface, not be painted on it.
-        background: 'var(--dsw-alias-button-primary-fill)',
-        backgroundImage:
-          'linear-gradient(180deg, color-mix(in srgb, #fff 18%, transparent) 0%, transparent 58%)',
-        // Not `#fff`: the theme's primary fill is near-white in dark mode, so a
-        // hard-coded white label would disappear exactly where it matters most.
-        color: 'var(--dsw-alias-label-primary-inverted, #fff)',
-        fontWeight: 600,
-        boxShadow: '0 1px 2px rgba(15,17,21,.18), 0 6px 14px -8px rgba(15,17,21,.45)',
-      },
-      ghost: {
-        border: '1px solid var(--dsw-alias-border-l2)',
-        background: 'var(--dsw-alias-bg-base)',
-        color: 'var(--dsw-alias-label-secondary)',
-      },
-      toggleOn: {
-        // Open says so in colour as well as in the caret: the three expanders
-        // sit next to three action buttons and have to be told apart at a
-        // glance, not by reading their labels.
-        background: tintOf(TONE.brand, 10),
-        color: 'var(--dsw-alias-label-primary)',
-        fontWeight: 600,
-        boxShadow: `inset 0 0 0 1px ${tintOf(TONE.brand, 24)}`,
-      },
-      // The three expanders sit furthest from the content they open, so they
-      // need to look like disclosures rather than like labels: a pill, a count
-      // badge, and a caret that points at the panel they will unfold.
-      toggle: {
-        display: 'inline-flex',
-        alignItems: 'center',
-        gap: '5px',
-        padding: '0 8px',
-        borderRadius: RADIUS.pill,
-      },
-      count: {
-        minWidth: '16px',
-        height: '16px',
-        padding: '0 4px',
-        borderRadius: RADIUS.pill,
-        background: 'var(--dsw-alias-bg-layer-1)',
-        boxShadow: 'inset 0 0 0 1px var(--dsw-alias-border-l1)',
-        color: 'var(--dsw-alias-label-tertiary)',
-        fontSize: '10px',
-        lineHeight: '16px',
-        textAlign: 'center',
-        fontVariantNumeric: 'tabular-nums',
-      },
-      countOn: {
-        background: 'var(--dsw-alias-brand-primary)',
-        color: 'var(--dsw-alias-label-primary-inverted, #fff)',
-        boxShadow: 'none',
-      },
-      caret: { fontSize: '9px', lineHeight: 1, opacity: 0.6 },
-
-      // -- body ----------------------------------------------------------
-      body: {
-        flex: '1 1 auto',
-        minHeight: 0,
-        overflow: 'auto',
-        display: 'flex',
-        flexDirection: 'column',
-        padding: `${SPACE.lg} ${SPACE.lg} ${SPACE.xl}`,
-        // A hair of tone under the cards: without it white cards on white page
-        // read as one flat sheet, and the shadows have nothing to sit on.
-        background: 'var(--dsw-alias-bg-layer-1)',
-      },
-      // The column every block lives in. It is what keeps the report a document
-      // when the sidebar is dragged wide instead of letting lines run edge to
-      // edge, and it leaves one place to change the rhythm between blocks.
-      content: {
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '12px',
-        width: '100%',
-        maxWidth: '820px',
-        margin: '0 auto',
-      },
-      // An empty day is one calm row: the date, what is missing and what to do
-      // next. It is a state of the report, not a second page.
-      hint: {
-        display: 'flex',
-        alignItems: 'center',
-        gap: '12px',
-        padding: '14px 16px',
-        borderRadius: RADIUS.lg,
-        border: '1px solid var(--dsw-alias-border-l1)',
-        background: 'var(--dsw-alias-bg-layer-2)',
-      },
-      emptyBody: {
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '2px',
-        minWidth: 0,
-      },
-      emptyDay: {
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        flex: '0 0 auto',
-        // `12-14`, not `14`: a bare day number in a panel that can sit on any
-        // month is a riddle.
-        width: '44px',
-        height: '44px',
-        borderRadius: RADIUS.md,
-        border: `1px solid ${tintOf(TONE.brand, 14)}`,
-        background: tintOf(TONE.brand, 6),
-        fontSize: '14px',
-        fontWeight: 700,
-        fontVariantNumeric: 'tabular-nums',
-        letterSpacing: '-.02em',
-        color: inkOf(TONE.brand),
-      },
-      emptyText: {
-        fontSize: '13px',
-        fontWeight: 600,
-        color: 'var(--dsw-alias-label-primary)',
-        lineHeight: 1.5,
-      },
-      emptySub: {
-        fontSize: 'var(--dsw-font-xxxs-11)',
-        color: 'var(--dsw-alias-label-tertiary)',
-        lineHeight: 1.5,
-      },
-
-      // -- day banner ----------------------------------------------------
-      // The report's own `# 日报 · <date>` heading is dropped when the Markdown
-      // is parsed (it would be a second title under the page heading), so the
-      // day has to be stated here or the reader cannot tell which day they are
-      // looking at. It is a banner rather than a line of text because it is the
-      // one piece of context that has to survive scrolling.
-      dayBar: {
-        display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'stretch',
-        gap: '8px',
-        padding: `12px ${SPACE.lg} 13px`,
-        borderRadius: RADIUS.lg,
-        // The day is what the whole report is about, so it is the one block
-        // painted in the brand colour instead of a tint of it: on a page of
-        // white cards, a solid band is what the eye lands on first. It flips
-        // with the theme for free — the brand fill is near black in light mode
-        // and near white in dark — so the inverted label stays readable.
-        background: 'var(--dsw-alias-brand-primary)',
-        backgroundImage:
-          'linear-gradient(120deg, color-mix(in srgb, #fff 12%, transparent) 0%, transparent 46%)',
-        border: '1px solid transparent',
-        color: 'var(--dsw-alias-label-primary-inverted, #fff)',
-        boxShadow: '0 2px 4px rgba(15,17,21,.12), 0 12px 26px -16px rgba(15,17,21,.55)',
-      },
-      dayTop: {
-        display: 'flex',
-        alignItems: 'baseline',
-        flexWrap: 'wrap',
-        gap: '4px 8px',
-      },
-      dayValue: {
-        fontSize: '18px',
-        fontWeight: 700,
-        letterSpacing: '-.03em',
-        fontVariantNumeric: 'tabular-nums',
-      },
-      dayMeta: {
-        fontSize: 'var(--dsw-font-xxxs-11)',
-        color: 'color-mix(in srgb, var(--dsw-alias-label-primary-inverted, #fff) 72%, transparent)',
-      },
-      dayToday: {
-        fontSize: 'var(--dsw-font-xxxs-11)',
-        fontWeight: 700,
-        letterSpacing: '.02em',
-        padding: '2px 8px',
-        borderRadius: RADIUS.pill,
-        color: 'var(--dsw-alias-label-primary-inverted, #fff)',
-        background: 'color-mix(in srgb, var(--dsw-alias-label-primary-inverted, #fff) 20%, transparent)',
-      },
-
-      // -- stats ---------------------------------------------------------
-      // The four numbers are a line of text inside the day band, not four more
-      // cards: they qualify the date, they are not a dashboard of their own.
-      stats: {
-        display: 'flex',
-        flexWrap: 'wrap',
-        alignItems: 'baseline',
-        gap: '2px 16px',
-      },
-      stat: {
-        display: 'flex',
-        alignItems: 'baseline',
-        gap: '4px',
-      },
-      statValue: {
-        fontSize: '15px',
-        fontWeight: 700,
-        lineHeight: 1.3,
-        letterSpacing: '-.02em',
-        fontVariantNumeric: 'tabular-nums',
-      },
-      statLabel: {
-        fontSize: 'var(--dsw-font-xxxs-11)',
-        opacity: 0.68,
-      },
-
-      // -- section cards -------------------------------------------------
-      card: {
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '9px',
-        padding: `13px ${SPACE.lg} 15px`,
-        borderRadius: RADIUS.lg,
-        // White on the tinted body: a card that is the same colour as the page
-        // is a heading with a border drawn round it.
-        background: 'var(--dsw-alias-bg-layer-2)',
-        border: '1px solid var(--dsw-alias-border-l1)',
-        boxShadow: '0 1px 2px rgba(15,17,21,.05), 0 10px 24px -18px rgba(15,17,21,.35)',
-      },
-      cardTitle: {
-        display: 'flex',
-        alignItems: 'center',
-        gap: '8px',
-        fontSize: '13px',
-        fontWeight: 600,
-        letterSpacing: '.01em',
-        color: 'var(--dsw-alias-label-primary)',
-      },
-      cardDot: {
-        width: '7px',
-        height: '7px',
-        flex: '0 0 auto',
-        borderRadius: '50%',
-      },
-      cardless: { padding: `0 ${SPACE.xs}`, color: 'var(--dsw-alias-label-tertiary)' },
-
-      // -- markdown ------------------------------------------------------
-      md: { fontSize: '12.5px', lineHeight: 1.8, color: 'var(--dsw-alias-label-primary)' },
-      p: { margin: `0 0 ${SPACE.sm}`, lineHeight: 1.8 },
-      h1: { margin: `${SPACE.md} 0 ${SPACE.sm}`, fontSize: 'var(--dsw-font-m-14, 14px)', fontWeight: 600, letterSpacing: '-.01em' },
-      h2: { margin: `${SPACE.md} 0 ${SPACE.sm}`, fontSize: 'var(--dsw-font-xxs-12)', fontWeight: 600 },
-      h3: { margin: `${SPACE.sm} 0 ${SPACE.xs}`, fontSize: 'var(--dsw-font-xxs-12)', fontWeight: 600, color: 'var(--dsw-alias-label-secondary)' },
-      ul: { margin: `0 0 ${SPACE.sm}`, paddingLeft: '18px' },
-      ol: { margin: `0 0 ${SPACE.sm}`, paddingLeft: '18px' },
-      li: { margin: '3px 0', lineHeight: 1.75 },
-      liChild: { margin: '3px 0', paddingLeft: SPACE.md, lineHeight: 1.7, color: 'var(--dsw-alias-label-secondary)' },
-      quote: {
-        margin: `0 0 ${SPACE.sm}`,
-        padding: `${SPACE.xs} ${SPACE.md}`,
-        borderLeft: '3px solid var(--dsw-alias-border-l3)',
-        borderRadius: `0 ${RADIUS.sm} ${RADIUS.sm} 0`,
-        background: 'var(--dsw-alias-bg-layer-2)',
-        color: 'var(--dsw-alias-label-secondary)',
-      },
-      inlineCode: {
-        padding: '1px 5px',
-        borderRadius: '5px',
-        background: 'var(--dsw-alias-bg-layer-2)',
-        border: '1px solid var(--dsw-alias-border-l1)',
-        fontFamily: 'var(--dsw-font-mono)',
-        fontSize: '0.94em',
-        color: 'var(--dsw-alias-label-primary)',
-      },
-      strong: { fontWeight: 600 },
-
-      // -- tables --------------------------------------------------------
-      tableWrap: {
-        overflowX: 'auto',
-        margin: `0 0 ${SPACE.sm}`,
-        borderRadius: RADIUS.sm,
-        border: '1px solid var(--dsw-alias-border-l2)',
-        background: 'var(--dsw-alias-bg-base)',
-      },
-      table: { width: '100%', borderCollapse: 'collapse', fontSize: 'var(--dsw-font-xxs-12)' },
-      th: {
-        textAlign: 'left',
-        padding: `6px ${SPACE.sm}`,
-        borderBottom: '1px solid var(--dsw-alias-border-l2)',
-        background: 'var(--dsw-alias-bg-layer-1)',
-        color: 'var(--dsw-alias-label-secondary)',
-        fontWeight: 600,
-        whiteSpace: 'nowrap',
-      },
-      td: {
-        padding: `6px ${SPACE.sm}`,
-        borderBottom: '1px solid var(--dsw-alias-border-l1)',
-        verticalAlign: 'top',
-      },
-      trAlt: { background: 'var(--dsw-alias-bg-layer-1)' },
-
-      // -- management panels ---------------------------------------------
-      panel: {
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '10px',
-        padding: `14px ${SPACE.lg} 16px`,
-        borderRadius: RADIUS.lg,
-        // Same surface as a report card: the three management panes are part of
-        // the same page, not a different kind of thing.
-        background: 'var(--dsw-alias-bg-layer-2)',
-        border: '1px solid var(--dsw-alias-border-l1)',
-        boxShadow: '0 1px 2px rgba(15,17,21,.05), 0 10px 24px -18px rgba(15,17,21,.35)',
-      },
-      panelTitle: {
-        display: 'flex',
-        alignItems: 'center',
-        gap: '8px',
-        fontSize: '13px',
-        fontWeight: 600,
-      },
-      panelHint: {
-        fontSize: 'var(--dsw-font-xxxs-11)',
-        color: 'var(--dsw-alias-label-tertiary)',
-        lineHeight: 1.6,
-      },
-      item: {
-        display: 'flex',
-        alignItems: 'center',
-        gap: SPACE.sm,
-        padding: `${SPACE.sm} 10px`,
-        borderRadius: RADIUS.md,
-        border: '1px solid var(--dsw-alias-border-l1)',
-        background: 'var(--dsw-alias-bg-layer-1)',
-        transition: 'background .14s ease, border-color .14s ease',
-      },
-      itemMain: { flex: '1 1 auto', minWidth: 0, display: 'flex', flexDirection: 'column', gap: '2px' },
-      itemTitle: {
-        fontSize: 'var(--dsw-font-xxs-12)',
-        overflow: 'hidden',
-        textOverflow: 'ellipsis',
-        whiteSpace: 'nowrap',
-      },
-      itemMeta: {
-        fontSize: 'var(--dsw-font-xxxs-11)',
-        color: 'var(--dsw-alias-label-tertiary)',
-        overflow: 'hidden',
-        textOverflow: 'ellipsis',
-        whiteSpace: 'nowrap',
-      },
-      badge: {
-        flex: '0 0 auto',
-        padding: '1px 7px',
-        borderRadius: RADIUS.pill,
-        border: '1px solid var(--dsw-alias-border-l1)',
-        fontSize: 'var(--dsw-font-xxxs-11)',
-        background: 'var(--dsw-alias-bg-layer-1)',
-        color: 'var(--dsw-alias-label-tertiary)',
-      },
-      badgeOk: {
-        color: 'var(--dsw-alias-state-success-primary)',
-        borderColor: 'color-mix(in srgb, var(--dsw-alias-state-success-primary) 32%, transparent)',
-      },
-      badgeBad: {
-        color: 'var(--dsw-alias-state-error-primary)',
-        borderColor: 'color-mix(in srgb, var(--dsw-alias-state-error-primary) 32%, transparent)',
-      },
-      smallButton: {
-        flex: '0 0 auto',
-        height: '24px',
-        padding: `0 ${SPACE.sm}`,
-        borderRadius: RADIUS.sm,
-        border: '1px solid var(--dsw-alias-border-l2)',
-        background: 'transparent',
-        color: 'var(--dsw-alias-label-tertiary)',
-        fontSize: 'var(--dsw-font-xxxs-11)',
-        cursor: 'pointer',
-      },
-
-      // -- notices -------------------------------------------------------
-      // These sit outside the scrolling body, so they carry their own horizontal
-      // margin to line up with the body's padding.
-      error: {
-        display: 'flex',
-        alignItems: 'flex-start',
-        gap: SPACE.sm,
-        margin: `${SPACE.sm} ${SPACE.lg} 0`,
-        padding: `9px 10px`,
-        borderRadius: RADIUS.md,
-        fontSize: 'var(--dsw-font-xxs-12)',
-        lineHeight: 1.6,
-        color: 'var(--dsw-alias-state-error-primary)',
-        background: 'color-mix(in srgb, var(--dsw-alias-state-error-primary) 9%, transparent)',
-        border: '1px solid color-mix(in srgb, var(--dsw-alias-state-error-primary) 34%, transparent)',
-        borderLeft: '3px solid var(--dsw-alias-state-error-primary)',
-      },
-      errorText: { flex: '1 1 auto', lineHeight: 1.55, wordBreak: 'break-word' },
-      status: {
-        display: 'flex',
-        alignItems: 'center',
-        gap: SPACE.sm,
-        margin: `${SPACE.sm} ${SPACE.lg} 0`,
-        padding: `6px 10px`,
-        borderRadius: RADIUS.md,
-        fontSize: 'var(--dsw-font-xxxs-11)',
-        color: 'var(--dsw-alias-label-secondary)',
-        background: 'var(--dsw-alias-bg-layer-1)',
-        border: '1px solid var(--dsw-alias-border-l1)',
-      },
-
-      // -- forms ---------------------------------------------------------
-      // A narrow sidebar gives an input about 120px next to a select and two
-      // buttons, which is too little to type a path into. The input therefore
-      // gets a row of its own and the controls sit under it, right-aligned.
-      form: { display: 'flex', flexDirection: 'column', gap: '6px' },
-      formInput: {
-        width: '100%',
-        boxSizing: 'border-box',
-        height: '30px',
-        borderRadius: RADIUS.md,
-        border: '1px solid var(--dsw-alias-border-l2)',
-        background: 'var(--dsw-alias-bg-base)',
-        color: 'var(--dsw-alias-label-primary)',
-        fontSize: 'var(--dsw-font-xxs-12)',
-        padding: `0 10px`,
-      },
-      formActions: { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: SPACE.xs },
-
-      // Small print under the report: when it is built next and what the last
-      // push said. Muted text, no box — a notice strip for a footnote was one
-      // more border between the reader and the document.
-      footer: {
-        display: 'flex',
-        flexDirection: 'column',
-        gap: '2px',
-        padding: `2px ${SPACE.xs}`,
-        fontSize: 'var(--dsw-font-xxxs-11)',
-        color: 'var(--dsw-alias-label-tertiary)',
-        lineHeight: 1.6,
-      },
-
-      // -- full page -----------------------------------------------------
-      page: {
-        display: 'flex',
-        flexDirection: 'column',
-        height: '100%',
-        minHeight: 0,
-        background: 'var(--dsw-alias-bg-base)',
-        color: 'var(--dsw-alias-label-primary)',
-        fontFamily: 'var(--dsw-font-family)',
-      },
-      pageHeader: {
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: SPACE.md,
-        padding: `14px ${SPACE.lg}`,
-        // A full page states its own title above the panel's toolbar, so the
-        // two headers must not read as one undifferentiated block.
-        borderBottom: '1px solid var(--dsw-alias-border-l2)',
-        background: 'var(--dsw-alias-bg-base)',
-      },
-      pageHeading: { display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 },
-      pageTitle: {
-        fontSize: 'var(--dsw-font-l-16, 16px)',
-        fontWeight: 600,
-        letterSpacing: '-.02em',
-      },
-      pageSubtitle: {
-        fontSize: 'var(--dsw-font-xxxs-11)',
-        color: 'var(--dsw-alias-label-tertiary)',
-      },
-      pageBody: { flex: '1 1 auto', minHeight: 0, display: 'flex' },
-    }
-
-    /**
-     * One row of a management list: a title, a quiet second line, and actions.
-     *
-     * Shared by the push targets, the git directories and the hand-written
-     * entries so the three panels cannot drift apart visually.
-     */
-    function ItemRow(props) {
-      const main = [
-        h('div', { key: 'title', style: styles.itemTitle, title: props.title }, props.title),
-        props.meta === undefined || props.meta.length === 0
-          ? null
-          : h('div', { key: 'meta', style: styles.itemMeta, title: props.meta }, props.meta),
-      ]
-      if (props.chips !== undefined && props.chips !== null) main.push(props.chips)
-      const children = [h('div', { key: 'main', style: styles.itemMain }, main)]
-      if (props.badge !== undefined && String(props.badge).length > 0) {
-        const tone = props.badgeOk === true ? styles.badgeOk : props.badgeOk === false ? styles.badgeBad : undefined
-        children.push(h('span', { key: 'badge', style: { ...styles.badge, ...(tone ?? {}) } }, String(props.badge)))
+      if (groups.other.length > 0) {
+        tabs.push({ key: 'other', label: t('other'), sections: groups.other, count: groups.other.reduce((n, s) => n + countSection(s), 0) })
       }
-      if (typeof props.onRemove === 'function') {
-        children.push(
-          h(
-            'button',
-            { key: 'remove', type: 'button', style: styles.smallButton, disabled: props.busy, onClick: () => props.onRemove() },
-            props.removeLabel,
-          ),
-        )
-      }
-      return h('div', { key: props.key, className: CLASS.item, style: styles.item }, children)
+      return { summary, tabs }
     }
 
-    /** Each life area wears the same colour in the report and on its chips. */
-    const CATEGORY_TONES = { work: TONE.sky, study: TONE.amber, research: TONE.violet }
+    function renderTabSections(tab, prefix) {
+      const out = []
+      tab.sections.forEach((section, sIdx) => {
+        const children = []
+        if (tab.key === 'other' && section.title.length > 0) {
+          children.push(h('h3', { key: 'h', style: styles.otherTitle }, inline(section.title, `${prefix}-${sIdx}-h`)))
+        }
+        section.blocks.forEach((block, bIdx) => children.push(renderBlock(block, `${prefix}-${sIdx}-${bIdx}`)))
+        out.push(h('section', { key: `${prefix}-${sIdx}`, style: tab.key === 'other' ? styles.otherSection : undefined }, children))
+      })
+      return out
+    }
 
-    /**
-     * Three toggleable pills for one directory's life areas.
-     *
-     * None lit means "guess from the path". Several may be lit at once: a side
-     * project can be both study and personal research, and a day that touched
-     * it then lists it under both headings.
-     */
+    // ------------------------------------------------------------ category chips ---
+
     function CategoryChips(props) {
       const t = props.t
-      const chosen = Array.isArray(props.value) ? props.value : []
-      return h(
-        'div',
-        { key: 'chips', role: 'group', title: t('categoryHint'), style: styles.chips },
-        ...Object.entries(CATEGORY_KEYS).map(([key, labelKey]) => {
-          const on = chosen.includes(key)
-          const tone = CATEGORY_TONES[key] ?? TONE.brand
-          const style = on
-            ? {
-                ...styles.chip,
-                color: inkOf(tone),
-                background: tintOf(tone, 14),
-                borderColor: tintOf(tone, 46),
-                boxShadow: `inset 0 0 0 1px ${tintOf(tone, 22)}`,
-              }
-            : styles.chip
-          return h(
-            'button',
-            {
-              key,
-              type: 'button',
-              disabled: props.disabled === true,
-              'aria-pressed': on,
-              style,
-              onClick: () => props.onToggle?.(key),
-            },
-            t(labelKey),
-          )
-        }),
-      )
+      const value = Array.isArray(props.value) ? props.value : []
+      const on = (key) => value.includes(key)
+      return h('div', { role: 'group', 'aria-label': t('categoryPick'), title: t('categoryHint'), style: styles.chips }, CATEGORY_ORDER.map((key) => {
+        const active = on(key)
+        return h('button', {
+          key, type: 'button', className: 'dsh-dr-chip' + (active ? ' is-on' : ''),
+          style: active ? { ...styles.chip, ...styles.chipOn(CATEGORY_COLORS[key]) } : styles.chip,
+          'aria-pressed': active, disabled: props.busy === true,
+          onClick: () => props.onToggle(key),
+        }, [
+          h('span', { key: 'd', style: { ...styles.dot, marginTop: 0, background: active ? CATEGORY_COLORS[key] : 'var(--dsw-alias-label-tertiary)' } }),
+          h('span', { key: 'l' }, categoryLabel(key, t)),
+        ])
+      }))
     }
 
-    /** A titled panel with a hint line, wrapping one management list. */
-    function PanelSection(props) {
-      const tone = props.tone ?? TONE.brand
-      return h(
-        'section',
-        { style: styles.panel },
-        h(
-          'div',
-          { key: 'title', style: styles.panelTitle },
-          h('span', { key: 'dot', style: { ...styles.cardDot, background: tone } }),
-          h('span', { key: 'text', style: { color: inkOf(tone) } }, props.title),
-        ),
-        props.hint === undefined ? null : h('div', { key: 'hint', style: styles.panelHint }, props.hint),
-        props.children,
-      )
-    }
+    // -------------------------------------------------------------------- panel ---
 
-    /** The four headline numbers, as one line of text inside the day band. */
-    function Stats(props) {
-      const t = props.t
-      const stats = props.stats ?? {}
-      const cells = [
-        { key: 'sessions', value: stats.sessions, label: t('statsSessions') },
-        { key: 'turns', value: stats.turns, label: t('statsTurns') },
-        { key: 'files', value: stats.filesChanged, label: t('statsFiles') },
-        { key: 'commits', value: stats.commits, label: t('statsCommits') },
-      ]
-      return h(
-        'div',
-        { key: 'stats', style: styles.stats },
-        cells.map((cell) =>
-          h(
-            'span',
-            { key: cell.key, style: styles.stat },
-            h('span', { key: 'v', style: styles.statValue }, String(Number.isFinite(cell.value) ? cell.value : 0)),
-            h('span', { key: 'l', style: styles.statLabel }, cell.label),
-          ),
-        ),
-      )
-    }
-
-    /**
-     * The panel body.
-     *
-     * Three concerns live here and are kept visually separate: the day being
-     * read (date picker and the report itself), the tools that act on it
-     * (build, export, push), and the three lists that feed it (git directories,
-     * hand-written entries, push targets). Only the first is always on screen;
-     * the lists open on demand, because a report is read far more often than
-     * the plumbing is adjusted.
-     */
     function Panel(props) {
       const t = props.t
+      const inPage = props.inPage === true
+      const [uid] = useState(() => 'dr-' + (++instanceSeq))
+      const scrollTop = () => scrollToTop(uid)
       const [reports, setReports] = useState([])
       const [date, setDate] = useState('')
       const [record, setRecord] = useState(undefined)
-      /** The day the loaded record belongs to; '' while nothing is loaded. */
       const [loadedDate, setLoadedDate] = useState('')
-      const [busy, setBusy] = useState(false)
+      const [bodyError, setBodyError] = useState(null)
+      const [busy, setBusy] = useState('')
       const [error, setError] = useState('')
-      const [status, setStatus] = useState('')
+      const [toast, setToast] = useState('')
       const [loaded, setLoaded] = useState(false)
       const [format, setFormat] = useState('md')
       const [targets, setTargets] = useState([])
       const [repos, setRepos] = useState([])
       const [repoStatus, setRepoStatus] = useState({})
       const [entries, setEntries] = useState([])
-      const [pane, setPane] = useState('')
+      const [entriesFor, setEntriesFor] = useState('')
+      const [settings, setSettings] = useState(undefined)
+      const [view, setView] = useState('read')
+      const [pane, setPane] = useState('entries')
+      const [detailTab, setDetailTab] = useState('')
+      const [menu, setMenu] = useState('')
+      const [confirm, setConfirm] = useState('')
+      const [formOpen, setFormOpen] = useState('')
       const [newUrl, setNewUrl] = useState('')
       const [newKind, setNewKind] = useState('webhook')
       const [newPath, setNewPath] = useState('')
       const [newText, setNewText] = useState('')
       const [newEntryKind, setNewEntryKind] = useState('done')
       const [newEntryCategory, setNewEntryCategory] = useState('work')
-      /** The host-side settings, so the panel can say when a report is due. */
-      const [settings, setSettings] = useState(undefined)
+      const [dateSeq] = useState(() => ({ current: 0 }))
+      const [viewRef] = useState(() => ({ current: '' }))
+      const [entriesRef] = useState(() => ({ current: '' }))
+      const [entriesSeq] = useState(() => ({ current: 0 }))
+      const [fallbackRef] = useState(() => ({ current: '' }))
+      const [timer] = useState(() => ({ id: null }))
+      const [addLock] = useState(() => ({ active: false }))
+      viewRef.current = date
 
-      /** Run one mutating action with shared busy/error handling. */
-      const act = useCallback(
-        async (label, run) => {
-          setBusy(true)
-          setError('')
-          setStatus(label)
-          try {
-            const message = await run()
-            setStatus(typeof message === 'string' ? message : '')
-          } catch (cause) {
-            setError(describeError(cause, t))
-            setStatus('')
-          } finally {
-            setBusy(false)
-          }
-        },
-        [t],
-      )
+      const notify = useCallback((message) => {
+        if (typeof message !== 'string' || message.length === 0) return
+        setToast(message)
+        if (timer.id !== null) clearTimeout(timer.id)
+        timer.id = setTimeout(() => { timer.id = null; setToast('') }, 5000)
+      }, [timer])
 
-      const refresh = useCallback(async () => {
+      useEffect(() => () => {
+        if (timer.id !== null) { clearTimeout(timer.id); timer.id = null }
+      }, [timer])
+
+      const act = useCallback(async (label, run) => {
+        setBusy(label)
+        setError('')
+        try {
+          const message = await run()
+          if (typeof message === 'string' && message.length > 0) notify(message)
+        } catch (cause) {
+          setError(describeError(cause, t))
+        } finally {
+          setBusy((current) => (current === label ? '' : current))
+        }
+      }, [t, notify])
+
+      const refreshList = useCallback(async () => {
         const result = await call('list')
         const rows = Array.isArray(result.reports) ? result.reports : []
         setReports(rows)
-        // Open on the day worth reading: today when it has a report, else
-        // yesterday when it has one, else today (an empty today is the one
-        // case where the panel should ask to be filled). Landing on the newest
-        // stored report instead would silently show yesterday while the
-        // reader believes they asked for today.
-        setDate((current) => current || preferredDate(rows))
+        setDate((current) => {
+          if (!current) return preferredDate(rows)
+          if (fallbackRef.current && current === fallbackRef.current) {
+            fallbackRef.current = ''
+            return preferredDate(rows)
+          }
+          return current
+        })
         setLoaded(true)
       }, [])
+
+      const loadReport = useCallback(async (day) => {
+        const seq = ++dateSeq.current
+        if (typeof day !== 'string' || day.length === 0) {
+          setRecord(undefined)
+          setLoadedDate('')
+          setBodyError(null)
+          return
+        }
+        setLoadedDate('')
+        try {
+          const result = await callOrNull(`get?date=${encodeURIComponent(day)}`)
+          if (seq !== dateSeq.current) return
+          setRecord(result?.report)
+          setBodyError(null)
+          setLoadedDate(day)
+        } catch (cause) {
+          if (seq !== dateSeq.current) return
+          setRecord(undefined)
+          setBodyError({ date: day, cause })
+          setLoadedDate(day)
+        }
+      }, [dateSeq])
+
+      const loadEntries = useCallback(async (day) => {
+        // Number every request, not just remember its day. Flipping the date
+        // A → B → A quick enough leaves two A requests in flight; without a
+        // sequence number the older one could arrive last, replace the newer
+        // list, or (if it failed) empty it and raise a stale error.
+        const seq = ++entriesSeq.current
+        entriesRef.current = day
+        if (typeof day !== 'string' || day.length === 0) { setEntries([]); setEntriesFor(''); return }
+        try {
+          const result = await call(`entries?date=${encodeURIComponent(day)}`)
+          if (seq !== entriesSeq.current) return
+          setEntries(Array.isArray(result.entries) ? result.entries : [])
+          setEntriesFor(day)
+        } catch (cause) {
+          if (seq !== entriesSeq.current) return
+          setEntries([])
+          setEntriesFor(day)
+          throw cause
+        }
+      }, [entriesRef, entriesSeq])
 
       const loadTargets = useCallback(async () => {
         const result = await call('targets')
         setTargets(Array.isArray(result.targets) ? result.targets : [])
       }, [])
-
       const loadRepos = useCallback(async () => {
         const result = await call('repos')
         setRepos(Array.isArray(result.repos) ? result.repos : [])
       }, [])
-
-      /**
-       * Read the host-side settings.
-       *
-       * A panel that never says when the next report is due makes an empty
-       * day look like a bug: the reader cannot tell "not built yet" from
-       * "will never be built". The endpoint may be missing on an older host,
-       * which is not worth an error banner — the panel just stays quiet.
-       */
       const loadSettings = useCallback(async () => {
         const result = await call('config')
         setSettings(result.config ?? {})
       }, [])
 
-      const loadEntries = useCallback(async (day) => {
-        if (typeof day !== 'string' || day.length === 0) {
-          setEntries([])
-          return
-        }
-        const result = await call(`entries?date=${encodeURIComponent(day)}`)
-        setEntries(Array.isArray(result.entries) ? result.entries : [])
-      }, [])
-
-      const load = useCallback(async (day) => {
-        if (typeof day !== 'string' || day.length === 0) {
-          setRecord(undefined)
-          setLoadedDate('')
-          return
-        }
-        const result = await callOrNull(`get?date=${encodeURIComponent(day)}`)
-        setRecord(result?.report)
-        setLoadedDate(day)
-      }, [])
-
       useEffect(() => {
-        void refresh().catch((cause) => {
+        void refreshList().catch((cause) => {
           setError(describeError(cause, t))
-          // Stop pretending to load: the banner already says what went wrong,
-          // and a card that reads 「加载中」 forever looks like a hung panel.
+          const fallback = dateKey(Date.now())
+          fallbackRef.current = fallback
+          setDate((current) => current || fallback)
           setLoaded(true)
         })
-      }, [refresh])
+      }, [refreshList])
 
       useEffect(() => {
-        void loadTargets().catch(() => {
-          // A missing endpoint is not worth an error banner.
-        })
+        void loadTargets().catch(() => {})
         void loadRepos().catch(() => {})
         void loadSettings().catch(() => {})
-      }, [loadRepos, loadSettings, loadTargets])
+      }, [loadTargets, loadRepos, loadSettings])
 
       useEffect(() => {
-        void load(date).catch((cause) => setError(describeError(cause, t)))
-        void loadEntries(date).catch(() => {})
-      }, [date, load, loadEntries])
+        setDetailTab('')
+        if (date.length === 0) return
+        void loadReport(date)
+        void loadEntries(date).catch((cause) => setError(describeError(cause, t)))
+      }, [date, loadReport, loadEntries])
 
-      /**
-       * Rebuild one day and show the result.
-       *
-       * The freshly built record is put on screen directly. Relying on the
-       * `date` effect to reload it would leave the panel showing the previous
-       * build whenever the selected date did not change — which is exactly the
-       * common case of pressing "生成" twice.
-       */
-      const build = (day) =>
-        act(t('workingBuild'), async () => {
-          const target = typeof day === 'string' && day.length > 0 ? day : date
-          if (target.length === 0) return ''
-          const result = await call('build', { date: target })
-          if (result.report !== undefined) setRecord(result.report)
-          await refresh()
-          if (typeof result.report?.date === 'string') setDate(result.report.date)
-          await loadEntries(target)
-          // A build that silently returns to the idle state is indistinguishable
-          // from a build that did nothing, so it always reports what it found.
-          const stats = result.report?.stats
-          if (stats === undefined) return `${t('built')} ${target}`
-          return `${t('built')} ${result.report.date ?? target} · ${stats.sessions} ${t('statsSessions')} · ${stats.turns} ${t('statsTurns')} · ${stats.filesChanged} ${t('statsFiles')} · ${stats.commits} ${t('statsCommits')}`
-        })
-
-      const exportIt = () =>
-        act(t('workingExport'), async () => {
-          if (date.length === 0) return ''
-          const result = await call('export', { date, sessionId: props.sessionId, format })
-          return `${t('exportedTo')} ${result.file}`
-        })
-
-      const exportIcs = () =>
-        act(t('workingCalendar'), async () => {
-          if (date.length === 0) return ''
-          const result = await call('ics', { date, sessionId: props.sessionId })
-          // The file is written either way, so say which half failed rather
-          // than one blanket "done": the usual cause is a missing automation
-          // permission, and the message names it.
-          if (result.calendar !== undefined && result.calendar.ok === false) {
-            return `${t('icsFailed')}:${result.calendar.error ?? '?'} · ${t('icsTo')} ${result.file}`
-          }
-          return `${t('icsTo')} ${result.file}`
-        })
-
-      const pushIt = () =>
-        act(t('workingPush'), async () => {
-          if (date.length === 0) return ''
-          if (targets.length === 0) return t('noPushTargets')
-          const result = await call('push', { date })
-          const rows = Array.isArray(result.results) ? result.results : []
-          if (rows.length === 0) return t('pushed')
-          return rows.map((row) => `${row.target}: ${row.ok ? 'ok' : row.error}`).join(' · ')
-        })
-
-      const addTarget = () =>
-        act(t('workingSave'), async () => {
-          if (newUrl.trim().length === 0) return ''
-          await call('targets', { kind: newKind, url: newUrl.trim() })
-          setNewUrl('')
-          await loadTargets()
-          return t('saved')
-        })
-
-      const removeTarget = (id) =>
-        act(t('workingRemove'), async () => {
-          await call('targets', { op: 'remove', id })
-          await loadTargets()
-          return t('removed')
-        })
-
-      const addRepo = () =>
-        act(t('workingSave'), async () => {
-          if (newPath.trim().length === 0) return ''
-          await call('repos', { path: newPath.trim() })
-          setNewPath('')
-          await loadRepos()
-          return t('saved')
-        })
-
-      const removeRepo = (id) =>
-        act(t('workingRemove'), async () => {
-          await call('repos', { op: 'remove', id })
-          await loadRepos()
-          return t('removed')
-        })
-
-      /**
-       * Change which life areas one directory belongs to. A directory may be in
-       * several at once. The server re-renders every stored report it appears
-       * in, so the panel reloads the day it is showing instead of leaving the
-       * old wording on screen.
-       */
-      const setRepoCategories = (repo, categories) =>
-        act(t('workingSave'), async () => {
-          await call('repos', { id: repo.id, path: repo.path, categories })
-          await Promise.all([loadRepos(), load(date)])
-          return t('saved')
-        })
-
-      /** Flip one life area on or off for a directory, leaving the others as they are. */
-      const toggleRepoCategory = (repo, key) => {
-        const current = Array.isArray(repo.categories) ? repo.categories : []
-        const next = current.includes(key) ? current.filter((item) => item !== key) : [...current, key]
-        return setRepoCategories(repo, next)
-      }
-
-      const checkRepos = () =>
-        act(t('checking'), async () => {
-          const result = await call('repos', { op: 'check' })
-          const map = {}
-          for (const row of Array.isArray(result.status) ? result.status : []) map[row.path] = row
-          setRepoStatus(map)
-          return ''
-        })
-
-      const addEntry = () =>
-        act(t('workingSave'), async () => {
-          if (newText.trim().length === 0 || date.length === 0) return ''
-          await call('entries', { date, kind: newEntryKind, text: newText.trim(), category: newEntryCategory })
-          setNewText('')
-          await Promise.all([loadEntries(date), load(date), refresh()])
-          return t('saved')
-        })
-
-      const removeEntry = (id) =>
-        act(t('workingRemove'), async () => {
-          await call('entries', { op: 'remove', date, id })
-          await Promise.all([loadEntries(date), load(date), refresh()])
-          return t('removed')
-        })
+      const today = dateKey(Date.now())
+      const yesterday = dateKey(Date.now() - 86400000)
+      const hasReport = record !== undefined && loadedDate === date
+      const yesterdayReady = reports.some((row) => row.date === yesterday && (row.status ?? 'ready') === 'ready')
+      const hasEnabledTarget = targets.some((target) => target.enabled === true)
+      const scheduleLine = settings === undefined || settings.scheduleEnabled === undefined
+        ? ''
+        : settings.scheduleEnabled !== true
+          ? t('scheduleOff')
+          : !settings.scheduleTime ? t('scheduleUnknown') : fill(t('scheduleLine'), { time: settings.scheduleTime })
+      const lastPush = hasReport && Array.isArray(record.pushes) && record.pushes.length > 0 ? record.pushes[record.pushes.length - 1] : null
+      const pushLine = lastPush
+        ? `${t('pushLine')}: ${lastPush.target} · ${lastPush.ok === false ? `${t('pushFailed')}${lastPush.error ? ` (${lastPush.error})` : ''}` : t('pushOk')}`
+        : ''
+      const model = useMemo(() => buildReportModel(hasReport ? record.markdown : '', t), [hasReport, record?.markdown, t])
+      const summaryRows = model.summary ? summaryItems(model.summary) : []
 
       const options = useMemo(() => {
-        const seen = new Set(reports.map((row) => row.date))
-        const today = dateKey(Date.now())
-        if (!seen.has(today)) seen.add(today)
-        return [...seen].sort((a, b) => (a < b ? 1 : a > b ? -1 : 0))
-      }, [reports])
+        const map = new Map()
+        const add = (value, sessions) => {
+          if (!value || typeof value !== 'string' || value > today) return
+          if (!map.has(value)) map.set(value, sessions)
+        }
+        for (const row of reports) add(row.date, typeof row.stats?.sessions === 'number' ? row.stats.sessions : null)
+        add(today, undefined)
+        add(date, undefined)
+        add(yesterday, undefined)
+        add(addDays(today, -2), undefined)
+        return [...map.entries()].map(([value, sessions]) => ({ value, sessions })).sort((a, b) => b.value.localeCompare(a.value))
+      }, [reports, date, today, yesterday])
 
-      /**
-       * What the date picker shows for each day.
-       *
-       * A bare list of dates makes the reader open every one of them to find
-       * out which days are worth reading. Each option therefore carries what
-       * the day holds — how many sessions and files went into it — and the
-       * days without a report say so, so an empty day is visible before it is
-       * clicked rather than after.
-       */
       const dayLabels = useMemo(() => {
-        const byDate = new Map()
-        for (const row of reports) byDate.set(row.date, row)
-        const labels = new Map()
-        for (const day of options) {
-          const row = byDate.get(day)
-          if (row === undefined) {
-            labels.set(day, `${day} · ${t('noReportShort')}`)
-            continue
+        const map = {}
+        for (const option of options) {
+          const info = describeDay(option.value, t)
+          const state = typeof option.sessions === 'number'
+            ? `${option.sessions} ${t('statsSessions')}`
+            : option.sessions === null
+              ? t('reportReadyShort')
+              : t('noReportShort')
+          map[option.value] = `${shortDate(option.value)} ${info.weekday} · ${state}`
+        }
+        return map
+      }, [options, t])
+
+      const chooseDate = (next) => {
+        if (typeof next !== 'string' || next.length === 0) { setMenu(''); return }
+        if (next > today) { setMenu(''); return }
+        fallbackRef.current = ''
+        if (next === date) { setMenu(''); return }
+        setMenu('')
+        setConfirm('')
+        setFormOpen('')
+        setDate(next)
+        scrollTop()
+      }
+
+      const switchView = (next) => {
+        if (next === view) return
+        setMenu('')
+        setConfirm('')
+        setFormOpen('')
+        setView(next)
+        scrollTop()
+      }
+
+      const switchPane = (next) => {
+        if (next === pane) return
+        setMenu('')
+        setConfirm('')
+        setFormOpen('')
+        setPane(next)
+        scrollTop()
+      }
+
+      const refreshNow = () => act('refresh', async () => {
+        await refreshList()
+        await loadReport(viewRef.current)
+        if (entriesRef.current) await loadEntries(entriesRef.current)
+        return t('refreshed')
+      })
+
+      const addTarget = () => act('addTarget', async () => {
+        const url = newUrl.trim()
+        if (!url) return ''
+        await call('targets', { kind: newKind, url })
+        setNewUrl('')
+        setNewKind('webhook')
+        setFormOpen('')
+        await loadTargets()
+        return t('saved')
+      })
+      const removeTarget = (id) => act('removeTarget', async () => {
+        await call('targets', { op: 'remove', id })
+        await loadTargets()
+        setConfirm('')
+        return t('removed')
+      })
+      const addRepo = () => act('addRepo', async () => {
+        const path = newPath.trim()
+        if (!path) return ''
+        await call('repos', { path })
+        setNewPath('')
+        setFormOpen('')
+        await loadRepos()
+        return t('saved')
+      })
+      const removeRepo = (id) => act('removeRepo', async () => {
+        await call('repos', { op: 'remove', id })
+        await loadRepos()
+        setConfirm('')
+        return t('removed')
+      })
+      const toggleRepoCategory = (repo, key) => act('toggleRepo', async () => {
+        const current = Array.isArray(repo.categories) ? repo.categories : []
+        const categories = current.includes(key) ? current.filter((c) => c !== key) : [...current, key]
+        await call('repos', { id: repo.id, path: repo.path, categories })
+        await loadRepos()
+        await loadReport(viewRef.current)
+        return t('saved')
+      })
+      const checkRepos = () => act('check', async () => {
+        const result = await call('repos', { op: 'check' })
+        const map = {}
+        for (const row of Array.isArray(result.status) ? result.status : []) map[row.path] = row
+        setRepoStatus(map)
+        return ''
+      })
+      const addEntry = () => {
+        // Close the gap between click and disabled render: a held Enter or a
+        // double tap must not post the same line twice.
+        if (addLock.active) return Promise.resolve()
+        addLock.active = true
+        return act('addEntry', async () => {
+          const text = newText.trim()
+          if (!text || date.length === 0) return ''
+          if (text.length > 500) throw new Error('entry text is too long (max 500 characters)')
+          const day = date
+          const result = await call('entries', { date: day, kind: newEntryKind, text, category: newEntryCategory })
+          setNewText('')
+          setFormOpen('')
+          // The save response carries the authoritative list for this day.
+          // Applying it directly means a later read failure cannot make the
+          // saved line vanish from the screen and invite a duplicate entry.
+          if (entriesRef.current === day && Array.isArray(result?.entries)) {
+            setEntries(result.entries)
+            setEntriesFor(day)
           }
-          const sessions = row.stats?.sessions ?? 0
-          const files = row.stats?.filesChanged ?? 0
-          const size = `${sessions} ${t('statsSessions')}`
-          const touched = files > 0 ? ` · ${files} ${t('statsFiles')}` : ''
-          labels.set(day, `${day} · ${size}${touched}`)
+          await Promise.all([loadReport(day), refreshList()])
+          return t('saved')
+        }).finally(() => { addLock.active = false })
+      }
+      const removeEntry = (id) => act('removeEntry', async () => {
+        const day = date
+        const result = await call('entries', { op: 'remove', date: day, id })
+        setConfirm('')
+        if (entriesRef.current === day && Array.isArray(result?.entries)) {
+          setEntries(result.entries)
+          setEntriesFor(day)
         }
-        return labels
-      }, [options, reports, t])
+        await Promise.all([loadReport(day), refreshList()])
+        return t('removed')
+      })
 
-      const disabled = busy
-      const noDate = date.length === 0
+      const build = (day) => act('build', async () => {
+        const target = typeof day === 'string' && day.length > 0 ? day : date
+        if (!target) return ''
+        const origin = viewRef.current || target
+        const result = await call('build', { date: target })
+        const fresh = result.report
+        await refreshList()
+        if (viewRef.current === origin) {
+          if (target === origin) {
+            if (fresh !== undefined) {
+              setRecord(fresh)
+              setLoadedDate(target)
+              setBodyError(null)
+            } else {
+              await loadReport(target)
+            }
+            await loadEntries(target).catch(() => {})
+          } else {
+            setDate(target)
+          }
+        }
+        const stats = fresh?.stats
+        if (stats === undefined) return `${t('built')} ${target}`
+        return `${t('built')} ${fresh.date ?? target} · ${stats.sessions ?? 0} ${t('statsSessions')} · ${stats.turns ?? 0} ${t('statsTurns')} · ${stats.filesChanged ?? 0} ${t('statsFiles')} · ${stats.commits ?? 0} ${t('statsCommits')}`
+      })
 
-      /**
-       * Whether the selected day has a report to act on.
-       *
-       * Export, Calendar and push all need a stored report; the server
-       * answers "no report for <date>" and the buttons look like they failed.
-       * Disabling them up front — with the reason in the tooltip — turns a
-       * confusing error into an obvious next step.
-       */
-      const hasReport = record !== undefined && loadedDate === date
-      const noReport = !noDate && !hasReport
+      const exportIt = (chosen) => act('export', async () => {
+        if (!date) return ''
+        const result = await call('export', { date, sessionId: props.sessionId, format: chosen ?? format })
+        return `${t('exportedTo')} ${result.file}`
+      })
+      const exportIcs = () => act('calendar', async () => {
+        if (!date) return ''
+        const result = await call('ics', { date, sessionId: props.sessionId })
+        if (result.calendar && result.calendar.ok === false) {
+          return `${t('icsFailed')}: ${result.calendar.error ?? '?'} · ${t('icsTo')} ${result.file}`
+        }
+        return `${t('icsTo')} ${result.file}`
+      })
+      const pushIt = () => act('push', async () => {
+        if (targets.length === 0) return t('noPushTargets')
+        if (!date) return ''
+        const result = await call('push', { date })
+        const rows = Array.isArray(result.results) ? result.results : []
+        if (rows.length === 0) return t('pushed')
+        return rows.map((row) => `${row.target}: ${row.ok ? t('pushOk') : (row.error ?? t('pushFailed'))}`).join(' · ')
+      })
 
-      // What the day banner says. The time range comes from the record itself
-      // when it exists (it is the window the report actually covers) and is
-      // omitted while there is nothing to read.
-      const bannerDay = record?.date ?? date
-      const dayInfo = describeDay(bannerDay, t)
-      const dayBanner = {
-        date: bannerDay,
-        weekday: dayInfo.weekday,
-        relative: dayInfo.relative,
-        range:
-          Number.isFinite(record?.from) && Number.isFinite(record?.to)
-            ? `${clockKey(record.from)} – ${clockKey(record.to) === '00:00' ? '24:00' : clockKey(record.to)}`
-            : '',
-        // When the stored report was last written. A daily report that was
-        // rebuilt five minutes ago is a different document from one built
-        // yesterday morning, and the reader cannot tell them apart otherwise.
-        updated:
-          Number.isFinite(record?.updatedAt) && record.updatedAt > 0 ? `${t('updatedAt')} ${clockKey(record.updatedAt)}` : '',
+      const retryAll = async () => {
+        setError('')
+        try {
+          const day = viewRef.current
+          const tasks = [refreshList(), loadTargets(), loadRepos(), loadSettings()]
+          if (day) {
+            tasks.push(loadReport(day))
+            tasks.push(loadEntries(day))
+          }
+          const settled = await Promise.allSettled(tasks)
+          const failed = settled.find((result) => result.status === 'rejected')
+          if (failed) throw failed.reason
+        } catch (cause) {
+          setError(describeError(cause, t))
+        }
       }
 
-      /**
-       * How the last delivery went.
-       *
-       * Push happens in the background on a schedule, so the panel is often
-       * the only place where the outcome is visible. The newest push is
-       * reported with the target it went to and whether it landed.
-       */
-      const pushLine = (() => {
-        const pushes = Array.isArray(record?.pushes) ? record.pushes : []
-        if (pushes.length === 0) return ''
-        const last = pushes[pushes.length - 1]
-        const outcome = last?.ok === false ? t('pushFailed') : t('pushOk')
-        const reason = last?.ok === false && last.error ? ` (${last.error})` : ''
-        return `${t('pushLine')}: ${last?.target ?? '?'} · ${outcome}${reason}`
-      })()
+      // ------------------------------------------------------------- pieces ---
 
-      /**
-       * When the next report is due.
-       *
-       * The schedule lives in the host's configuration, so the panel has to
-       * ask for it. Saying it out loud turns "the report is missing" from a
-       * mystery into "it comes at nine tomorrow" — and when the schedule is
-       * switched off, it says that too, because a missing report then has an
-       * obvious cause.
-       */
-      const scheduleLine = (() => {
-        if (settings === undefined) return ''
-        // An endpoint that answered without the schedule is not evidence that
-        // the schedule is off, so the panel stays quiet instead of saying
-        // something it does not know.
-        if (settings.scheduleEnabled === undefined) return ''
-        if (settings.scheduleEnabled !== true) return t('scheduleOff')
-        const time = typeof settings.scheduleTime === 'string' ? settings.scheduleTime : ''
-        if (time.length === 0) return t('scheduleUnknown')
-        return fill(t('scheduleLine'), { time })
-      })()
+      const renderDateNav = (style) => h('div', { style: { ...styles.dateNav, ...(style ?? {}) } }, [
+        h('button', {
+          key: 'prev', type: 'button', className: 'dsh-dr-icon', style: styles.iconBtn,
+          'aria-label': t('prevDay'), title: t('prevDay'), disabled: busy !== '' || !date,
+          onClick: () => chooseDate(addDays(date, -1)),
+        }, h(Icon, { name: 'left', size: 16 })),
+        h('select', {
+          key: 'pick', className: 'dsh-dr-datein', style: styles.dateSelect, value: date || '', disabled: busy !== '' || options.length === 0,
+          'aria-label': t('pickDate'), title: t('pickDate'),
+          onChange: (event) => chooseDate(event.target.value),
+        }, options.map((option) => h('option', { key: option.value, value: option.value }, dayLabels[option.value] ?? option.value))),
+        h('button', {
+          key: 'next', type: 'button', className: 'dsh-dr-icon', style: styles.iconBtn,
+          'aria-label': t('nextDay'), title: t('nextDay'), disabled: busy !== '' || !date || date >= today,
+          onClick: () => chooseDate(addDays(date, 1)),
+        }, h(Icon, { name: 'right', size: 16 })),
+        h('button', {
+          key: 'today', type: 'button', className: 'dsh-dr-ghost', style: styles.ghost,
+          disabled: busy !== '' || !date || date === today, onClick: () => chooseDate(today),
+        }, t('today')),
+      ])
 
-      const toggle = (key, paneId, label, count) => {
-        const open = pane === paneId
-        return h(
-          'button',
-          {
-            key,
-            type: 'button',
-            style: { ...styles.button, ...styles.toggle, ...(open ? styles.toggleOn : {}) },
-            disabled,
-            'aria-expanded': open,
-            onClick: () => setPane((current) => (current === paneId ? '' : paneId)),
-          },
-          h('span', { key: 'label' }, label),
-          count === undefined
-            ? null
-            : h('span', { key: 'count', style: { ...styles.count, ...(open ? styles.countOn : {}) } }, String(count)),
-          h('span', { key: 'caret', style: styles.caret }, open ? '▴' : '▾'),
-        )
+      const renderEntryForm = () => h('form', {
+        style: styles.form,
+        onSubmit: (event) => { if (event && typeof event.preventDefault === 'function') event.preventDefault(); void addEntry() },
+      }, [
+        h('label', { key: 'text', style: styles.field }, [
+          h('span', { key: 'l', style: styles.fieldLabel }, t('entryTextLabel')),
+          h('input', { key: 'i', type: 'text', value: newText, placeholder: t('entryPlaceholder'), autoFocus: true, disabled: busy !== '', maxLength: 500, onChange: (event) => setNewText(event.target.value) }),
+        ]),
+        h('div', { key: 'row', style: styles.formRow }, [
+          h('label', { key: 'kind', style: styles.formField }, [
+            h('span', { key: 'l', style: styles.fieldLabel }, t('kindLabel')),
+            h('select', { key: 's', value: newEntryKind, disabled: busy !== '', onChange: (event) => setNewEntryKind(event.target.value) }, [
+              h('option', { key: 'done', value: 'done' }, t('kindDone')),
+              h('option', { key: 'doing', value: 'doing' }, t('kindDoing')),
+              h('option', { key: 'note', value: 'note' }, t('kindNote')),
+            ]),
+          ]),
+          h('label', { key: 'cat', style: styles.formField }, [
+            h('span', { key: 'l', style: styles.fieldLabel }, t('categoryPick')),
+            h('select', { key: 's', value: newEntryCategory, disabled: busy !== '', onChange: (event) => setNewEntryCategory(event.target.value) }, CATEGORY_ORDER.map((key) => h('option', { key, value: key }, categoryLabel(key, t)))),
+          ]),
+          h('div', { key: 'actions', style: styles.formActions }, [
+            h('button', { key: 'cancel', type: 'button', className: 'dsh-dr-ghost', style: styles.ghost, disabled: busy !== '', onClick: () => { setFormOpen(''); setNewText('') } }, t('cancel')),
+            h('button', { key: 'send', type: 'submit', className: 'dsh-dr-primary', style: { ...styles.primary, ...styles.formSubmit }, disabled: busy !== '' || newText.trim().length === 0 }, busy === 'addEntry' ? t('workingSave') : t('addEntry')),
+          ]),
+        ]),
+      ])
+
+      const renderRepoForm = () => h('form', {
+        style: styles.form,
+        onSubmit: (event) => { if (event && typeof event.preventDefault === 'function') event.preventDefault(); void addRepo() },
+      }, [
+        h('label', { key: 'path', style: styles.field }, [
+          h('span', { key: 'l', style: styles.fieldLabel }, t('repoPathLabel')),
+          h('input', { key: 'i', type: 'text', value: newPath, placeholder: t('pathPlaceholder'), autoFocus: true, onChange: (event) => setNewPath(event.target.value) }),
+        ]),
+        h('div', { key: 'row', style: styles.formRow }, [
+          h('div', { key: 'actions', style: styles.formActions }, [
+            h('button', { key: 'cancel', type: 'button', className: 'dsh-dr-ghost', style: styles.ghost, disabled: busy !== '', onClick: () => { setFormOpen(''); setNewPath('') } }, t('cancel')),
+            h('button', { key: 'send', type: 'submit', className: 'dsh-dr-primary', style: { ...styles.primary, ...styles.formSubmit }, disabled: busy !== '' || newPath.trim().length === 0 }, busy === 'addRepo' ? t('workingSave') : t('addRepo')),
+          ]),
+        ]),
+      ])
+
+      const renderTargetForm = () => h('form', {
+        style: styles.form,
+        onSubmit: (event) => { if (event && typeof event.preventDefault === 'function') event.preventDefault(); void addTarget() },
+      }, [
+        h('label', { key: 'url', style: styles.field }, [
+          h('span', { key: 'l', style: styles.fieldLabel }, t('webhookLabel')),
+          h('input', { key: 'i', type: 'text', value: newUrl, placeholder: t('urlPlaceholder'), autoFocus: true, onChange: (event) => setNewUrl(event.target.value) }),
+        ]),
+        h('div', { key: 'row', style: styles.formRow }, [
+          h('label', { key: 'kind', style: styles.formField }, [
+            h('span', { key: 'l', style: styles.fieldLabel }, t('targetKindLabel')),
+            h('select', { key: 's', value: newKind, onChange: (event) => setNewKind(event.target.value) }, [
+              h('option', { key: 'webhook', value: 'webhook' }, t('kindWebhook')),
+              h('option', { key: 'wecom', value: 'wecom' }, t('kindWecom')),
+              h('option', { key: 'feishu', value: 'feishu' }, t('kindFeishu')),
+            ]),
+          ]),
+          h('div', { key: 'actions', style: styles.formActions }, [
+            h('button', { key: 'cancel', type: 'button', className: 'dsh-dr-ghost', style: styles.ghost, disabled: busy !== '', onClick: () => { setFormOpen(''); setNewUrl('') } }, t('cancel')),
+            h('button', { key: 'send', type: 'submit', className: 'dsh-dr-primary', style: { ...styles.primary, ...styles.formSubmit }, disabled: busy !== '' || newUrl.trim().length === 0 }, busy === 'addTarget' ? t('workingSave') : t('add')),
+          ]),
+        ]),
+      ])
+
+      const renderRemove = (key, onRemove, workingKey) => {
+        if (confirm === key) {
+          return h('div', { style: styles.confirm }, [
+            h('span', { key: 't', style: styles.confirmText }, t('confirmRemove')),
+            h('button', { key: 'c', type: 'button', className: 'dsh-dr-ghost', style: { ...styles.ghost, height: '32px', padding: '0 8px' }, disabled: busy !== '', autoFocus: true, onClick: () => setConfirm('') }, t('cancel')),
+            h('button', { key: 'd', type: 'button', style: styles.dangerSolid, disabled: busy !== '', onClick: () => { void onRemove() } }, busy === workingKey ? t('workingRemove') : t('remove')),
+          ])
+        }
+        return h('button', {
+          type: 'button', className: 'dsh-dr-linkbtn dsh-dr-danger', style: { ...styles.linkBtn, ...styles.linkBtnDanger },
+          disabled: busy !== '', onClick: () => setConfirm(key),
+        }, t('remove'))
       }
 
-      const header = h(
-        'div',
-        { key: 'header', style: styles.header },
-        h(
-          'div',
-          { key: 'row0', style: styles.headerRow },
-          h(
-            'select',
-            {
-              key: 'date',
-              style: { ...styles.select, ...styles.dateSelect },
-              value: date,
-              disabled,
-              onChange: (event) => setDate(event.target.value),
-              title: t('pickDate'),
-            },
-            options.length === 0
-              ? h('option', { value: '' }, t('empty'))
-              : options.map((value) => h('option', { key: value, value }, dayLabels.get(value) ?? value)),
-          ),
-          h(
-            'button',
-            {
-              key: 'build',
-              type: 'button',
-              className: CLASS.primary,
-              style: { ...styles.button, ...styles.primary },
-              disabled: disabled || noDate,
-              // The button builds the day the picker is on, so it says so.
-              // "生成" alone reads like "generate today's report", which is
-              // a different day from the one the picker is showing.
-              title: noDate ? t('build') : fill(t('buildForHint'), { date }),
-              onClick: () => void build(),
-            },
-            noDate ? t('build') : fill(t('buildFor'), { date: shortDate(date) }),
-          ),
-          h(
-            'button',
-            {
-              key: 'buildY',
-              type: 'button',
-              style: styles.button,
-              disabled,
-              title: t('buildYesterdayHint'),
-              onClick: () => void build(dateKey(Date.now() - 86400000)),
-            },
-            t('buildYesterday'),
-          ),
-          h('div', { key: 'spacer', style: styles.headerSpacer }),
-          h(
-            'button',
-            {
-              key: 'refresh',
-              type: 'button',
-              style: styles.button,
-              disabled,
-              title: t('workingRefresh'),
-              onClick: () =>
-                void act(t('workingRefresh'), async () => {
-                  await refresh()
-                  return t('refreshed')
-                }),
-            },
-            t('refresh'),
-          ),
-        ),
-        h(
-          'div',
-          { key: 'row1', style: styles.headerRow },
-          toggle('entries', 'entries', t('entries'), entries.length),
-          toggle('repos', 'repos', t('repos'), repos.length),
-          toggle('targets', 'targets', t('targets'), targets.length),
-          h('div', { key: 'spacer', style: styles.headerSpacer }),
-          h(
-            'select',
-            {
-              key: 'format',
-              style: styles.select,
-              value: format,
-              disabled,
-              onChange: (event) => setFormat(event.target.value),
-              title: t('format'),
-            },
-            h('option', { value: 'md' }, 'Markdown'),
-            h('option', { value: 'docx' }, 'Word'),
-          ),
-          h(
-            'button',
-            {
-              key: 'export',
-              type: 'button',
-              style: styles.button,
-              disabled: disabled || noDate || noReport,
-              title: noReport ? t('noReportHint') : t('export'),
-              onClick: () => void exportIt(),
-            },
-            t('export'),
-          ),
-          h(
-            'button',
-            {
-              key: 'ics',
-              type: 'button',
-              style: styles.button,
-              disabled: disabled || noDate || noReport,
-              title: noReport ? t('noReportHint') : t('calendar'),
-              onClick: () => void exportIcs(),
-            },
-            t('exportIcs'),
-          ),
-          h(
-            'button',
-            {
-              key: 'push',
-              type: 'button',
-              style: styles.button,
-              disabled: disabled || noDate || noReport,
-              title: noReport ? t('noReportHint') : t('push'),
-              onClick: () => void pushIt(),
-            },
-            t('push'),
-          ),
-        ),
-      )
-
-      const children = [header]
-      if (error.length > 0) {
-        children.push(
-          h(
-            'div',
-            { key: 'err', style: styles.error },
-            h('span', { key: 'text', style: styles.errorText }, error),
-            h(
-              'button',
-              {
-                key: 'dismiss',
-                type: 'button',
-                style: styles.smallButton,
-                title: t('dismiss'),
-                onClick: () => setError(''),
-              },
-              '✕',
-            ),
-          ),
-        )
-      }
-      if (status.length > 0) children.push(h('div', { key: 'status', style: styles.status }, status))
-
-      const body = []
-
-      if (pane === 'entries') {
-        body.push(
-          h(
-            PanelSection,
-            { key: 'entries', tone: TONE.green, title: t('entries'), hint: entries.length === 0 ? t('entriesEmpty') : t('entriesHint') },
-            h(
-              'div',
-              { key: 'add', style: styles.form },
-              h('input', {
-                key: 'text',
-                style: styles.formInput,
-                value: newText,
-                disabled: disabled || noDate,
-                placeholder: t('entryPlaceholder'),
-                onChange: (event) => setNewText(event.target.value),
-                onKeyDown: (event) => {
-                  if (event.key === 'Enter') void addEntry()
-                },
-              }),
-              h(
-                'div',
-                { key: 'actions', style: styles.formActions },
-                h(
-                  'select',
-                  {
-                    key: 'kind',
-                    style: styles.select,
-                    value: newEntryKind,
-                    disabled,
-                    onChange: (event) => setNewEntryKind(event.target.value),
-                  },
-                  h('option', { value: 'done' }, t('kindDone')),
-                  h('option', { value: 'doing' }, t('kindDoing')),
-                  h('option', { value: 'note' }, t('kindNote')),
-                ),
-                h(
-                  'select',
-                  {
-                    key: 'category',
-                    style: styles.select,
-                    value: newEntryCategory,
-                    disabled,
-                    title: t('categoryPick'),
-                    onChange: (event) => setNewEntryCategory(event.target.value),
-                  },
-                  h('option', { value: 'work' }, t('categoryWork')),
-                  h('option', { value: 'study' }, t('categoryStudy')),
-                  h('option', { value: 'research' }, t('categoryResearch')),
-                ),
-                h(
-                  'button',
-                  { key: 'add', type: 'button', style: styles.button, disabled: disabled || noDate, onClick: () => void addEntry() },
-                  t('addEntry'),
-                ),
-              ),
-            ),
-            ...entries.map((entry) =>
-              h(ItemRow, {
-                key: entry.id,
-                title: entry.text,
-                meta: `${entry.date} · ${categoryText(entry.category, t)}`,
-                badge: t(`kind${entry.kind[0].toUpperCase()}${entry.kind.slice(1)}`),
-                onRemove: () => void removeEntry(entry.id),
-                removeLabel: t('remove'),
-                busy: disabled,
-              }),
-            ),
-          ),
-        )
+      const renderEntriesPane = () => {
+        const listReady = entriesFor === date
+        const shown = listReady ? entries : []
+        const kindText = (kind) => kind === 'done' ? t('kindDone') : kind === 'doing' ? t('kindDoing') : t('kindNote')
+        return h('div', { style: styles.pane }, [
+          h('div', { key: 'date', style: styles.paneDate }, [
+            h('span', { key: 'l', style: styles.paneDateLabel }, t('entryDateLabel')),
+            h('div', { key: 'nav', style: { flex: '1 1 auto', minWidth: 0 } }, renderDateNav({ marginBottom: 0 })),
+          ]),
+          h('div', { key: 'head', style: { ...styles.paneHead, marginTop: '8px' } }, [
+            h('p', { key: 'hint', style: styles.paneHint }, t('entriesHint')),
+          ]),
+          h('div', { key: 'add', style: styles.addWrap },
+            formOpen === 'entries'
+              ? renderEntryForm()
+              : h('button', { type: 'button', className: 'dsh-dr-ghost', style: styles.addToggle, disabled: busy !== '' || !date, onClick: () => setFormOpen('entries') }, t('addEntryOpen'))),
+          h('div', { key: 'list', style: { marginTop: '6px' } }, !listReady
+            ? h('p', { style: styles.loadingLine, role: 'status' }, t('entriesLoading'))
+            : shown.length === 0
+              ? h('p', { style: styles.emptyLine }, t('entriesEmpty'))
+              : shown.map((entry) => {
+                const removeKey = 'entry:' + entry.id
+                const confirming = confirm === removeKey
+                return h('div', { key: entry.id, className: 'dsh-dr-item', style: styles.item }, [
+                h('div', { key: 'm', style: styles.itemMain }, [
+                  h('div', { key: 't', style: styles.itemTitle }, entry.text),
+                  h('div', { key: 'meta', style: styles.itemMeta }, [
+                    h('span', { key: 'kind', style: styles.kindText }, kindText(entry.kind)),
+                    entry.category && CATEGORY_COLORS[entry.category] ? h('span', { key: 'cat', style: styles.catLabel }, [
+                      h('span', { key: 'd', style: { ...styles.dot, marginTop: 0, background: CATEGORY_COLORS[entry.category] } }),
+                      h('span', { key: 'l' }, categoryText(entry.category, t)),
+                    ]) : null,
+                  ]),
+                ]),
+                confirming ? null : h('div', { key: 's', style: styles.itemSide }, renderRemove(removeKey, () => removeEntry(entry.id), 'removeEntry')),
+                confirming ? h('div', { key: 'c', style: styles.confirmRow }, renderRemove(removeKey, () => removeEntry(entry.id), 'removeEntry')) : null,
+              ])
+              })),
+        ])
       }
 
-      if (pane === 'repos') {
-        body.push(
-          h(
-            PanelSection,
-            { key: 'repos', tone: TONE.sky, title: t('repos'), hint: repos.length === 0 ? t('reposEmpty') : t('reposHint') },
-            h(
-              'div',
-              { key: 'add', style: styles.form },
-              h('input', {
-                key: 'path',
-                style: styles.formInput,
-                value: newPath,
-                disabled,
-                placeholder: t('pathPlaceholder'),
-                onChange: (event) => setNewPath(event.target.value),
-                onKeyDown: (event) => {
-                  if (event.key === 'Enter') void addRepo()
-                },
-              }),
-              h(
-                'div',
-                { key: 'actions', style: styles.formActions },
-                h('button', { key: 'add', type: 'button', style: styles.button, disabled, onClick: () => void addRepo() }, t('addRepo')),
-                h(
-                  'button',
-                  { key: 'check', type: 'button', style: styles.button, disabled, onClick: () => void checkRepos() },
-                  t('check'),
-                ),
-              ),
-            ),
-            ...repos.map((repo) => {
-              const probe = repoStatus[repo.path]
-              const badge = probe === undefined ? undefined : probe.ok ? `${probe.count}` : t('badLabel')
-              return h(ItemRow, {
-                key: repo.id,
-                title: repo.label.length > 0 ? repo.label : repo.path,
-                meta: probe === undefined ? repo.display : `${repo.display}${probe.ok ? '' : ` · ${probe.reason}`}`,
-                chips: h(CategoryChips, {
-                  key: 'chips',
-                  t,
-                  value: Array.isArray(repo.categories) ? repo.categories : [],
-                  disabled,
-                  onToggle: (key) => void toggleRepoCategory(repo, key),
-                }),
-                badge,
-                badgeOk: probe === undefined ? undefined : probe.ok,
-                onRemove: () => void removeRepo(repo.id),
-                removeLabel: t('remove'),
-                busy: disabled,
-              })
-            }),
-          ),
-        )
+      const renderReposPane = () => h('div', { style: styles.pane }, [
+        h('div', { key: 'head', style: styles.paneHead }, [
+          h('p', { key: 'hint', style: styles.paneHint }, t('reposHint')),
+          h('button', { key: 'check', type: 'button', className: 'dsh-dr-ghost', style: styles.ghost, disabled: busy !== '', onClick: () => { void checkRepos() } }, busy === 'check' ? t('checking') : t('check')),
+        ]),
+        h('div', { key: 'add', style: styles.addWrap },
+          formOpen === 'repos'
+            ? renderRepoForm()
+            : h('button', { type: 'button', className: 'dsh-dr-ghost', style: styles.addToggle, disabled: busy !== '', onClick: () => setFormOpen('repos') }, t('addRepoOpen'))),
+        h('div', { key: 'list', style: { marginTop: '6px' } }, repos.length === 0
+          ? h('p', { style: styles.emptyLine }, t('reposEmpty'))
+          : repos.map((repo) => {
+            const probe = repoStatus[repo.path]
+            const removeKey = 'repo:' + repo.id
+            const confirming = confirm === removeKey
+            return h('div', { key: repo.id, className: 'dsh-dr-item', style: styles.item }, [
+              h('div', { key: 'm', style: styles.itemMain }, [
+                h('div', { key: 't', style: styles.itemTitle }, repo.label || repo.path),
+                h('div', { key: 'p', style: styles.itemMetaLine, title: repo.display || repo.path }, repo.display || repo.path),
+                h(CategoryChips, { key: 'chips', t, value: repo.categories, busy: busy !== '', onToggle: (key) => { void toggleRepoCategory(repo, key) } }),
+                probe ? h('div', { key: 'probe', style: styles.probeRow }, h('span', {
+                  style: probe.ok ? { ...styles.badge, ...styles.badgeOk } : { ...styles.badge, ...styles.badgeBad },
+                }, probe.ok ? `${t('available')}${typeof probe.count === 'number' ? ` · ${probe.count}` : ''}` : `${t('badLabel')} · ${probe.reason ?? ''}`)) : null,
+              ]),
+              confirming ? null : h('div', { key: 's', style: styles.itemSide }, renderRemove(removeKey, () => removeRepo(repo.id), 'removeRepo')),
+              confirming ? h('div', { key: 'c', style: styles.confirmRow }, renderRemove(removeKey, () => removeRepo(repo.id), 'removeRepo')) : null,
+            ])
+          })),
+      ])
+
+      const renderTargetsPane = () => h('div', { style: styles.pane }, [
+        h('div', { key: 'head', style: styles.paneHead }, [
+          h('p', { key: 'hint', style: styles.paneHint }, t('targetsHint')),
+        ]),
+        h('div', { key: 'add', style: styles.addWrap },
+          formOpen === 'targets'
+            ? renderTargetForm()
+            : h('button', { type: 'button', className: 'dsh-dr-ghost', style: styles.addToggle, disabled: busy !== '', onClick: () => setFormOpen('targets') }, t('addTargetOpen'))),
+        h('div', { key: 'list', style: { marginTop: '6px' } }, targets.length === 0
+          ? h('p', { style: styles.emptyLine }, t('targetsEmpty'))
+          : targets.map((target) => {
+            const removeKey = 'target:' + target.id
+            const confirming = confirm === removeKey
+            return h('div', { key: target.id, className: 'dsh-dr-item', style: styles.item }, [
+            h('div', { key: 'm', style: styles.itemMain }, [
+              h('div', { key: 't', style: styles.itemTitle }, target.label || target.kind),
+              h('div', { key: 'p', style: styles.itemMetaLine, title: target.url }, `${target.kind} · ${target.url}`),
+            ]),
+            h('div', { key: 's', style: styles.itemSide }, [
+              h('span', { key: 'b', style: target.enabled ? { ...styles.badge, ...styles.badgeOk } : styles.badge }, target.enabled ? t('enabled') : t('disabled')),
+              confirming ? null : h('span', { key: 'r' }, renderRemove(removeKey, () => removeTarget(target.id), 'removeTarget')),
+            ]),
+            confirming ? h('div', { key: 'c', style: styles.confirmRow }, renderRemove(removeKey, () => removeTarget(target.id), 'removeTarget')) : null,
+          ])
+          })),
+      ])
+
+      const managePanes = [
+        { key: 'entries', label: t('entries'), count: entries.length },
+        { key: 'repos', label: t('repos'), count: repos.length },
+        { key: 'targets', label: t('targets'), count: targets.length },
+      ]
+      const activePane = managePanes.find((item) => item.key === pane) ?? managePanes[0]
+
+      const handleTabKey = (event, list, index, idPrefix, pick) => {
+        const key = event?.key
+        let next = index
+        if (key === 'ArrowRight') next = (index + 1) % list.length
+        else if (key === 'ArrowLeft') next = (index - 1 + list.length) % list.length
+        else if (key === 'Home') next = 0
+        else if (key === 'End') next = list.length - 1
+        else return
+        if (event && typeof event.preventDefault === 'function') event.preventDefault()
+        if (next !== index) {
+          pick(list[next].key)
+          if (typeof document !== 'undefined' && typeof document.getElementById === 'function') {
+            const el = document.getElementById(idPrefix + list[next].key)
+            if (el && typeof el.focus === 'function') el.focus()
+          }
+        }
       }
 
-      if (pane === 'targets') {
-        body.push(
-          h(
-            PanelSection,
-            { key: 'targets', tone: TONE.violet, title: t('targets'), hint: targets.length === 0 ? t('targetsEmpty') : t('targetsHint') },
-            h(
-              'div',
-              { key: 'add', style: styles.form },
-              h('input', {
-                key: 'url',
-                style: styles.formInput,
-                value: newUrl,
-                disabled,
-                placeholder: t('urlPlaceholder'),
-                onChange: (event) => setNewUrl(event.target.value),
-                onKeyDown: (event) => {
-                  if (event.key === 'Enter') void addTarget()
-                },
-              }),
-              h(
-                'div',
-                { key: 'actions', style: styles.formActions },
-                h(
-                  'select',
-                  {
-                    key: 'kind',
-                    style: styles.select,
-                    value: newKind,
-                    disabled,
-                    onChange: (event) => setNewKind(event.target.value),
-                  },
-                  h('option', { value: 'webhook' }, 'Webhook'),
-                  h('option', { value: 'wecom' }, '企业微信'),
-                  h('option', { value: 'feishu' }, '飞书'),
-                ),
-                h('button', { key: 'add', type: 'button', style: styles.button, disabled, onClick: () => void addTarget() }, t('add')),
-              ),
-            ),
-            ...targets.map((target) =>
-              h(ItemRow, {
-                key: target.id,
-                title: target.label,
-                meta: `${target.kind} · ${target.url}`,
-                badge: target.enabled ? t('enabled') : t('disabled'),
-                badgeOk: target.enabled,
-                onRemove: () => void removeTarget(target.id),
-                removeLabel: t('remove'),
-                busy: disabled,
-              }),
-            ),
-          ),
-        )
-      }
+      // ------------------------------------------------------------ read view ---
 
-      if (record === undefined) {
-        body.push(
-          h(
-            'div',
-            { key: 'empty', style: styles.hint },
-            // No date means the list itself never arrived — the error banner is
-            // the story then, and a blank chip would only add a third voice.
-            loaded && dayBanner.date.length > 0
-              ? h('div', { key: 'day', style: styles.emptyDay }, dayBanner.date.slice(5))
-              : null,
-            h(
-              'div',
-              { key: 'text', style: styles.emptyBody },
-              h('div', { key: 'title', style: styles.emptyText }, loaded ? t('noReportHint') : t('loading')),
-              loaded && dayBanner.date.length > 0
-                ? h(
-                    'div',
-                    { key: 'sub', style: styles.emptySub },
-                    dayBanner.weekday.length === 0 ? dayBanner.date : `${dayBanner.date} · ${dayBanner.weekday}`,
-                  )
+      const readView = () => {
+        const info = date ? describeDay(date, t) : { weekday: '', relative: '' }
+        const m = Number(date.slice(5, 7))
+        const d = Number(date.slice(8, 10))
+        const longDate = fill(t('dateTitle'), { m, d })
+        const year = date.slice(0, 4)
+
+        let mastSub = null
+        if (hasReport) {
+          const pieces = []
+          const fromRaw = record.from ?? record.range?.from
+          const toRaw = record.to ?? record.range?.to
+          // The stored window is epoch milliseconds; hand-written fixtures may
+          // pass wall-clock strings. Format the numbers so the header reads
+          // 00:00 – 24:00 rather than a pair of timestamps.
+          const from = typeof fromRaw === 'number' ? clockKey(fromRaw) : fromRaw
+          const to = typeof toRaw === 'number' ? clockKey(toRaw) : toRaw
+          if (from && to) pieces.push(`${from} – ${to === '00:00' ? '24:00' : to}`)
+          const updatedRaw = record.updatedAt ?? record.updated_at
+          if (updatedRaw != null) {
+            const updated = clockKey(updatedRaw)
+            if (!updated.includes('NaN')) pieces.push(`${t('updatedAt')} ${updated}`)
+          }
+          if (pieces.length > 0) mastSub = h('div', { key: 'sub', style: styles.mastSub }, pieces.map((piece, i) => h('span', { key: i }, piece)))
+        }
+
+        let statsEl = null
+        if (hasReport) {
+          const stats = record.stats ?? {}
+          const cells = [
+            ['statsSessions', stats.sessions],
+            ['statsTurns', stats.turns],
+            ['statsFiles', stats.filesChanged],
+            ['statsCommits', stats.commits],
+          ]
+          statsEl = h('div', { key: 'stats', style: styles.stats }, cells.map(([key, value]) => h('div', { key, style: styles.stat }, [
+            h('span', { key: 'v', style: styles.statValue }, String(value ?? 0)),
+            h('span', { key: 'l', style: styles.statLabel }, t(key)),
+          ])))
+        } else {
+          statsEl = h('div', { key: 'rule', style: styles.rule })
+        }
+
+        const masthead = h('header', { key: 'mast', style: styles.masthead }, [
+          h('div', { key: 'top', style: styles.mastTop }, [
+            h('h2', { key: 'title', style: styles.dayTitle, className: 'dsh-dr-daytitle' }, longDate),
+            date === today ? h('span', { key: 'seal', style: styles.seal, 'aria-label': t('today') }, t('todaySeal')) : null,
+            h('div', { key: 'meta', style: styles.mastMeta }, [
+              h('span', { key: 'y' }, year), h('span', { key: 'd' }, '·'), h('span', { key: 'w' }, info.weekday),
+            ]),
+          ]),
+          mastSub,
+          statsEl,
+        ])
+
+        // actions (only with a report)
+        let actionsEl = null
+        if (hasReport) {
+          const exportMenu = menu === 'export' ? h('div', { key: 'em', className: 'dsh-dr-menu', role: 'menu', 'aria-label': t('format'), style: styles.menu }, [
+            ['md', 'menuFormatMd'], ['docx', 'menuFormatDocx'],
+          ].map(([fmt, key]) => h('button', {
+            key: fmt, type: 'button', role: 'menuitemradio', 'aria-checked': format === fmt,
+            className: 'dsh-dr-menuitem', style: styles.menuItem,
+            onClick: () => { setMenu(''); setFormat(fmt); void exportIt(fmt) },
+          }, [
+            h('span', { key: 'c', style: { width: '14px', display: 'inline-flex' } }, format === fmt ? h(Icon, { name: 'check', size: 14 }) : null),
+            h('span', { key: 'l' }, key === 'menuFormatMd' ? t('menuFormatMd') : t('menuFormatDocx')),
+          ]))) : null
+          const moreItems = [
+            { key: 'regen', label: t('regenerate'), onClick: () => { setMenu(''); void build(date) } },
+          ]
+          if (date === today) moreItems.push({ key: 'yday', label: fill(t('buildYesterdayFor'), { date: shortDate(yesterday) }), onClick: () => { setMenu(''); void build(yesterday) } })
+          const moreMenu = menu === 'more' ? h('div', { key: 'mm', className: 'dsh-dr-menu', role: 'menu', 'aria-label': t('moreActions'), style: styles.menu }, moreItems.map((item) => h('button', {
+            key: item.key, type: 'button', role: 'menuitem', className: 'dsh-dr-menuitem', style: styles.menuItem, onClick: item.onClick,
+          }, item.label))) : null
+
+          const exportDisabled = busy !== ''
+          actionsEl = h('div', { key: 'actions', style: styles.actions }, [
+            h('button', {
+              key: 'export', type: 'button', className: 'dsh-dr-action dsh-dr-actionmain', style: styles.action,
+              'aria-haspopup': 'menu', 'aria-expanded': menu === 'export', disabled: exportDisabled,
+              onClick: () => setMenu(menu === 'export' ? '' : 'export'),
+            }, [h('span', { key: 'l' }, busy === 'export' ? t('workingExport') : t('export')), h(Icon, { key: 'i', name: 'down', size: 12 })]),
+            h('button', {
+              key: 'ics', type: 'button', className: 'dsh-dr-action', style: styles.action, disabled: busy !== '', title: t('calendar'),
+              onClick: () => { void exportIcs() },
+            }, busy === 'calendar' ? t('workingCalendar') : t('exportIcs')),
+            h('button', {
+              key: 'push', type: 'button', className: 'dsh-dr-action', style: styles.action,
+              disabled: busy !== '' || !hasEnabledTarget, title: !hasEnabledTarget ? t('noEnabledTargets') : undefined,
+              onClick: () => { void pushIt() },
+            }, busy === 'push' ? t('workingPush') : t('push')),
+            h('button', {
+              key: 'more', type: 'button', className: 'dsh-dr-icon', style: styles.iconBtn,
+              'aria-label': t('moreActions'), title: t('moreActions'), 'aria-haspopup': 'menu', 'aria-expanded': menu === 'more',
+              disabled: busy !== '', onClick: () => setMenu(menu === 'more' ? '' : 'more'),
+            }, h(Icon, { name: 'more', size: 16 })),
+            !hasEnabledTarget ? h('span', { key: 'hint', style: styles.actionDisabledNote }, t('noEnabledTargets')) : null,
+            !hasEnabledTarget ? h('button', { key: 'go', type: 'button', className: 'dsh-dr-linkbtn', style: styles.linkBtn, disabled: busy !== '', onClick: () => { setPane('targets'); setView('manage'); scrollTop() } }, t('goAddTarget')) : null,
+            exportMenu, moreMenu,
+          ])
+        }
+
+        let bodyEl = null
+        if (date.length === 0) {
+          bodyEl = loaded ? null : h('div', { key: 'load', style: styles.loadingWrap, role: 'status', 'aria-busy': 'true' }, [
+            h('div', { key: 'a', className: 'dsh-dr-skel', style: { width: '62%' } }),
+            h('div', { key: 'b', className: 'dsh-dr-skel', style: { width: '88%' } }),
+            h('div', { key: 'c', className: 'dsh-dr-skel', style: { width: '74%' } }),
+            h('div', { key: 't', style: styles.loadingText }, t('loading')),
+          ])
+        } else if (loadedDate !== date) {
+          bodyEl = h('div', { key: 'load', style: styles.loadingWrap, role: 'status', 'aria-busy': 'true' }, [
+            h('div', { key: 'a', className: 'dsh-dr-skel', style: { width: '62%' } }),
+            h('div', { key: 'b', className: 'dsh-dr-skel', style: { width: '88%' } }),
+            h('div', { key: 'c', className: 'dsh-dr-skel', style: { width: '74%' } }),
+            h('div', { key: 't', style: styles.loadingText }, t('loading')),
+          ])
+        } else if (bodyError && bodyError.date === date) {
+          bodyEl = h('div', { key: 'err', role: 'alert', style: { ...styles.errorBar, ...styles.errorBarInline } }, [
+            h('span', { key: 't', style: styles.errorText }, describeError(bodyError.cause, t)),
+            h('button', { key: 'r', type: 'button', className: 'dsh-dr-linkbtn', style: styles.linkBtn, onClick: () => { void loadReport(date) } }, t('retry')),
+          ])
+        } else if (hasReport) {
+          const detailTabs = model.tabs
+          const activeTab = detailTabs.find((tab) => tab.key === detailTab) ?? detailTabs.find((tab) => tab.count > 0) ?? detailTabs[0]
+          const summaryBlock = model.summary && summaryRows.length > 0 ? h('section', { key: 'summary', style: styles.summarySection }, [
+            h('h3', { key: 'l', style: styles.sectionTitle }, t('summaryLabel')),
+            h('ul', { key: 'l', style: styles.summaryList }, summaryRows.map((row, i) => h('li', { key: i, style: styles.summaryItem }, [
+              h('span', { key: 'd', style: { ...styles.dot, background: row.category ? CATEGORY_COLORS[row.category] : 'var(--dsw-alias-label-tertiary)' } }),
+              h('div', { key: 'b', style: styles.summaryBody }, [
+                h('div', { key: 'h', style: styles.summaryHead }, [
+                  h('span', { key: 'l', style: styles.summaryLabel }, row.labelKey ? categoryLabel(row.category, t) : ''),
+                  row.meta.length > 0
+                    ? h('span', { key: 'm', style: styles.summaryMeta }, row.meta)
+                    : h('span', { key: 't', style: styles.summaryText }, inline(row.text, `sum-${i}`)),
+                ]),
+                row.points.length > 0
+                  ? h('ul', { key: 'p', style: styles.summaryPoints }, row.points.map((point, j) => h('li', { key: j, style: styles.summaryPoint }, inline(point, `sum-${i}-${j}`))))
+                  : null,
+              ]),
+            ]))),
+          ]) : null
+          const tablist = h('div', { key: 'tabs', role: 'tablist', 'aria-label': t('tabsLabel'), style: styles.tabs, className: 'dsh-dr-tabs' }, detailTabs.map((tab, index) => {
+            const active = activeTab.key === tab.key
+            return h('button', {
+              key: tab.key, id: `${uid}-dt-${tab.key}`, type: 'button', role: 'tab', 'aria-selected': active, 'aria-controls': `${uid}-dp-${tab.key}`,
+              tabIndex: active ? 0 : -1, className: 'dsh-dr-tab' + (active ? ' is-on' : ''),
+              style: active ? { ...styles.tabBtn, ...styles.tabBtnOn } : styles.tabBtn,
+              onClick: () => setDetailTab(tab.key),
+              onKeyDown: (event) => handleTabKey(event, detailTabs, index, `${uid}-dt-`, setDetailTab),
+            }, [
+              h('span', { key: 'l' }, tab.label),
+              h('span', { key: 'c', style: active ? { ...styles.tabCount, ...styles.tabCountOn } : styles.tabCount }, String(tab.count)),
+            ])
+          }))
+          const tabPanel = h('div', {
+            key: 'panel', role: 'tabpanel', id: `${uid}-dp-${activeTab.key}`, 'aria-labelledby': `${uid}-dt-${activeTab.key}`,
+            className: 'dsh-dr-prose', style: { ...styles.tabPanel, ...styles.prose },
+          }, activeTab.count === 0
+            ? h('p', { key: 'none', style: styles.categoryEmpty }, fill(t('noCategoryItems'), { c: activeTab.label }))
+            : renderTabSections(activeTab, `sec-${activeTab.key}`))
+          bodyEl = h('div', { key: 'report', style: { paddingTop: '4px' } }, [
+            summaryBlock,
+            tablist,
+            tabPanel,
+          ])
+        } else {
+          const emptyNote = scheduleLine.length > 0 ? null : h('p', { key: 'note', style: styles.emptyNote }, t('emptyReport'))
+          bodyEl = h('div', { key: 'empty', style: styles.empty }, [
+            h('p', { key: 't', style: styles.emptyTitle }, t('noReportHint')),
+            scheduleLine.length > 0 ? h('p', { key: 'sched', style: styles.emptyText }, scheduleLine) : null,
+            entriesFor === date && entries.length > 0 ? h('p', { key: 'pend', style: styles.emptyEntries }, fill(t('entriesPending'), { n: entries.length })) : null,
+            h('div', { key: 'actions', style: styles.emptyActions }, [
+              h('button', {
+                key: 'build', type: 'button', className: 'dsh-dr-primary', style: styles.primary, disabled: busy !== '' || !date,
+                title: fill(t('buildForHint'), { date: shortDate(date) }),
+                onClick: () => { void build() },
+              }, busy === 'build' ? t('workingBuild') : fill(t('buildFor'), { date: shortDate(date) })),
+              date === today
+                ? (yesterdayReady
+                  ? h('button', {
+                      key: 'yday', type: 'button', className: 'dsh-dr-ghost', style: styles.ghost, disabled: busy !== '', title: t('viewYesterdayHint'),
+                      onClick: () => chooseDate(yesterday),
+                    }, fill(t('viewYesterdayFor'), { date: shortDate(yesterday) }))
+                  : h('button', {
+                      key: 'yday', type: 'button', className: 'dsh-dr-ghost', style: styles.ghost, disabled: busy !== '', title: t('buildYesterdayHint'),
+                      onClick: () => { void build(yesterday) },
+                    }, fill(t('buildYesterdayFor'), { date: shortDate(yesterday) })))
                 : null,
-              loaded ? h('div', { key: 'note', style: styles.emptySub }, t('emptyReport')) : null,
-            ),
-          ),
-        )
-        // An empty day is exactly where "when does it come?" is asked, so the
-        // schedule sits right under the empty notice.
-        if (scheduleLine.length > 0) {
-          body.push(h('div', { key: 'schedule', style: styles.footer }, scheduleLine))
+            ]),
+            emptyNote,
+          ])
         }
-      } else {
-        // The day is stated above the numbers, not left to the toolbar's date
-        // picker: a report is a document about one specific day, and a document
-        // that does not say which day it is about is not readable on its own.
-        body.push(
-          h(
-            'div',
-            { key: 'day', style: styles.dayBar },
-            h(
-              'div',
-              { key: 'top', style: styles.dayTop },
-              h('span', { key: 'v', style: styles.dayValue }, dayBanner.date),
-              dayBanner.weekday.length === 0
-                ? null
-                : h('span', { key: 'w', style: styles.dayMeta }, dayBanner.weekday),
-              dayBanner.relative.length === 0
-                ? null
-                : h('span', { key: 'r', style: styles.dayToday }, dayBanner.relative),
-              h('span', { key: 'spacer', style: styles.headerSpacer }),
-              dayBanner.range.length === 0
-                ? null
-                : h('span', { key: 'g', style: styles.dayMeta }, dayBanner.range),
-              dayBanner.updated.length === 0
-                ? null
-                : h('span', { key: 'u', style: styles.dayMeta }, dayBanner.updated),
-            ),
-            h(Stats, { key: 'stats', stats: record.stats, t }),
-          ),
-        )
-        body.push(h('div', { key: 'report', style: styles.md }, renderReport(record.markdown)))
-        if (scheduleLine.length > 0 || pushLine.length > 0) {
-          body.push(
-            h(
-              'div',
-              { key: 'footer', style: styles.footer },
-              scheduleLine.length === 0 ? null : h('div', { key: 'schedule' }, scheduleLine),
-              pushLine.length === 0 ? null : h('div', { key: 'push' }, pushLine),
-            ),
-          )
-        }
+
+        const footer = hasReport && (scheduleLine.length > 0 || pushLine.length > 0)
+          ? h('footer', { key: 'footer', style: styles.footer }, [
+            scheduleLine.length > 0 ? h('div', { key: 'sch' }, scheduleLine) : null,
+            pushLine.length > 0 ? h('div', { key: 'push' }, pushLine) : null,
+          ])
+          : null
+
+        return h('div', { key: 'read', style: { minWidth: 0 } }, [
+          renderDateNav(),
+          date ? masthead : null,
+          actionsEl,
+          busy === 'build' && hasReport ? h('div', { key: 'bn', style: styles.actionNote, role: 'status' }, t('workingBuild')) : null,
+          bodyEl,
+          footer,
+        ])
       }
 
-      children.push(
-        h(
-          'div',
-          { key: 'body', className: CLASS.body, style: styles.body },
-          h('div', { key: 'content', style: styles.content }, body),
-        ),
-      )
-      return h('div', { key: 'root', className: CLASS.root, style: styles.root }, children)
+      // ---------------------------------------------------------- manage view ---
+
+      const manageView = () => {
+        const tablist = h('div', { key: 'mtabs', role: 'tablist', 'aria-label': t('manageTabsLabel'), style: { ...styles.tabs, ...styles.manageTabs }, className: 'dsh-dr-tabs' }, managePanes.map((item, index) => {
+          const active = item.key === activePane.key
+          return h('button', {
+            key: item.key, id: `${uid}-mt-${item.key}`, type: 'button', role: 'tab', 'aria-selected': active, 'aria-controls': `${uid}-mp-${item.key}`,
+            tabIndex: active ? 0 : -1, className: 'dsh-dr-tab' + (active ? ' is-on' : ''),
+            style: active ? { ...styles.tabBtn, ...styles.tabBtnOn } : styles.tabBtn,
+            onClick: () => switchPane(item.key),
+            onKeyDown: (event) => handleTabKey(event, managePanes, index, `${uid}-mt-`, switchPane),
+          }, [
+            h('span', { key: 'l' }, item.label),
+            h('span', { key: 'c', style: active ? { ...styles.tabCount, ...styles.tabCountOn } : styles.tabCount }, String(item.count)),
+          ])
+        }))
+        const panel = h('div', { key: 'mp', role: 'tabpanel', id: `${uid}-mp-${activePane.key}`, 'aria-labelledby': `${uid}-mt-${activePane.key}` },
+          activePane.key === 'entries' ? renderEntriesPane() : activePane.key === 'repos' ? renderReposPane() : renderTargetsPane())
+        return h('div', { key: 'manage', style: { minWidth: 0 } }, [tablist, panel])
+      }
+
+      const viewItems = [{ key: 'read' }, { key: 'manage' }]
+      const topbar = h('div', { key: 'top', style: styles.top, className: 'dsh-dr-top' }, [
+        inPage ? h('div', { key: 'left', style: { flex: '1 1 0' } }) : h('div', { key: 'brand', style: styles.brand }, [
+          h('span', { key: 't', style: styles.brandTitle }, t('title')),
+          h('span', { key: 's', style: styles.brandSub, className: 'dsh-dr-brandsub' }, 'Daily'),
+        ]),
+        h('div', { key: 'seg', role: 'tablist', 'aria-label': t('viewSwitch'), style: styles.seg }, viewItems.map((item, index) => {
+          const key = item.key
+          const active = view === key
+          return h('button', {
+            key, id: `${uid}-view-${key}`, type: 'button', role: 'tab', 'aria-selected': active, 'aria-controls': `${uid}-viewpanel`,
+            tabIndex: active ? 0 : -1, className: 'dsh-dr-segbtn' + (active ? ' is-on' : ''),
+            style: active ? { ...styles.segBtn, ...styles.segBtnOn } : styles.segBtn,
+            onClick: () => switchView(key),
+            onKeyDown: (event) => handleTabKey(event, viewItems, index, `${uid}-view-`, switchView),
+          }, key === 'read' ? t('read') : t('manage'))
+        })),
+        h('div', { key: 'right', style: styles.topRight }, h('button', {
+          type: 'button', className: 'dsh-dr-icon', style: styles.iconBtn,
+          'aria-label': busy === 'refresh' ? t('workingRefresh') : t('refresh'), title: busy === 'refresh' ? t('workingRefresh') : t('refresh'),
+          disabled: busy !== '', onClick: () => { void refreshNow() },
+        }, busy === 'refresh' ? h(Icon, { name: 'close', size: 15 }) : h(Icon, { name: 'refresh', size: 16 }))),
+      ])
+
+      const banner = error.length > 0 ? h('div', { key: 'banner', role: 'alert', style: styles.errorBar }, [
+        h('span', { key: 't', style: styles.errorText }, error),
+        h('button', { key: 'r', type: 'button', className: 'dsh-dr-linkbtn', style: styles.linkBtn, onClick: () => { void retryAll() } }, t('retry')),
+        h('button', {
+          key: 'x', type: 'button', className: 'dsh-dr-icon', style: styles.errorIconBtn,
+          'aria-label': t('dismiss'), title: t('dismiss'), onClick: () => setError(''),
+        }, h(Icon, { name: 'close', size: 14 })),
+      ]) : null
+
+      const onRootKeyDown = (event) => {
+        if (event?.key !== 'Escape') return
+        if (menu !== '') setMenu('')
+        else if (confirm !== '') setConfirm('')
+      }
+
+      return h('div', { className: 'dsh-dr-root', style: styles.root, onKeyDown: onRootKeyDown }, [
+        topbar,
+        h('div', { key: 'body', id: uid, className: 'dsh-dr-body', style: styles.body, tabIndex: -1 }, [
+          h('div', { key: 'content', id: `${uid}-viewpanel`, role: 'tabpanel', 'aria-labelledby': `${uid}-view-${view}`, className: 'dsh-dr-content', style: styles.content }, [
+            banner,
+            view === 'read' ? readView() : manageView(),
+          ]),
+        ]),
+        menu !== '' ? h('div', { key: 'scrim', className: 'dsh-dr-scrim', 'aria-hidden': 'true', onClick: () => setMenu(''), style: { position: 'absolute', inset: 0, zIndex: 20 } }) : null,
+        toast.length > 0 ? h('div', { key: 'toast', className: 'dsh-dr-toast', role: 'status', 'aria-live': 'polite', style: styles.toast }, toast) : null,
+      ])
     }
 
-    /**
-     * The tab title in the right sidebar.
-     *
-     * Kept to one short word so it does not squeeze the neighbouring tabs.
-     */
     function Title(props) {
       return h('span', null, props.t('title'))
     }
 
-    /**
-     * The full-page view opened from the left sidebar.
-     *
-     * The panel was designed for a narrow sidebar, so it is handed the same
-     * props here and simply gets more room. The header carries a title and a
-     * way back to the conversation, because selecting a panel replaces the
-     * conversation area and there is otherwise no obvious exit.
-     */
     function Page(props) {
-      const t = props.t
-      const back = typeof props.backToConversation === 'function' ? props.backToConversation : undefined
-      return h(
-        'div',
-        { key: 'page', style: styles.page },
-        h(
-          'div',
-          { key: 'header', style: styles.pageHeader },
-          h(
-            'div',
-            { key: 'heading', style: styles.pageHeading },
-            h('div', { key: 'title', style: styles.pageTitle }, t('title')),
-            h('div', { key: 'subtitle', style: styles.pageSubtitle }, t('guideDesc')),
-          ),
-          back === undefined
-            ? undefined
-            : h('button', { key: 'back', type: 'button', style: styles.ghost, onClick: () => back() }, t('back')),
-        ),
-        h('div', { key: 'body', style: styles.pageBody }, h(Panel, { t, sessionId: props.sessionId })),
-      )
+      return h('div', { className: 'dsh-dr-page', style: styles.page }, [
+        h('header', { key: 'h', style: styles.pageHeader }, [
+          h('div', { key: 't', style: styles.pageHeading }, [
+            h('span', { key: 'a', style: styles.pageTitle }, props.t('guideTitle')),
+            h('span', { key: 'b', style: styles.pageSubtitle }, props.t('guideDesc')),
+          ]),
+          h('button', { key: 'b', type: 'button', className: 'dsh-dr-ghost', style: styles.ghost, onClick: props.backToConversation }, props.t('back')),
+        ]),
+        h('div', { key: 'b', style: styles.pageBody }, h(Panel, { ...props, inPage: true })),
+      ])
     }
 
-    /**
-     * The left-sidebar nav glyph.
-     *
-     * `sidebar.panellist` renders this inside a `currentColor`-themed glyph cell
-     * at `size` pixels, so the drawing is a plain inline SVG that inherits the
-     * row's colour — a calendar page with the day's mark on it.
-     */
     function PanelIcon(props) {
       const edge = typeof props.size === 'number' && props.size > 0 ? props.size : 16
-      return h(
-        'svg',
-        {
-          width: edge,
-          height: edge,
-          viewBox: '0 0 16 16',
-          fill: 'none',
-          stroke: 'currentColor',
-          strokeWidth: 1.3,
-          strokeLinecap: 'round',
-          strokeLinejoin: 'round',
-          'aria-hidden': true,
-        },
-        h('rect', { x: 2.2, y: 3.2, width: 11.6, height: 10.6, rx: 1.8 }),
-        h('path', { d: 'M2.2 6.4h11.6M5.6 1.9v2.6M10.4 1.9v2.6' }),
-        h('path', { d: 'M5.4 9.3h1.6M9 9.3h1.6M5.4 11.7h1.6M9 11.7h1.6' }),
-      )
+      return h('svg', { width: edge, height: edge, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true }, [
+        h('rect', { key: 'r', x: 4, y: 3, width: 16, height: 18, rx: 2.5 }),
+        h('path', { key: 'a', d: 'M8 8h8' }),
+        h('path', { key: 'b', d: 'M8 12h8' }),
+        h('path', { key: 'c', d: 'M8 16h5' }),
+      ])
     }
 
-    /** Cordis client plugin body. */
     function apply(ctx) {
       // The states inline styles cannot express — hover, focus, the scrollbar —
       // live in one stylesheet. Injected once per page, not once per panel: the

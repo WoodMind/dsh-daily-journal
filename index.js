@@ -14,7 +14,7 @@
  */
 import z from '@deepseek-ai/schemastery'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { writeFile, mkdir } from 'node:fs/promises'
+import { writeFile, mkdir, realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 
@@ -36,6 +36,13 @@ export const name = 'daily-report'
 
 /** The services the plugin cannot work without. */
 export const inject = ['tools', 'sessionQuery', 'storageDomain']
+
+/**
+ * Bump when `renderMarkdown` changes the stored report format.
+ * Reports written by an older renderer are re-rendered from their snapshot
+ * when the plugin loads, so a fix reaches reports that already exist.
+ */
+const RENDER_VERSION = 6
 
 /** Plugin configuration. */
 export const Config = z.object({
@@ -135,6 +142,13 @@ export async function apply(ctx, config) {
         repoDirs: enabledRepos(store.repos).map((repo) => repo.path),
       },
     )
+    // If there were sessions to read and not one of them could be opened
+    // (SQLITE_BUSY, a transient storage error), the empty snapshot is not the
+    // truth about the day — it is a failed read. Leave the previous report
+    // untouched instead of overwriting it with zeros and "今天没有记录".
+    if (snapshot.coverage.candidates > 0 && snapshot.coverage.readOk === 0) {
+      throw new Error('could not read any candidate sessions; previous report left unchanged')
+    }
     // Hand-written lines are read fresh on every build: they are the person's
     // own words about the day, and re-building must never drop them.
     const entries = entriesOf(store.entries, date)
@@ -149,6 +163,7 @@ export async function apply(ctx, config) {
       updatedAt: now,
       status: 'ready',
       markdown,
+      renderVersion: RENDER_VERSION,
       snapshot,
       stats: snapshot.stats,
       sources: {
@@ -321,12 +336,19 @@ export async function apply(ctx, config) {
   async function checkRepos() {
     const repos = listRepos()
     const subprocess = ctx.get('subprocess')
-    if (subprocess === undefined) return repos.map((repo) => ({ path: repo.path, ok: false, reason: 'no-subprocess' }))
+    if (subprocess === undefined) return repos.map((repo) => ({ path: repo.path, ok: false, reason: 'no-subprocess', count: 0 }))
     const { collectCommitsDetailed } = await import('./lib/git.js')
     const result = await collectCommitsDetailed({ subprocess }, lifetime.signal, repos.map((repo) => repo.path), windowOf())
-    return repos.map((repo) => {
-      const status = result.repos.find((row) => row.path === repo.path)
-      return { path: repo.path, ok: status?.ok === true, reason: status?.reason ?? 'unknown' }
+    // The git collector canonicalises every path through realpath, so a repo
+    // added as /var/... (macOS spells it /private/var/...) or through a
+    // symlink comes back under a different spelling. Match both sides by
+    // their real path and answer under the spelling the person configured.
+    const canonical = await Promise.all(repos.map(async (repo) => {
+      try { return await realpath(repo.path) } catch { return repo.path }
+    }))
+    return repos.map((repo, index) => {
+      const status = result.repos.find((row) => row.path === canonical[index] || row.path === repo.path)
+      return { path: repo.path, ok: status?.ok === true, reason: status?.reason ?? 'unknown', count: status?.ok === true ? (status.count ?? 0) : 0 }
     })
   }
 
@@ -385,11 +407,24 @@ export async function apply(ctx, config) {
    * half-empty one.
    * @param {string} date - `YYYY-MM-DD`.
    */
-  async function reweave(date) {
+  async function reweave(date, { touch = true } = {}) {
     const record = read(date)
     if (record === undefined) return
     const markdown = renderMarkdown(record.snapshot ?? {}, { entries: entriesOf(store.entries, date), repos: categoryRules() })
-    await store.table.put(date, { ...record, markdown, updatedAt: Date.now() })
+    await store.table.put(date, { ...record, markdown, renderVersion: RENDER_VERSION, updatedAt: touch ? Date.now() : record.updatedAt })
+  }
+
+  /**
+   * Re-render reports written by an older renderer. Their snapshots are
+   * already stored, so this reads no logs and runs no git command; the
+   * original `updatedAt` is kept because the report's content did not change,
+   * only the way it is written down.
+   */
+  async function refreshStaleReports() {
+    for (const [date, record] of [...store.table.entries()].sort(([a], [b]) => (a < b ? -1 : 1))) {
+      if (record.renderVersion === RENDER_VERSION) continue
+      await reweave(date, { touch: false })
+    }
   }
 
   // --------------------------------------------------------------- calendar ---
@@ -495,6 +530,7 @@ export async function apply(ctx, config) {
   ctx.provide('dailyReport', service)
 
   await seedTargets()
+  await refreshStaleReports()
 
   // ---------------------------------------------------------------- tools ---
   ctx.inject(['tools'], (toolCtx) => {
