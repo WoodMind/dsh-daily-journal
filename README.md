@@ -36,7 +36,7 @@ plugin_manager install_bundle target="dsh-daily-journal"
 | 侧栏页签 / 整页 | 点右侧栏的「日报」页签，或左侧导航的「日报」；两处是同一块面板 |
 | 智能体工具 | 让智能体调 `daily_report`：`build` `read` `list` `export` `export-ics` `push` `targets` `add-target` `remove-target` `repos` `add-repo` `remove-repo` `entries` `add-entry` `remove-entry`；目录的类别用 `categories`（数组，可多选），手写条目的类别用 `category`（`work` / `study` / `research`） |
 | 命令 | `/daily`，默认生成昨天的 |
-| 定时 | 每天到点自动生成昨天的日报并推送 |
+| 定时 | 默认每天 09:00 自动生成昨天的日报并推送；在「设置 → 定时」可开关并改时间 |
 
 ## 面板上能做的事
 
@@ -47,13 +47,13 @@ plugin_manager install_bundle target="dsh-daily-journal"
 - **记录热力** — 顶部的日历热力图按已有日报统计已记录天数与最长连续天数，每天一格、周一开头，今天加描边；容器 ≥760px 时自动从 27 周展开为 53 周，并显示月份标签和图例。
 - **选日期** — 用概览卡日期旁的原生日期选择、两侧 `‹ ›` 或「今天」切日。下拉列出有日报的日期和最近几天，选项带日期、星期和会话数，如 `12-16 周三 · 2 会话`。当前日期是唯一的事实来源，下面所有操作都作用于它。
 - **生成** — 当天还没有日报时，空态给「生成 12-16」主按钮；正在看今天时旁边还有生成昨天的次按钮——昨天已有日报时写「查看昨天 12-15」并切过去，昨天没生成时才写「生成昨天 12-15」。日报已存在时，生成入口收进「⋯」：有「重新生成此日日报」，看今天时还有「生成昨天 MM-DD」。切到别的日期会先清掉旧正文、显示加载骨架，不会拿上一天的日报顶替。
-- **导出** — 点「导出 ▾」选 Markdown 或 Word，选完即导出，底部提示保存到的路径。
+- **导出** — 点「导出 ▾」选 Markdown 或 Word，选完即导出，底部提示保存到的路径。格式菜单贴在导出按钮下方，不会飘到右边缘。
 - **同步日历** — 在 Calendar.app 里建一条全天事件（默认日历名 `DSH 日报`），同时落一份 `.ics`；日历写不进去时会说明原因，`.ics` 的路径仍会给出。
 - **推送** — 发到启用中的 webhook 目标，支持通用 webhook、WeCom、飞书；成功、失败和原因逐个目标回执。没有启用中的目标时按钮禁用，旁边写明「未配置启用的推送地址」并给「去管理添加」。
 - **空日** — 只显示日期、自动生成时间（若开启）、当天已手动录入的条数（若有）和生成入口；没生成之前不会摆出导出、日历、推送按钮。生成以后正文底部有小字：自动生成时间，以及最近一次推送的对象和结果。
 
-**设置**
-
+- **设置**（副标：管理每日定时、手动录入、读取的 Git 目录和每日推送地址。）
+- **定时** — 页签上直接显示当前生效时间；关闭时显示「关」。页内可开关「自动生成日报」、选运行时间（`HH:mm`，按这台电脑的本地时间），点「保存定时设置」生效；有改动前保存按钮不可用。设置落到 `schedule` 表，重载后仍生效；关闭后启动补偿也不再自动生成。样张见 [docs/preview-schedule.png](docs/preview-schedule.png)。
 - **记一条** — 看日报的类别页签最右侧或设置页手动录入卡右上角都有「＋ 记一条」：打开底部 sheet，选类型（完成 / 进行中 / 备注）与类别（工作 / 学习 / 个人研究），写一句做了什么（最多 500 字，带字数计数）；保存后立即写入这一天、切到对应类别并提示「已记到「类别 · 类型」」。Esc、点遮罩、取消都能关闭，关掉会把焦点还给触发按钮。手动录入列表也保留新增/删除，删除后当天的日报会立即用已存快照重新渲染（数字不重算）。
 - **Git 目录** — 点「＋ 添加目录」填仓库路径（支持 `~`）；「检查」会逐个探测，行内显示「可用 · N」或「不可用：原因」。每个目录下面三枚标签（工作 / 学习 / 个人研究）可多选，点一下保存，当前日报跟着刷新，旧日报也会用快照重新渲染；三类都不选就按路径猜。
 - **推送地址** — 点「＋ 添加推送地址」填 URL 并选类型（Webhook / WeCom / Feishu）。列表显示脱敏后的地址和「启用 / 停用」徽标，令牌不回显；面板只展示启用状态，不提供切换开关。停用的目标不会被推送。
@@ -65,8 +65,8 @@ plugin_manager install_bundle target="dsh-daily-journal"
 
 | 键 | 默认 | 说明 |
 | --- | --- | --- |
-| `scheduleEnabled` | `true` | 每天自动生成 |
-| `scheduleTime` | `'09:00'` | 自动生成的时间 |
+| `scheduleEnabled` | `true` | 首次启动的默认值；之后以「设置 → 定时」保存到 `schedule` 表的值为准 |
+| `scheduleTime` | `'09:00'` | 首次启动的默认时间；之后同样以 `schedule` 表为准 |
 | `exportDir` | `'daily-reports'` | 导出目录，相对于家目录 |
 | `maxSessions` | `40` | 一次最多收集多少会话 |
 | `excludeCwd` | `[]` | 不参与统计的工作目录 |
@@ -93,7 +93,7 @@ plugin_manager install_bundle target="dsh-daily-journal"
 npm test    # 十一组：宿主装配、采集器、手动录入、面板渲染、构建、空态、git、日历、文案表、ics、报告渲染与总结
 ```
 
-`test/preview/` 是不用进 DSH 的离线预览：`sh test/preview/shoot.sh [输出目录]` 一次出一组截图（默认写到 `test/preview/shots/`），覆盖整页、侧栏、设置三页、记一条 sheet、空日、失败和暗色；`index.html` 支持 `?mode=page|tab|narrow`、`?theme=dark`、`?none=1`、`?fail=1`、`?pane=手动录入`（打开「设置」），`measure.html` 输出真实布局量测。用法和开关细节见 [docs/DETAIL.md](docs/DETAIL.md)。
+`test/preview/` 是不用进 DSH 的离线预览：`sh test/preview/shoot.sh [输出目录]` 一次出一组截图（默认写到 `test/preview/shots/`），覆盖整页、侧栏、设置四页（含定时）、记一条 sheet、空日、失败和暗色；`index.html` 支持 `?mode=page|tab|narrow`、`?theme=dark`、`?none=1`、`?fail=1`、`?pane=定时`（打开「设置」对应页），`measure.html` 输出真实布局量测。用法和开关细节见 [docs/DETAIL.md](docs/DETAIL.md)。备份方案见 [docs/BACKUP.md](docs/BACKUP.md)。
 
 设计上的取舍写在 [docs/DETAIL.md](docs/DETAIL.md)。
 

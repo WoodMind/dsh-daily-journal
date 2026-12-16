@@ -153,7 +153,19 @@ window.__ModuleLoader__.load({
       viewSwitch: '视图切换',
       manageTabsLabel: '设置分区',
       settingsTitle: '设置',
-      settingsSubtitle: '管理手动录入、读取的 Git 目录和每日推送地址。',
+      settingsSubtitle: '管理每日定时、手动录入、读取的 Git 目录和每日推送地址。',
+      tabSchedule: '定时',
+      scheduleTitle: '每日定时',
+      scheduleHint: '每天到点自动生成前一天的日报，并推送给已启用的地址。按这台电脑的本地时间计算。',
+      scheduleEnabledLabel: '自动生成日报',
+      scheduleEnabledHint: '到点自动生成前一天的日报，并把已启用的推送地址发出去。',
+      scheduleDisabledHint: '已关闭：日报需要在「看日报」里手动生成。',
+      scheduleTimeLabel: '运行时间',
+      scheduleTimeHint: '按这台电脑的本地时间。',
+      scheduleCurrent: '当前生效',
+      scheduleSave: '保存定时设置',
+      scheduleSaved: '定时设置已保存。',
+      scheduleOffShort: '关',
       sheetTitle: '记一条',
       sheetSubtitle: '写进 {date} 的日报，保存后马上出现在明细里。',
       sheetKindLabel: '这一笔是',
@@ -311,7 +323,19 @@ window.__ModuleLoader__.load({
       viewSwitch: 'Switch view',
       manageTabsLabel: 'Settings sections',
       settingsTitle: 'Settings',
-      settingsSubtitle: 'Manage manual entries, Git directories to read, and daily push addresses.',
+      settingsSubtitle: 'Manage the daily schedule, manual entries, Git directories to read, and push addresses.',
+      tabSchedule: 'Schedule',
+      scheduleTitle: 'Daily schedule',
+      scheduleHint: 'Build yesterday’s report at the set time and deliver it to enabled push targets. Uses this computer’s local time.',
+      scheduleEnabledLabel: 'Build the daily report automatically',
+      scheduleEnabledHint: 'At the set time, build yesterday’s report and send it to enabled push targets.',
+      scheduleDisabledHint: 'Off — build the report by hand from the Daily report tab.',
+      scheduleTimeLabel: 'Run at',
+      scheduleTimeHint: 'Local time on this computer.',
+      scheduleCurrent: 'Currently active',
+      scheduleSave: 'Save schedule',
+      scheduleSaved: 'Schedule saved.',
+      scheduleOffShort: 'Off',
       sheetTitle: 'New entry',
       sheetSubtitle: 'Write it into the {date} report; it appears in the details as soon as you save.',
       sheetKindLabel: 'Kind',
@@ -1708,6 +1732,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
 }
 @container (max-width: 290px) {
   .dsh-dr-brand { display: none; }
+  .dsh-dr-exportwrap .dsh-dr-menu { left: 0; right: auto; min-width: 132px; }
   .dsh-dr-segbtn { padding: 5px 10px; font-size: 12.5px; }
   .dsh-dr-overview { padding: 12px 10px 13px; }
   .dsh-dr-detail { padding: 10px 10px 13px; }
@@ -1756,8 +1781,9 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
 .dsh-dr-paneactions { grid-column: 2; grid-row: 1; justify-self: end; margin-left: 0; }
 .dsh-dr-panehint { grid-column: 1 / -1; grid-row: 2; margin-top: 0; }
 .dsh-dr-paneactions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 6px; flex: none; margin-left: auto; max-width: 100%; }
-.dsh-dr-exportwrap { display: inline-flex; align-items: stretch; margin-right: 2px; }
-.dsh-dr-exportwrap .dsh-dr-exportbtn { border-radius: 10px 0 0 10px; padding-right: 10px; }
+.dsh-dr-exportwrap { position: relative; display: inline-flex; align-items: stretch; }
+.dsh-dr-exportwrap .dsh-dr-exportbtn { border-radius: 10px 0 0 10px; padding-right: 10px; margin-right: 0; }
+.dsh-dr-exportwrap .dsh-dr-menu { right: 0; top: calc(100% + 6px); }
 .dsh-dr-exportcaret {
   appearance: none; display: inline-flex; align-items: center; justify-content: center;
   width: 26px; min-height: 36px; padding: 0; border: 1px solid transparent; border-left: 1px solid rgba(255, 255, 255, .28);
@@ -1774,6 +1800,34 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
 .dsh-dr-loadcard .dsh-dr-empty { margin-top: 0; }
 .dsh-dr-updated { margin: 10px 0 0; font-size: 11.5px; color: var(--drj-tertiary); line-height: 1.5; letter-spacing: .01em; }
 .dsh-dr-pane .dsh-dr-loadingline { margin-top: 14px; }
+.dsh-dr-schedform { margin-top: 14px; display: flex; flex-direction: column; gap: 12px; }
+.dsh-dr-switchrow { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 14px; border-radius: 12px; background: var(--drj-tile); }
+.dsh-dr-switchtext { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.dsh-dr-switchlabel { font-size: 13px; font-weight: 600; color: var(--drj-text); }
+.dsh-dr-switchhint { font-size: 11.5px; line-height: 1.6; color: var(--drj-second); }
+.dsh-dr-switch {
+  appearance: none; flex: none; width: 44px; height: 26px; padding: 3px; border: 0; border-radius: 999px;
+  background: var(--drj-border-strong, #cfd3db); cursor: pointer; display: inline-flex; align-items: center;
+  transition: background-color .15s ease;
+}
+.dsh-dr-switch.is-on { background: var(--drj-primary); }
+.dsh-dr-switch:disabled { opacity: .5; cursor: default; }
+.dsh-dr-switchknob { display: block; width: 20px; height: 20px; border-radius: 50%; background: #ffffff; box-shadow: 0 1px 2px rgba(16, 24, 40, .2); transition: transform .15s ease; }
+.dsh-dr-switch.is-on .dsh-dr-switchknob { transform: translateX(18px); }
+.dsh-dr-timerow { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; }
+.dsh-dr-timelabel { font-size: 12.5px; font-weight: 600; color: var(--drj-text); }
+.dsh-dr-timeinput {
+  height: 38px; padding: 0 10px; border: 1px solid var(--drj-border); border-radius: 10px; background: var(--drj-card);
+  color: var(--drj-text); font-family: inherit; font-size: 13px; font-weight: 600; letter-spacing: .02em;
+}
+.dsh-dr-timeinput:focus { border-color: var(--drj-primary); outline: none; box-shadow: 0 0 0 3px var(--drj-blue-soft); }
+.dsh-dr-timeinput:disabled { opacity: .5; }
+.dsh-dr-timehint { font-size: 11.5px; color: var(--drj-second); }
+.dsh-dr-schedstatus { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; padding-top: 11px; border-top: 1px solid var(--drj-hairline); font-size: 12px; line-height: 1.6; }
+.dsh-dr-schedstatuslabel { color: var(--drj-second); flex: none; }
+.dsh-dr-schedstatusvalue { color: var(--drj-text); font-weight: 500; }
+.dsh-dr-schedstatusvalue.is-off { color: var(--drj-second); }
+.dsh-dr-schedactions { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 8px; }
 @media (min-width: 760px) { .dsh-dr-settings .dsh-dr-tabs { font-size: 13.5px; } }
 `
 
@@ -1794,6 +1848,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
       removeRepo: (t) => t('workingRemove'),
       removeTarget: (t) => t('workingRemove'),
       check: (t) => t('checking'),
+      schedule: (t) => t('workingSave'),
     }
 
     const SHEET_KIND = { done: 'done', doing: 'doing', note: 'note' }
@@ -1834,6 +1889,8 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
       const [entriesPending, setEntriesPending] = useState(false)
       const [entriesError, setEntriesError] = useState('')
       const [settings, setSettings] = useState(undefined)
+      const [schedEnabled, setSchedEnabled] = useState(true)
+      const [schedTime, setSchedTime] = useState('09:00')
       const [view, setView] = useState('read')
       const [pane, setPane] = useState('entries')
       const [detailTab, setDetailTab] = useState('')
@@ -1956,7 +2013,10 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
       }, [])
       const loadSettings = useCallback(async () => {
         const result = await call('config')
-        setSettings(result.config ?? {})
+        const cfg = result.config ?? {}
+        setSettings(cfg)
+        setSchedEnabled(cfg.scheduleEnabled !== false)
+        setSchedTime(typeof cfg.scheduleTime === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(cfg.scheduleTime) ? cfg.scheduleTime : '09:00')
       }, [])
 
       useEffect(() => {
@@ -1992,6 +2052,11 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         : settings.scheduleEnabled === false
           ? t('scheduleOff')
           : !settings.scheduleTime ? t('scheduleUnknown') : fill(t('scheduleLine'), { time: settings.scheduleTime })
+      const schedTimeValid = /^([01]\d|2[0-3]):[0-5]\d$/.test(schedTime)
+      const savedSchedEnabled = settings ? settings.scheduleEnabled !== false : true
+      const savedSchedTime = settings && typeof settings.scheduleTime === 'string' ? settings.scheduleTime : '09:00'
+      const scheduleDirty = settings !== undefined && (schedEnabled !== savedSchedEnabled || (schedEnabled && schedTime !== savedSchedTime))
+      const scheduleCanSave = settings !== undefined && schedTimeValid && scheduleDirty && busy === ''
       const lastPush = hasReport && Array.isArray(record.pushes) && record.pushes.length > 0 ? record.pushes[record.pushes.length - 1] : null
       const pushLine = lastPush
         ? `${t('pushLine')}: ${lastPush.target} · ${lastPush.ok === false ? `${t('pushFailed')}${lastPush.error ? ` (${lastPush.error})` : ''}` : t('pushOk')}`
@@ -2081,6 +2146,16 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         await loadReport(viewRef.current)
         if (entriesRef.current) await loadEntries(entriesRef.current)
         return t('refreshed')
+      })
+
+      const saveSchedule = () => act('schedule', async () => {
+        if (!schedTimeValid) throw new Error('the time must look like HH:mm')
+        const result = await call('schedule', { enabled: schedEnabled, time: schedTime })
+        const cfg = result.config ?? {}
+        setSettings(cfg)
+        setSchedEnabled(cfg.scheduleEnabled !== false)
+        setSchedTime(typeof cfg.scheduleTime === 'string' ? cfg.scheduleTime : schedTime)
+        return t('scheduleSaved')
       })
 
       const retryAll = () => {
@@ -2414,6 +2489,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
             'aria-expanded': menu === 'export', disabled: actionsDisabled || !hasReport,
             onClick: () => setMenu(menu === 'export' ? '' : 'export'),
           }, h(Icon, { name: 'down', size: 13 })),
+          exportMenu,
         ]),
         h('button', {
           key: 'ics', type: 'button', className: 'dsh-dr-action', disabled: actionsDisabled || !hasReport,
@@ -2434,7 +2510,6 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
           h('span', { key: 't' }, t('noEnabledTargets')),
           h('button', { key: 'go', type: 'button', className: 'dsh-dr-linkbtn', disabled: busy !== '', onClick: () => { setPane('targets'); switchView('manage') } }, t('goAddTarget')),
         ]) : null,
-        exportMenu,
         moreMenu,
       ])
 
@@ -2671,6 +2746,10 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         { key: 'entries', label: t('entries'), count: entries.length },
         { key: 'repos', label: t('repos'), count: repos.length },
         { key: 'targets', label: t('targets'), count: targets.length },
+        {
+          key: 'schedule', label: t('tabSchedule'),
+          count: settings === undefined ? '' : settings.scheduleEnabled === false ? t('scheduleOffShort') : (settings.scheduleTime ?? ''),
+        },
       ]
       const activePane = managePanes.find((item) => item.key === pane) ?? managePanes[0]
 
@@ -2875,6 +2954,42 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
             })),
       ])
 
+      const schedulePane = h('section', { key: 'schedule', id: `${uid}-mp-schedule`, role: 'tabpanel', 'aria-labelledby': `${uid}-mt-schedule`, className: 'dsh-dr-card dsh-dr-pane dsh-dr-schedpane' }, [
+        paneHead(t('scheduleTitle'), t('scheduleHint'), null),
+        h('div', { key: 'form', className: 'dsh-dr-schedform' }, [
+          h('div', { key: 'switchrow', className: 'dsh-dr-switchrow' }, [
+            h('div', { key: 'text', className: 'dsh-dr-switchtext' }, [
+              h('span', { key: 'l', className: 'dsh-dr-switchlabel' }, t('scheduleEnabledLabel')),
+              h('span', { key: 'h', className: 'dsh-dr-switchhint' }, schedEnabled ? t('scheduleEnabledHint') : t('scheduleDisabledHint')),
+            ]),
+            h('button', {
+              key: 'toggle', type: 'button', role: 'switch', 'aria-checked': schedEnabled, 'aria-label': t('scheduleEnabledLabel'),
+              className: 'dsh-dr-switch' + (schedEnabled ? ' is-on' : ''), disabled: busy !== '' || settings === undefined,
+              onClick: () => setSchedEnabled((current) => !current),
+            }, h('span', { key: 'knob', className: 'dsh-dr-switchknob' })),
+          ]),
+          h('div', { key: 'timerow', className: 'dsh-dr-timerow' }, [
+            h('label', { key: 'l', htmlFor: `${uid}-sched-time`, className: 'dsh-dr-timelabel' }, t('scheduleTimeLabel')),
+            h('input', {
+              key: 't', id: `${uid}-sched-time`, type: 'time', className: 'dsh-dr-timeinput', value: schedTime, step: 60,
+              disabled: busy !== '' || settings === undefined || !schedEnabled,
+              onChange: (event) => setSchedTime(String(event.target.value ?? '').slice(0, 5)),
+            }),
+            h('span', { key: 'h', className: 'dsh-dr-timehint' }, t('scheduleTimeHint')),
+          ]),
+          h('div', { key: 'current', className: 'dsh-dr-schedstatus' }, [
+            h('span', { key: 'l', className: 'dsh-dr-schedstatuslabel' }, t('scheduleCurrent')),
+            h('span', { key: 'v', className: 'dsh-dr-schedstatusvalue' + (savedSchedEnabled ? '' : ' is-off') }, scheduleLine || t('scheduleUnknown')),
+          ]),
+          h('div', { key: 'actions', className: 'dsh-dr-schedactions' }, [
+            h('button', {
+              key: 'save', type: 'button', className: 'dsh-dr-primary', disabled: !scheduleCanSave || busy !== '',
+              onClick: () => { void saveSchedule() },
+            }, busy === 'schedule' ? t('workingSave') : t('scheduleSave')),
+          ]),
+        ]),
+      ])
+
       const manageView = h('div', { key: 'manage', className: 'dsh-dr-settings' }, [
         h('div', { key: 'head', className: 'dsh-dr-settingshead' }, [
           h('h1', { key: 'title', className: 'dsh-dr-settingstitle' }, t('settingsTitle')),
@@ -2893,7 +3008,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
             h('span', { key: 'c', className: 'dsh-dr-tabcount' }, String(item.count)),
           ])
         })),
-        activePane.key === 'entries' ? entriesPane : activePane.key === 'repos' ? reposPane : targetsPane,
+        activePane.key === 'entries' ? entriesPane : activePane.key === 'repos' ? reposPane : activePane.key === 'targets' ? targetsPane : schedulePane,
       ])
 
       // ----------------------------------------------------------- sheet + root ---

@@ -70,8 +70,9 @@ Git 目录是**你显式维护的列表**，不是从会话里猜出来的。会
 
 **设置**
 
-顶栏的「设置」进来是一页标题「设置」+ 副标「管理手动录入、读取的 Git 目录和每日推送地址。」，下有三个带数量的下划线页签：`手动录入 N`、`Git 目录 N`、`推送地址 N`。每个页签内容都放在一张白卡里，标题 + 右上角浅蓝描边胶囊按钮（＋ 记一条 / 检查 / ＋ 添加目录 / ＋ 添加地址），说明文字在下；列表行以分隔线隔开，右侧红色「删除」。切换一级视图、二级页签或日期都会收起菜单/确认/表单并回到内容顶部。
+顶栏的「设置」进来是一页标题「设置」+ 副标「管理每日定时、手动录入、读取的 Git 目录和每日推送地址。」，下有四个带数量的下划线页签：`手动录入 N`、`Git 目录 N`、`推送地址 N`、`定时 HH:mm`（关闭时显示「关」）。每个页签内容都放在一张白卡里，标题 + 右上角浅蓝描边胶囊按钮（＋ 记一条 / 检查 / ＋ 添加目录 / ＋ 添加地址），说明文字在下；列表行以分隔线隔开，右侧红色「删除」。切换一级视图、二级页签或日期都会收起菜单/确认/表单并回到内容顶部。
 
+- **定时**：卡内标题「每日定时」+ 说明；浅灰圆角开关行「自动生成日报」（`role=switch`，蓝色滑块表示开）和「运行时间」`<input type="time" step="60">`；下面一行「当前生效」写已保存的计划（如「每天 09:00 自动生成昨天的日报」）或「自动生成已关闭」；右下「保存定时设置」。没改动时保存按钮禁用；关闭开关时时间输入禁用但保留时间；保存后 POST `schedule`，成功后刷新页签计数并 toast「定时设置已保存。」。保存前任何未保存改动都不影响定时器。
 - **手动录入**：卡内说明 + 右上「＋ 记一条」；下方「录入到 ‹ 日期 › 今天」日期条；列表每行是正文 + 类型/类别小标签，右侧「删除」。点击「＋ 记一条」打开的是与看日报相同的底部 sheet（读屏/焦点回到触发按钮）；保存/删除后当天日报用已有快照重渲染，数字不重算。
 - **Git 目录**：说明 + 右上「检查」；输入框（仓库目录路径，支持 `~`）+ 「＋ 添加目录」；检查结果写「N 个目录可用 · 最近 7 天读到 M 条提交」；每行是目录名、路径、右侧「删除」、下方三枚类别 chips（工作/学习/个人研究，可多选，都不选按路径自动判断）。
 - **推送地址**：说明 + 输入框（Webhook 地址）+ 「＋ 添加地址」；列表框部分为标签、类型与脱敏地址，右侧「已启用 / 已停用」徽标与「删除」；卡底说明自动推送和失败记录。
@@ -102,9 +103,11 @@ Git 目录是**你显式维护的列表**，不是从会话里猜出来的。会
 
 **启动补偿。** 定时器只在应用开着的时候会响。如果 09:00 时机器在睡觉，那天的日报就会永远缺一块，所以插件启动 20 秒后检查昨天有没有报告，没有就补一份（同时按配置推送）。
 
+定时计划存在存储域的 `schedule` 表（`{ enabled, time, updatedAt }`）。启动时优先读这张表，读不到才用 `config.scheduleEnabled` / `config.scheduleTime` 作默认；之后在「设置 → 定时」保存会立刻写表并 `rearmDailyRunner()`（先停旧 `setTimeout`，再按新时间起）。关闭开关后不会启动定时器，20 秒的启动补偿也会先看开关直接跳过。
+
 ## 数据存在哪里
 
-`ctx.storageDomain` 里一个名为 `daily_report` 的域，四张表：
+`ctx.storageDomain` 里一个名为 `daily_report` 的域，五张表（DSH 落盘为 `~/.dsh/storages/daily_report.json`）：
 
 | 表 | 键 | 内容 |
 | --- | --- | --- |
@@ -112,8 +115,9 @@ Git 目录是**你显式维护的列表**，不是从会话里猜出来的。会
 | `targets` | 记录 id | 推送地址、类型、令牌、启用状态 |
 | `repos` | 记录 id | Git 目录路径、显示名、启用状态、**类别列表**（空 = 自动猜） |
 | `entries` | `YYYY-MM-DD#id` | 手动录入：日期、类型、正文、**类别** |
+| `schedule` | `schedule` | 每日定时：`{ enabled, time, updatedAt }` |
 
-域版本 3，`compatibleVersions: [1, 2]`——只加表不删表，旧数据原样读得出来。
+域版本 4，`compatibleVersions: [1, 2, 3]`——只加表不删表，旧数据原样读得出来。`entries` 和 `reports` 从 0.1 起就一直是落库的；「设置 → 定时」的改动从 0.3.1 起也写进 `schedule` 表，不再只活在 config 里。
 
 `entries` 的键故意带日期前缀：取某一天的录入就是一次前缀扫描，不需要扫全表。录入之后会把那天的报告**重新渲染一遍**（用存下来的采集快照，不重新采集），所以手写的内容立刻出现在正文里，而数字不会被重算。
 
@@ -128,6 +132,7 @@ Git 目录是**你显式维护的列表**，不是从会话里猜出来的。会
 | GET | `list` | 有报告的日期和统计 |
 | GET | `get?date=YYYY-MM-DD` | 某一天的报告（没有则 404） |
 | GET | `config` | 当前配置：`scheduleEnabled`、`scheduleTime`、`calendarEnabled`、`calendarName`、`pushEnabled`、`exportDir` |
+| POST | `schedule` | 保存每日定时：`{ enabled: boolean, time: "HH:mm" }`；成功返回 200 + 最新 `{ config }`，格式不合法回 400 |
 | GET | `targets` / `repos` / `entries?date=` | 推送地址（脱敏）、Git 目录、手动录入 |
 | POST | `build` / `export` / `ics` / `push` | 生成、导出、同步日历、推送 |
 | POST | `targets` / `repos` / `entries` | 增删这三类数据（`op: "remove"` 是删除；`repos` 还支持 `op: "check"`） |
@@ -155,14 +160,14 @@ Git 目录是**你显式维护的列表**，不是从会话里猜出来的。会
 
 **可访问性。** 顶栏按钮带 `aria-label`/`title`；一级与二级页签是 `role=tablist / tab / tabpanel`，支持左右方向键、Home/End，`aria-selected`/`aria-controls`/`aria-labelledby` 成对并 roving tabindex；当前页签同时加粗、下划线。`:focus-visible` 用蓝色 2px 外环；输入框聚焦蓝边 + 软外圈；错误条 `role=alert`，toast `role=status` + `aria-live=polite`，加载骨架 `role=status` + `aria-busy`；sheet `role=dialog` + `aria-modal` + 标题关联，关闭归还焦点。Esc 先关菜单/确认/sheet；禁用按钮保留原因文案。
 
-**预览工具。** `test/preview/index.html` 是离线预览页：内置示例数据和假 `fetch`，不启动 DSH 也能以真实组件样式渲染 `Panel` / `Page`。查询参数：`mode=page|tab|narrow`、`w`、`h`、`theme=dark`、`none=1`、`fail=1`、`pane=手动录入|Git 目录|推送地址`（打开设置指定页）、`open=form|confirm|retry|sheet`（展开表单、待确认删除、重试、或打开「记一条」sheet）、`audit=1`。`measure.html` 带 `audit=1` 转到 `index.html` 并在末尾写出量测报告；`sh test/preview/shoot.sh [目录]` 批量拍整页/侧栏/管理三页/sheet/空日/失败/暗色，默认到 `test/preview/shots/`。`docs/preview-sidebar.png`（380px 看日报亮色）与 `docs/preview-dark.png`（同状态暗色）是样张，不参与断言。
+**预览工具。** `test/preview/index.html` 是离线预览页：内置示例数据和假 `fetch`，不启动 DSH 也能以真实组件样式渲染 `Panel` / `Page`。查询参数：`mode=page|tab|narrow`、`w`、`h`、`theme=dark`、`none=1`、`fail=1`、`pane=手动录入|Git 目录|推送地址|定时`（打开设置指定页）、`open=form|confirm|retry|sheet`（展开表单、待确认删除、重试、或打开「记一条」sheet）、`audit=1`。`measure.html` 带 `audit=1` 转到 `index.html` 并在末尾写出量测报告；`sh test/preview/shoot.sh [目录]` 批量拍整页/侧栏/设置四页（含定时）/sheet/空日/失败/暗色，默认到 `test/preview/shots/`。`docs/preview-sidebar.png`（380px 看日报亮色）与 `docs/preview-dark.png`（同状态暗色）是样张，不参与断言。
 
 ## 配置项
 
 | 键 | 默认 | 说明 |
 | --- | --- | --- |
-| `scheduleEnabled` | `true` | 是否在 Host 里起每日定时器（不创建 Harness 定时任务） |
-| `scheduleTime` | `09:00` | 生成时间（`HH:mm`，按宿主本地时钟） |
+| `scheduleEnabled` | `true` | 首次启动的默认开关；之后以存储域 `schedule` 表中保存的值为准 |
+| `scheduleTime` | `09:00` | 首次启动的默认生成时间（`HH:mm`，按宿主本地时钟）；之后以 `schedule` 表为准 |
 | `exportDir` | `daily-reports` | 导出目录，相对路径以家目录为基准 |
 | `maxSessions` | `40` | 单日最多检查多少个会话（按创建时间从新到旧） |
 | `excludeCwd` | `[]` | 跳过这些工作目录下的会话（精确前缀匹配） |

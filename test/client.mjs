@@ -284,6 +284,10 @@ const sandbox = {
         }
         return reply(200, { ok: true, entries: server.entries.filter((e) => e.date === payload.date) })
       }
+      if (path === 'schedule') {
+        server.config = { ...server.config, scheduleEnabled: payload?.enabled !== false, scheduleTime: payload?.time ?? '09:00' }
+        return reply(200, { ok: true, config: server.config })
+      }
       return reply(200, { ok: true })
     }
     if (path === 'list') {
@@ -987,6 +991,8 @@ console.log('panel: export is a split button whose menu remembers the format')
   rows = await rerender()
   const menu = rows.find((n) => n.props?.role === 'menu' && n.props?.['aria-label'] === '格式')
   check('the format menu opens from the caret', menu !== undefined)
+  const exportWrap = rowsByClass(rows, 'dsh-dr-exportwrap')[0]
+  check('the format menu is anchored inside the export split control, not the whole action row', exportWrap !== undefined && flatten(exportWrap.children).some((n) => n.props?.role === 'menu' && n.props?.['aria-label'] === '格式'))
   check('the caret reports the menu is expanded', caret()?.props?.['aria-expanded'] === true)
   const items = rows.filter((n) => n.props?.role === 'menuitemradio')
   check('the menu offers Markdown and Word', items.length === 2 && labelOf(items[0]) === 'Markdown' && labelOf(items[1]) === 'Word', items.map(labelOf).join(' / '))
@@ -1161,7 +1167,7 @@ console.log('panel: the settings view puts each concern in its own pane')
   await settle(24)
   rows = await rerender()
   check('the settings tab is now selected', tabOf(rows, '设置')?.props?.['aria-selected'] === true)
-  check('the settings heading and subtitle are shown', textsOf(rows).includes('设置') && hasText(rows, '管理手动录入、读取的 Git 目录和每日推送地址。'), textsOf(rows).filter((x) => x.includes('管理')).join(' / '))
+  check('the settings heading and subtitle are shown', textsOf(rows).includes('设置') && hasText(rows, '管理每日定时、手动录入、读取的 Git 目录和每日推送地址。'), textsOf(rows).filter((x) => x.includes('管理')).join(' / '))
   check('the three panes are counted', ['手动录入', 'Git 目录', '推送地址'].map((name) => `${name}=${tabCount(rows, name)}`).join(' '), tabCount(rows, '手动录入') === '2' && tabCount(rows, 'Git 目录') === '1' && tabCount(rows, '推送地址') === '2')
   check('the settings panes form their own tablist', rows.some((n) => n.props?.role === 'tablist' && n.props?.['aria-label'] === '设置分区'))
   check('the first pane is the manual-entry pane', tabOf(rows, '手动录入')?.props?.['aria-selected'] === true && tabCount(rows, '手动录入') === '2')
@@ -1648,6 +1654,39 @@ console.log('full page: the guide shell wraps the panel and can go back')
     back?.props?.onClick?.()
     check('going back hands the centre column to the conversation', layoutCalls.includes(null), JSON.stringify(layoutCalls))
   }
+}
+
+console.log('panel: the daily schedule can be changed from Settings')
+{
+  baseline()
+  let rows = await renderTab()
+  rows = await openManagePane('定时')
+  const switchBtn = () => rows.find((n) => n.props?.role === 'switch')
+  const timeInput = () => inputsOf(rows).find((n) => n.props?.type === 'time')
+  const saveBtn = () => findButton(rows, '保存定时设置')
+  check('the schedule tab shows the saved time as its count', tabOf(rows, '定时') !== undefined && tabCount(rows, '定时') === '09:00')
+  check('the schedule switch shows the saved on state', switchBtn()?.props?.['aria-checked'] === true, JSON.stringify(switchBtn()?.props ?? null))
+  check('the time field shows the saved 09:00', timeInput()?.props?.value === '09:00')
+  check('saving is disabled until something changes', saveBtn()?.props?.disabled === true)
+
+  rows = await typeInto(timeInput(), '07:30')
+  check('changing the time enables saving', saveBtn()?.props?.disabled === false)
+  saveBtn()?.props?.onClick?.()
+  await sleep(30); rows = await rerender()
+  const firstPost = posts.filter((p) => p.path === 'schedule').pop()
+  check('saving posts the enabled flag and the new time', firstPost?.body?.enabled === true && firstPost?.body?.time === '07:30', JSON.stringify(firstPost?.body ?? null))
+  check('the new time becomes the tab count', tabCount(rows, '定时') === '07:30')
+  check('a toast confirms the schedule was saved', textOf(toastOf(rows)) === '定时设置已保存。', textOf(toastOf(rows)))
+  check('saving is disabled again after the save', saveBtn()?.props?.disabled === true)
+
+  switchBtn()?.props?.onClick?.()
+  await sleep(10); rows = await rerender()
+  saveBtn()?.props?.onClick?.()
+  await sleep(30); rows = await rerender()
+  const offPost = posts.filter((p) => p.path === 'schedule').pop()
+  check('turning the switch off posts enabled=false with the same time', offPost?.body?.enabled === false && offPost?.body?.time === '07:30', JSON.stringify(offPost?.body ?? null))
+  check('the tab count says Off and the current status says automatic builds are off', tabCount(rows, '定时') === '关' && hasText(rows, '自动生成已关闭'), `${tabCount(rows, '定时')} / ${textsOf(rows).filter((x) => x.includes('自动生成')).join(' / ')}`)
+  check('the time field is disabled while the schedule is off', timeInput()?.props?.disabled === true)
 }
 
 console.log('')

@@ -123,6 +123,52 @@ export async function apply(ctx, config) {
 
   const logger = ctx.logger ?? console
 
+  // ------------------------------------------------------ runtime schedule ---
+  //
+  // The schedule used to be read-only config. It can now be changed from the
+  // Settings pane, so it lives in the store and can be re-armed in-process.
+  // A stored override wins over the static config; a fresh install starts from
+  // the config defaults.
+  const isClockTime = (value) => typeof value === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(value)
+  const storedSchedule = store.schedule.get('schedule')
+  const scheduleState = {
+    enabled: typeof storedSchedule?.enabled === 'boolean' ? storedSchedule.enabled : config.scheduleEnabled !== false,
+    time: isClockTime(storedSchedule?.time) ? storedSchedule.time : (isClockTime(config.scheduleTime) ? config.scheduleTime : '09:00'),
+  }
+  let stopDailyRunner = null
+  const publicConfig = () => ({
+    scheduleEnabled: scheduleState.enabled,
+    scheduleTime: scheduleState.time,
+    calendarEnabled: config.calendarEnabled,
+    calendarName: config.calendarName,
+    pushEnabled: config.pushEnabled,
+    exportDir: config.exportDir,
+  })
+  const runDailyReport = async () => {
+    const date = shiftDate(localDateKey(Date.now()), -1)
+    const record = await build(date)
+    if (!config.pushEnabled) return
+    const results = await push(date)
+    if (results.length === 0) return
+    const failed = results.filter((result) => !result.ok)
+    if (failed.length > 0) {
+      logger.warn(`daily-report: ${date} delivered to ${results.length - failed.length}/${results.length} targets`)
+    }
+    logger.info?.(`daily-report: ${date} built (${record.stats.sessions} sessions) and pushed to ${results.length} targets`)
+  }
+  const rearmDailyRunner = () => {
+    if (stopDailyRunner) {
+      try { stopDailyRunner() } catch { /* the old timer is already gone */ }
+      stopDailyRunner = null
+    }
+    if (!scheduleState.enabled) return
+    try {
+      stopDailyRunner = startDailyRunner({ time: scheduleState.time, logger, run: runDailyReport })
+    } catch (error) {
+      logger.warn(`daily-report: the daily runner could not start: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
   /**
    * The configured directories as the renderer wants them: the path plus the
    * categories chosen for it (an empty list means "decide from the path").
@@ -912,59 +958,42 @@ export async function apply(ctx, config) {
   // and no model is asked to call a tool: a scheduled agent turn would do
   // nothing whenever the model is unreachable, and the report is bookkeeping,
   // not something that needs to be written by one.
-  if (config.scheduleEnabled) {
-    // The runner only fires while the app is open. A machine that was asleep at
-    // the scheduled minute would otherwise never get that day's report, so the
-    // startup path fills in yesterday whenever it is still missing.
-    ctx.effect(() => {
-      let disposed = false
-      const timer = setTimeout(() => {
-        if (disposed) return
-        const date = shiftDate(localDateKey(Date.now()), -1)
-        if (read(date) !== undefined) return
-        void (async () => {
-          try {
-            const record = await build(date)
-            if (!config.pushEnabled) return
-            await push(date)
-            logger.info?.(`daily-report: caught up ${date} (${record.stats.sessions} sessions)`)
-          } catch (error) {
-            logger.warn(`daily-report: could not catch up ${date}: ${error instanceof Error ? error.message : String(error)}`)
-          }
-        })()
-      }, CATCH_UP_DELAY_MS)
-      if (typeof timer?.unref === 'function') timer.unref()
-      return () => {
-        disposed = true
-        clearTimeout(timer)
-      }
-    }, 'daily-report: catch up')
+  // The runner only fires while the app is open. A machine that was asleep at
+  // the scheduled minute would otherwise never get that day's report, so the
+  // startup path fills in yesterday whenever it is still missing.
+  ctx.effect(() => {
+    let disposed = false
+    const timer = setTimeout(() => {
+      if (disposed || !scheduleState.enabled) return
+      const date = shiftDate(localDateKey(Date.now()), -1)
+      if (read(date) !== undefined) return
+      void (async () => {
+        try {
+          const record = await build(date)
+          if (!config.pushEnabled) return
+          await push(date)
+          logger.info?.(`daily-report: caught up ${date} (${record.stats.sessions} sessions)`)
+        } catch (error) {
+          logger.warn(`daily-report: could not catch up ${date}: ${error instanceof Error ? error.message : String(error)}`)
+        }
+      })()
+    }, CATCH_UP_DELAY_MS)
+    if (typeof timer?.unref === 'function') timer.unref()
+    return () => {
+      disposed = true
+      clearTimeout(timer)
+    }
+  }, 'daily-report: catch up')
 
-    ctx.effect(() => {
-      let stop
-      try {
-        stop = startDailyRunner({
-          time: config.scheduleTime,
-          logger,
-          run: async () => {
-            const date = shiftDate(localDateKey(Date.now()), -1)
-            const record = await build(date)
-            if (!config.pushEnabled) return
-            const results = await push(date)
-            if (results.length === 0) return
-            const failed = results.filter((result) => !result.ok)
-            if (failed.length > 0) {
-              logger.warn(`daily-report: ${date} delivered to ${results.length - failed.length}/${results.length} targets`)
-            }
-            logger.info?.(`daily-report: ${date} built (${record.stats.sessions} sessions) and pushed to ${results.length} targets`)
-          },
-        })
-      } catch (error) {
-        logger.warn(`daily-report: the daily runner could not start: ${error instanceof Error ? error.message : String(error)}`)
+  ctx.effect(() => {
+    rearmDailyRunner()
+    return () => {
+      if (stopDailyRunner) {
+        try { stopDailyRunner() } catch { /* already stopped */ }
+        stopDailyRunner = null
       }
-      return () => stop?.()
-    }, 'daily-report: daily runner')
-  }
+    }
+  }, 'daily-report: daily runner')
 
   // -------------------------------------------------- legacy task cleanup ---
   //
@@ -1021,15 +1050,26 @@ export async function apply(ctx, config) {
                 // so the schedule travels with the panel.
                 sendJson(res, 200, {
                   ok: true,
-                  config: {
-                    scheduleEnabled: config.scheduleEnabled,
-                    scheduleTime: config.scheduleTime,
-                    calendarEnabled: config.calendarEnabled,
-                    calendarName: config.calendarName,
-                    pushEnabled: config.pushEnabled,
-                    exportDir: config.exportDir,
-                  },
+                  config: publicConfig(),
                 })
+                return
+              }
+              if (method === 'schedule' && req.method === 'POST') {
+                const body = await readJson(req)
+                if (typeof body.enabled !== 'boolean') {
+                  sendJson(res, 400, { ok: false, error: 'enabled must be a boolean' })
+                  return
+                }
+                const time = typeof body.time === 'string' ? body.time.trim() : ''
+                if (!isClockTime(time)) {
+                  sendJson(res, 400, { ok: false, error: 'the time must look like HH:mm' })
+                  return
+                }
+                await store.schedule.put('schedule', { enabled: body.enabled, time, updatedAt: Date.now() })
+                scheduleState.enabled = body.enabled
+                scheduleState.time = time
+                rearmDailyRunner()
+                sendJson(res, 200, { ok: true, config: publicConfig() })
                 return
               }
               if (method === 'targets' && req.method === 'GET') {

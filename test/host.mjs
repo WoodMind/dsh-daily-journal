@@ -96,7 +96,8 @@ const makeTable = () => {
     update: async (k, fn) => { map.set(k, fn(map.get(k))) },
   }
 }
-const domain = { table: () => makeTable(), close: async () => {} }
+const namedTables = new Map()
+const domain = { table: (name) => { const t = makeTable(); if (typeof name === 'string') namedTables.set(name, t); return t }, close: async () => {} }
 
 const sessionQuery = {
   async listSessions() { return [] },
@@ -304,6 +305,49 @@ if (configReply.status !== 200) {
   process.exitCode = 1
 } else if (typeof JSON.parse(configReply.body)?.config?.scheduleTime !== 'string') {
   console.log('FAIL: GET config should carry the schedule time')
+  process.exitCode = 1
+}
+
+// --------------------------------------------------------------- schedule ---
+console.log('--- schedule ---')
+const scheduleOffReply = await post('schedule', { enabled: false, time: '07:30' })
+const scheduleOff = JSON.parse(scheduleOffReply.body)
+console.log('POST schedule ->', scheduleOffReply.status, scheduleOffReply.body)
+if (scheduleOffReply.status !== 200 || scheduleOff?.config?.scheduleEnabled !== false || scheduleOff?.config?.scheduleTime !== '07:30') {
+  console.log('FAIL: POST schedule should answer with the stored schedule')
+  process.exitCode = 1
+}
+const scheduleGet = JSON.parse((await get('config')).body)
+if (scheduleGet?.config?.scheduleEnabled !== false || scheduleGet?.config?.scheduleTime !== '07:30') {
+  console.log('FAIL: GET config should reflect the saved schedule')
+  process.exitCode = 1
+}
+const storedSchedule = namedTables.get('schedule')?.get('schedule')
+if (storedSchedule?.enabled !== false || storedSchedule?.time !== '07:30' || typeof storedSchedule?.updatedAt !== 'number') {
+  console.log('FAIL: the schedule should be persisted in the schedule table')
+  process.exitCode = 1
+}
+const badScheduleTime = await post('schedule', { enabled: true, time: '25:00' })
+console.log('POST schedule (bad time) ->', badScheduleTime.status, badScheduleTime.body)
+if (badScheduleTime.status !== 400) {
+  console.log('FAIL: an invalid schedule time should be refused')
+  process.exitCode = 1
+}
+const badScheduleFlag = await post('schedule', { enabled: 'yes', time: '07:30' })
+console.log('POST schedule (bad flag) ->', badScheduleFlag.status, badScheduleFlag.body)
+if (badScheduleFlag.status !== 400) {
+  console.log('FAIL: a non-boolean schedule flag should be refused')
+  process.exitCode = 1
+}
+const unchangedSchedule = JSON.parse((await get('config')).body)
+if (unchangedSchedule?.config?.scheduleEnabled !== false || unchangedSchedule?.config?.scheduleTime !== '07:30') {
+  console.log('FAIL: a refused schedule change must not alter the stored schedule')
+  process.exitCode = 1
+}
+const scheduleOnReply = await post('schedule', { enabled: true, time: '06:45' })
+console.log('POST schedule (again) ->', scheduleOnReply.status, scheduleOnReply.body)
+if (JSON.parse(scheduleOnReply.body)?.config?.scheduleEnabled !== true || JSON.parse(scheduleOnReply.body)?.config?.scheduleTime !== '06:45') {
+  console.log('FAIL: the schedule should be changeable again')
   process.exitCode = 1
 }
 

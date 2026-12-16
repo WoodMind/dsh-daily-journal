@@ -33,6 +33,8 @@ shoot fail-380      "index.html?mode=tab&w=380&h=520&fail=1"                    
 shoot dark-380      "index.html?mode=tab&w=380&h=1100&theme=dark"                400 1180
 shoot page-wide-820 "index.html?mode=page&w=820&h=1200"                          840 1280
 shoot pane-repos    "index.html?mode=tab&w=380&h=1000&pane=Git%20%E7%9B%AE%E5%BD%95" 400 1080
+shoot pane-schedule "index.html?mode=tab&w=380&h=1100&pane=%E5%AE%9A%E6%97%B6" 400 1180
+shoot pane-schedule-dark "index.html?mode=tab&w=380&h=1100&pane=%E5%AE%9A%E6%97%B6&theme=dark" 400 1180
 shoot form-entry-380 "index.html?mode=tab&w=380&h=820&pane=%E6%89%8B%E5%8A%A8%E5%BD%95%E5%85%A5&open=form" 400 900
 shoot form-target-380 "index.html?mode=tab&w=380&h=820&pane=%E6%8E%A8%E9%80%81%E5%9C%B0%E5%9D%80&open=form" 400 900
 shoot confirm-380   "index.html?mode=tab&w=380&h=820&pane=%E6%8E%A8%E9%80%81%E5%9C%B0%E5%9D%80&open=confirm" 400 900

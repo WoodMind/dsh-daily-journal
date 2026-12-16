@@ -1,0 +1,130 @@
+# 日报数据落库与备份方案
+
+状态：v0.3.1 已实现前两节所述落库；下面「导出 / 导入 / 自动快照」是待实装的方案，按本文档排期。
+
+## 1. 现在已经落在哪里
+
+日报的数据从一开始就不是只放在对话日志或内存里。插件通过 `ctx.storageDomain` 的
+`daily_report` 域读写，DSH 把它存成 `~/.dsh/storages/daily_report.json`。当前共五张表：
+
+| 表 | 键 | 内容 | 什么时候写 |
+| --- | --- | --- | --- |
+| `reports` | `YYYY-MM-DD` | 当天快照、渲染好的 Markdown、推送结果 | 生成 / 重新生成日报 |
+| `entries` | `YYYY-MM-DD#id` | 手动录入：日期、类型、正文、类别 | 记一条、设置里增删 |
+| `repos` | 记录 id | Git 目录、显示名、类别列表 | 设置 → Git 目录 |
+| `targets` | 记录 id | 推送地址、类型、令牌、启用状态 | 设置 → 推送地址 |
+| `schedule` | `schedule` | 每日定时的开关、时间、更新时间 | 设置 → 定时（0.3.1 新增） |
+
+所以「记录要落库」这件事在数据层已经成立，面板重启、刷新、重载插件都不会丢掉手写条目和设置。
+手写条目与日报数字分开存：录入只重新渲染报告文字，不重算会话、提交等数字；这些也随 `reports` 一起持久化。
+
+## 2. 备份要解决什么
+
+「落库」只防忘，不防误删、换机或改坏数据。备份要能做到：
+
+- 一条命令 / 一次点击导出一份能带走的数据；
+- 换电脑或重装后能把日报、手写记录、目录、推送地址和定时设置一起恢复；
+- 恢复前先验证文件完整、版本兼容并预览会恢复多少条；
+- 恢复前自动留一份当前数据，导错了可以回去；
+- 备份文件按敏感文件对待，默认不把 Webhook 密钥写进随手分享的文件；
+- 不引入第二份事实源，避免 JSON 存储和 SQLite 双写对不上。
+
+**结论：继续用 DSH 的存储域作唯一数据库，在它之上做「可导出的版本化快照」，而不是另起 SQLite。**
+DSH 的 storage 已经是落盘存储；另起数据库需要同步两套数据、处理双写失败和迁移，收益只有查询方便，
+而日报的数据量（一天一条报告 + 几十条录入）远没到需要索引查询的规模。
+
+## 3. 备份文件格式（v1）
+
+文件名建议：`dsh-daily-report-backup-YYYY-MM-DD-HHmm.json`。
+
+```json
+{
+  "format": "dsh-daily-report-backup",
+  "formatVersion": 1,
+  "pluginVersion": "0.4.0",
+  "createdAt": "2026-12-16T09:30:00.000Z",
+  "domainVersion": 4,
+  "containsSecrets": false,
+  "data": {
+    "reports": {},
+    "entries": {},
+    "repos": {},
+    "schedule": {}
+  },
+  "counts": { "reports": 17, "entries": 8, "repos": 8, "targets": 0, "schedule": 1 },
+  "checksum": "sha256:<对 data 的稳定 JSON 求 sha256>"
+}
+```
+
+- 顶层字段可增，但读取时必须校验 `format`、`formatVersion`；不认识的新版本直接拒绝，不猜。
+- `data` 用各表原始 key/value 的浅拷贝（domain 的 export 形态），不再加工；恢复时逐表 `put` 回同一个域。
+- 默认 `containsSecrets: false`：`targets` 只写 id / kind / label / enabled，**不写完整 URL 和 token**；
+  用户明确勾选「包含推送地址」时才带 `url`、`token` 并置 `containsSecrets: true`，在导出面板和文件名旁写明。
+- `checksum` 覆盖 `data`（不含 checksum 自身）；导入时重算对比，文件被截断或手改立即报错。
+- 导出时间用 UTC ISO；文件本身是 UTF-8，不因系统地区变化。
+
+## 4. 三条备份路径
+
+### A. 手动导出（先做，v0.4 第一步）
+
+「设置 → 备份与恢复」新增页签：一张概览卡列出当前有多少天日报、多少条手写记录、多少目录 / 推送地址 /
+定时设置，两个按钮：
+
+1. **导出备份** — 收集五张表 → 生成上面格式 → 通过浏览器下载到本机；不联网、不经第三方。
+2. **导出备份（含推送地址）** — 同上但包含 Webhook 密钥；按钮旁常驻红字提醒，导出成功后 toast 提示把文件放安全位置。
+
+后端新增 `GET /daily-report/api/backup?secrets=0|1`，返回 JSON 文本与 `Content-Disposition` 文件名。
+所有取数走同一个存储域，导出前不修改任何表。
+
+### B. 导入与恢复
+
+「备份与恢复」页签里的 **从备份恢复**：
+
+1. 选文件 → 客户端读文本 POST 给 Host，不在浏览器里直接写存储；限制 10 MB。
+2. Host 校验 JSON、`format`、`formatVersion`、`domainVersion`（1–4 接受，走现有迁移）、`checksum`、各表形状。
+3. 先返回 dry-run 结果：`将恢复 17 天日报 / 8 条录入 / 8 个目录 / …；当前 17 / 8 / 8；没有冲突的键：…`，
+   以及「本文件不含推送地址，恢复后现有推送地址保持不变」这样的说明。
+4. 用户点「确认恢复」后，Host 先把当前五张表导出一份 `pre-restore` 内存快照并落同目录自动备份；
+   再按备份覆盖 `reports`、`entries`、`repos`、`schedule`；`targets` 仅在 `containsSecrets` 或带有目标时覆盖，
+   否则保留现有。写入后重排定时器、清空 / 重取面板状态。任何一步失败就回滚到 pre-restore。
+5. 恢复成功后 toast 显示条数，并请求一次 `list` 刷新界面。
+
+**冲突策略（v1）**：整套替换（restore），不做逐条合并。理由：恢复的目标是回到备份那一刻，
+合并会产生「备份里的 A + 现在的 B」这种谁也说不清的中间态；需要保留当前某条内容就先把当前数据也导出一份。
+逐条合并留到以后，要单独设计 key 冲突规则。
+
+### C. 自动本地快照（与 B 同批或稍后）
+
+- 触发：每天第一次启动 / 第一次成功生成日报前；导入恢复前强制一次（pre-restore）。
+- 位置：`~/.dsh/storages/daily-report-backups/`（与主文件同目录层级，不跟着 DSH 主数据被覆盖）。
+- 命名：`daily-report-YYYY-MM-DD.json`（同一天只写一份，原子写：临时文件 + rename）。
+- 保留：最近 14 份日报快照 + 最近 4 份周快照；超出滚动删除，不动主存储。
+- 失败只记 warning，不阻塞日报生成；下次再试。用户可在「备份与恢复」里看到最近快照时间与目录。
+
+## 5. 接口与文件改动清单（实装时）
+
+| 位置 | 改动 |
+| --- | --- |
+| `index.js` | 新增 `backupCollect(includeSecrets)` / `backupValidate(file)` / `backupRestore(file)`；HTTP 路由 `GET backup`、`POST backup/preview`、`POST backup/restore` |
+| `client.js` | 设置新增「备份与恢复」页签：概览 + 导出（含 / 不含密钥）+ 恢复文件选择 + dry-run 确认 + 快照列表 |
+| `lib/backup.js` | 格式 / checksum / 校验 / 圆形的稳定序列化与轮转逻辑，纯函数以便单测 |
+| `test/backup.mjs`（新） | 往返：导出→清空→恢复后逐表相等；截断文件/错 checksum/未知版本/错 domain 拒绝；无密钥备份不动现有 targets；dry-run 计数正确 |
+| `test/client.mjs` | 设置页签、按钮、确认流与 toast |
+| `README.md` / `docs/DETAIL.md` | 新页签、文件格式、恢复语义与隐私说明 |
+
+## 6. 实施顺序与验收
+
+1. **v0.4.0-a 导出**：`lib/backup.js` + GET backup + 设置里「导出备份」。验收：导出文件可在另一台机器解析，checksum 通过；
+   不含密钥模式不出现任何 token/URL；大小 10 MB 上限。
+2. **v0.4.0-b 恢复**：dry-run + 原子替换 + pre-restore 快照。验收：导出→改数据→恢复→数据逐表一致；中途抛错回滚；
+   关闭定时恢复后仍是关闭；旧 `domainVersion` 1–3 的备份可恢复。
+3. **v0.4.0-c 自动快照**：启动前/生成前/恢复前触发 + 保留策略。验收：写入原子、轮转数量正确、失败不阻塞主流程。
+4. **可选 v0.4.1**：备份目录直接指向网盘（`backupDir` 配置），与手动导出同一格式；加一个「立即快照」按钮。
+
+不在本方案内：云端同步、多端冲突合并、加密备份（如以后要做，建议用户侧对导出文件加密并自行保存口令，插件不存口令）。
+
+## 7. 运维提醒
+
+- 主数据与备份都含隐私：日报有会话标题、路径、提交摘要与手写内容；不要提交进 git 或公开分享。
+- 只要 `~/.dsh/storages/daily_report.json` 还在，卸载 / 重装插件不会删数据；备份文件解决的是误删与换机。
+- 恢复前一定先保留当前数据；本方案在 Host 侧强制 pre-restore 快照，不依赖用户记得点。
