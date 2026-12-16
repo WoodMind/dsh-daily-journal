@@ -39,3 +39,4 @@ shoot confirm-380   "index.html?mode=tab&w=380&h=820&pane=%E6%8E%A8%E9%80%81%E5%
 shoot confirm-dark-380 "index.html?mode=tab&w=380&h=820&pane=%E6%8E%A8%E9%80%81%E5%9C%B0%E5%9D%80&open=confirm&theme=dark" 400 900
 shoot confirm-entries-380 "index.html?mode=tab&w=380&h=820&pane=%E6%89%8B%E5%8A%A8%E5%BD%95%E5%85%A5&open=confirm" 400 900
 shoot confirm-repos-380 "index.html?mode=tab&w=380&h=1000&pane=Git%20%E7%9B%AE%E5%BD%95&open=confirm" 400 1080
+shoot sheet-380     "index.html?mode=tab&w=380&h=900&open=sheet"                         400 1000

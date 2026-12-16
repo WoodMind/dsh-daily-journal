@@ -368,7 +368,8 @@ paint()
 
 // Open one management pane / form / inline confirm when asked, so each can be
 // screenshotted. `open` is 'form' (click the "＋ 添加…" button) or 'confirm'
-// (click the first 删除, which turns the row into its 确认删除 state).
+// (click the first 删除, which turns the row into its 确认删除 state),
+// 'sheet' (click ＋ 记一条 to open the entry sheet).
 const openPane = params.get('pane')
 const openWhat = params.get('open')
 // `?today=1` lands on today while yesterday's report is ready, which is the
@@ -396,17 +397,19 @@ if (openPane !== null || openWhat !== null) {
     // so `?fail=1&open=retry` shows what the panel does once the list is back.
     if (openPane === null) {
       if (openWhat === 'retry') clickText('重试', true)
+      else if (openWhat === 'sheet') clickText('＋ 记一条')
       return
     }
-    // Management now lives behind the top-level 管理 switch; click it first,
-    // then the pane tab once the repaint has landed.
-    clickText('管理')
+    // Settings live behind the top-level switch; click it first, then the
+    // pane tab once the repaint has landed.
+    clickText('设置', true)
     clickText(openPane)
     setTimeout(() => {
       clickText(openPane)
       setTimeout(() => {
         if (openWhat === 'form') clickText('＋')
         else if (openWhat === 'confirm') clickText('删除', true)
+        else if (openWhat === 'sheet') clickText('＋ 记一条')
       }, 120)
     }, 200)
   }, 120)

@@ -108,7 +108,7 @@ const build = buttons(rows).find((n) => textOf(n).startsWith('生成'))
 check('the build button names the selected day', textOf(build ?? {}) === `生成 ${today.slice(5)}`, textOf(build ?? {}))
 check('the build button is enabled', build !== undefined && build.props.disabled !== true, `disabled=${build?.props.disabled}`)
 check('the empty state says when the next report is due', texts.some((t) => t.includes('每天 09:00 自动生成昨天的日报')), texts.slice(0, 16).join(' / '))
-check('actions that need a report are not offered yet', ['导出', '同步日历', '推送'].every((label) => !buttons(rows).some((n) => textOf(n) === label)), texts.slice(0, 16).join(' / '))
+check('actions that need a report are shown but disabled on an empty day', ['导出', '同步日历', '推送'].every((label) => buttons(rows).find((n) => textOf(n) === label)?.props?.disabled === true), texts.slice(0, 16).join(' / '))
 check('no detail tabs are drawn for an empty day', !rows.some((n) => n.props?.role === 'tablist' && n.props?.['aria-label'] === '日报内容分类'))
 
 console.log('')

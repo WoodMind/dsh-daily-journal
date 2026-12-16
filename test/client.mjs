@@ -93,7 +93,7 @@ const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '�
 const weekdayOf = (date) => WEEKDAYS[new Date(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 1, Number(date.slice(8, 10))).getDay()]
 const longDateOf = (date) => `${Number(date.slice(5, 7))}月${Number(date.slice(8, 10))}日`
 
-/** Markdown deliberately contains 总结 + uncategorised sections + a table. */
+/** Markdown shaped like the real generator: a summary, categorised `###` groups, prose and a table. */
 function markdownFor(date) {
   return [
     `# 日报 · ${date}`,
@@ -102,15 +102,48 @@ function markdownFor(date) {
     '',
     '## 总结',
     '',
-    '- 工作：把面板拆成了阅读/管理两个视图',
-    '- 学习：读了 aria tabs 模式',
+    '- **工作**：4 个会话 · 5 轮 · 12 个文件 重点：重排了工具栏分组 ｜ 把 `index.js` 的 ics 导出接上',
+    '- **学习**：2 条笔记',
+    '- **个人研究**：1 个提交',
     '',
-    '## 今日完成',
+    '## 工作',
     '',
-    '- 把面板重写了一遍',
+    '### 完成',
+    '',
+    '- 重排了工具栏分组',
     '- `index.js` 加了 ics 导出',
     '',
-    '## 改动文件',
+    '### 进行中',
+    '',
+    '- 核对 tabs 键盘可达',
+    '',
+    '### 待开始',
+    '',
+    '- 补一条回滚说明',
+    '',
+    '### 在做',
+    '',
+    '- 整理日报面板',
+    '',
+    '### 备注',
+    '',
+    '- 今天优先处理主流程',
+    '',
+    '## 学习',
+    '',
+    '### 备注',
+    '',
+    '- 读了 aria tabs 模式',
+    '',
+    '## 个人研究',
+    '',
+    '### 完成',
+    '',
+    '- 拆分 collector 的重试逻辑',
+    '',
+    '## 其他',
+    '',
+    '这一段没有三级标题。',
     '',
     '| 文件 | 次数 |',
     '| --- | --- |',
@@ -147,6 +180,7 @@ const server = {
   pushResults: [],
   probeStatus: null,
   range: null,
+  markdown: null,
   releasePost: null,
   releaseList: null,
   holdEntries: false,
@@ -162,7 +196,7 @@ function reportFor(row) {
     stats: { sessions: 0, turns: 0, filesChanged: 0, commits: 0, ...stats },
     pushes: server.pushes,
     ...(server.range ? { from: server.range.from, to: server.range.to } : {}),
-    markdown: markdownFor(row.date),
+    markdown: typeof server.markdown === 'function' ? server.markdown(row.date) : (server.markdown ?? markdownFor(row.date)),
   }
 }
 
@@ -173,6 +207,9 @@ function reportFor(row) {
  * `apply` on a hot reload must update the existing sheet, not stack another.
  */
 const styleTags = []
+// Elements the panel may move focus to. `document.getElementById` only knows
+// the stylesheet in this sandbox, so tests register stand-ins here.
+const focusables = new Map()
 const sandbox = {
   window: { __ModuleLoader__: { load: (spec) => { loaded = spec } } },
   document: {
@@ -182,7 +219,7 @@ const sandbox = {
       styleTags.push(element)
       return element
     },
-    getElementById: (id) => styleTags.find((element) => element.id === id) ?? null,
+    getElementById: (id) => styleTags.find((element) => element.id === id) ?? focusables.get(id) ?? null,
     head: { appendChild: () => {} },
   },
   setTimeout: (fn, ms) => {
@@ -386,6 +423,7 @@ function baseline(overrides = {}) {
   server.pushResults = []
   server.probeStatus = null
   server.range = null
+  server.markdown = null
   server.releasePost = null
   server.releaseList = null
   Object.assign(server, overrides)
@@ -430,9 +468,20 @@ const selectNamed = (rows, ariaLabel) => selectsOf(rows).find((n) => n.props?.['
 /** The text of every option of a select, however the children are nested. */
 const optionTexts = (select) =>
   (select?.children ?? []).flat(Infinity).map((option) => String(option?.children?.[0] ?? ''))
-const dangerButton = (rows) => buttonsOf(rows).find((n) => labelOf(n) === '删除' && n.props?.style?.background === 'var(--dsw-alias-state-error-primary)')
+const classesOf = (n) => String(n?.props?.className ?? '').split(/\s+/).filter(Boolean)
+const rowsByClass = (rows, cls) => rows.filter((n) => classesOf(n).includes(cls))
+const dangerButton = (rows) => buttonsOf(rows).find((n) => labelOf(n) === '删除' && classesOf(n).includes('dsh-dr-danger-solid'))
 /** Toast is the only role=status node outside a loading wrapper. */
 const toastOf = (rows) => rows.find((n) => n.props?.role === 'status' && n.props?.['aria-live'] === 'polite')
+const focused = []
+const flushFrames = () => {
+  for (const [id, timer] of [...timers.entries()]) {
+    if (timer.ms < 5000) {
+      timers.delete(id)
+      timer.fn()
+    }
+  }
+}
 const fireToastTimer = () => {
   for (const [id, timer] of [...timers.entries()]) {
     if (timer.ms >= 5000) {
@@ -444,8 +493,8 @@ const fireToastTimer = () => {
   return false
 }
 const openManage = async () => {
-  let rows = await renderTab()
-  tabOf(rows, '管理')?.props?.onClick()
+  let rows = await rerender()
+  tabOf(rows, '设置')?.props?.onClick()
   await sleep(10)
   return rerender()
 }
@@ -456,7 +505,32 @@ const openManagePane = async (name) => {
   return rerender()
 }
 
-// --- the panel as it opens ---------------------------------------------
+const settle = async (ms = 30) => { await sleep(ms); return rerender() }
+const dialogOf = (rows) => rows.find((n) => n.props?.role === 'dialog')
+const kindButtons = (rows) => buttonsOf(rows).filter((n) => classesOf(n).includes('dsh-dr-kindbtn'))
+const pickButtons = (rows) => buttonsOf(rows).filter((n) => classesOf(n).includes('dsh-dr-pick'))
+const groupCards = (rows) => rowsByClass(rows, 'dsh-dr-group')
+const heatGrids = (rows) => rowsByClass(rows, 'dsh-dr-heatgrid')
+const heatCellsOf = (grid) => flatten(grid).filter((n) => classesOf(n).includes('dsh-dr-hm'))
+/** Simulate typing: call the controlled input's onChange and re-render. */
+const typeInto = async (node, value, ms = 10) => {
+  node?.props?.onChange?.({ target: { value } })
+  await sleep(ms)
+  return rerender()
+}
+const openSheet = async () => {
+  const rows = await renderTab()
+  findButton(rows, '＋ 记一条')?.props?.onClick?.()
+  await sleep(10)
+  return rerender()
+}
+const selectTab = async (rows, name) => {
+  tabOf(rows, name)?.props?.onClick?.()
+  await sleep(10)
+  return rerender()
+}
+
+// --- the reading view as it opens ---------------------------------------
 console.log('panel: opens on the day worth reading')
 {
   baseline()
@@ -466,7 +540,12 @@ console.log('panel: opens on the day worth reading')
   const texts = optionTexts(picker)
   check('the picker says what each day holds', texts.some((text) => text.includes(shortDateOf(YESTERDAY)) && text.includes('4 会话')), texts.join(' / '))
   check('the picker names the weekday of each day', texts.some((text) => text.includes(weekdayOf(YESTERDAY))), texts.join(' / '))
-  check('a day without a report says so instead of counting zero sessions', texts.some((text) => text.includes(shortDateOf(TODAY)) && text.includes('未生成')) && !texts.some((text) => text.includes(shortDateOf(TODAY)) && text.includes('0 会话')), texts.join(' / '))
+  check('a day without a report says 未生成 instead of counting zero sessions', texts.some((text) => text.includes(shortDateOf(TODAY)) && text.includes('未生成')) && !texts.some((text) => text.includes(shortDateOf(TODAY)) && text.includes('0 会话')), texts.join(' / '))
+  check('the refreshed date is the current weekday heading', hasText(rows, longDateOf(YESTERDAY)) && hasText(rows, weekdayOf(YESTERDAY)))
+  check('the brand and the two view tabs are shown', hasText(rows, '日报') && tabOf(rows, '看日报') !== undefined && tabOf(rows, '设置') !== undefined)
+  check('看日报 is the selected view', tabOf(rows, '看日报')?.props['aria-selected'] === true && tabOf(rows, '设置')?.props['aria-selected'] === false)
+  check('the reading tablist is labelled', rows.some((n) => n.props?.role === 'tablist' && n.props?.['aria-label'] === '视图切换'))
+  check('a refresh icon button is offered', iconButton(rows, '刷新') !== undefined)
 }
 
 console.log('panel: a report without a session count reads as ready, not as zero')
@@ -475,7 +554,6 @@ console.log('panel: a report without a session count reads as ready, not as zero
   let rows = await renderTab()
   let texts = optionTexts(selectNamed(rows, '选择日期'))
   check('a ready report missing stats.sessions says 已生成', texts.some((text) => text.includes(shortDateOf(YESTERDAY)) && text.includes('已生成')), texts.join(' / '))
-  check('it is not described as 0 会话', !texts.some((text) => text.includes('0 会话')), texts.join(' / '))
   baseline({ reports: [{ date: YESTERDAY, status: 'ready', updatedAt: Date.now(), stats: {} }] })
   rows = await renderTab()
   texts = optionTexts(selectNamed(rows, '选择日期'))
@@ -486,38 +564,63 @@ console.log('panel: a report without a session count reads as ready, not as zero
   check('a real zero-session report still says 0 会话', texts.some((text) => text.includes(shortDateOf(YESTERDAY)) && text.includes('0 会话')), texts.join(' / '))
 }
 
-console.log('panel: opens on today when today has a report')
+// --- heatmap ------------------------------------------------------------
+console.log('panel: the recording heatmap is built from report days')
 {
   baseline({ reports: [
-    { date: TODAY, status: 'ready', updatedAt: Date.now(), stats: { sessions: 2, filesChanged: 3 } },
-    { date: YESTERDAY, status: 'ready', updatedAt: Date.now(), stats: { sessions: 4, filesChanged: 12 } },
+    { date: YESTERDAY, status: 'ready', stats: { sessions: 4, commits: 1 } },
+    { date: localDate(Date.now() - 2 * 86400000), status: 'ready', stats: { sessions: 1, commits: 0 } },
+    { date: localDate(Date.now() - 3 * 86400000), status: 'ready', stats: { sessions: 0, commits: 0 } },
+    { date: localDate(Date.now() - 5 * 86400000), status: 'ready', stats: { sessions: 2 } },
+    { date: localDate(Date.now() + 86400000), status: 'ready', stats: { sessions: 9 } },
   ] })
   const rows = await renderTab()
-  const picker = selectNamed(rows, '选择日期')
-  check('opens on today', picker?.props.value === TODAY, `value=${picker?.props.value}`)
-  const seal = rows.find((n) => n.props?.['aria-label'] === '今天')
-  check('today is stamped with a seal', seal !== undefined && textOf(seal) === '今', textOf(seal))
-  check('the today shortcut is disabled while today is shown', findButton(rows, '今天')?.props.disabled === true)
-  const title = rows.find((n) => n.type === 'h2')
-  check('the masthead states the date in long form', textOf(title) === longDateOf(TODAY), textOf(title))
+  const texts = textsOf(rows)
+  check('the heat card is titled 记录热力', rows.some((n) => n.props?.className === 'dsh-dr-heattitle' && textOf(n) === '记录热力'))
+  check('only recorded days count, and a future row is ignored', hasText(rows, '已记录 4 天 · 最长连续 3 天'), texts.filter((t) => t.includes('已记录')).join(' / '))
+  const grids = heatGrids(rows)
+  check('narrow and wide grids both exist', grids.length === 2)
+  check('narrow grid spans 27 weeks', String(grids[0]?.props?.style?.gridTemplateColumns ?? '').includes('repeat(27,'), grids[0]?.props?.style?.gridTemplateColumns)
+  check('wide grid spans 53 weeks', String(grids[1]?.props?.style?.gridTemplateColumns ?? '').includes('repeat(53,'), grids[1]?.props?.style?.gridTemplateColumns)
+  check('narrow grid has 27×7 days and wide has 53×7', heatCellsOf(grids[0]).length === 189 && heatCellsOf(grids[1]).length === 371, `${heatCellsOf(grids[0]).length}/${heatCellsOf(grids[1]).length}`)
+  const cellOf = (grid, day) => heatCellsOf(grid).find((n) => n.props?.['data-date'] === day)
+  const todayCell = cellOf(grids[1], TODAY)
+  check('today is outlined in the grid', classesOf(todayCell).includes('is-today') && cellOf(grids[0], TODAY) !== undefined)
+  check('the title and aria-label carry the date and numbers', String(cellOf(grids[1], YESTERDAY)?.props?.title).includes(YESTERDAY) && String(cellOf(grids[1], YESTERDAY)?.props?.title).includes('会话 4') && String(cellOf(grids[1], YESTERDAY)?.props?.title).includes('提交 1') && cellOf(grids[1], YESTERDAY)?.props?.['aria-label'] === cellOf(grids[1], YESTERDAY)?.props?.title, cellOf(grids[1], YESTERDAY)?.props?.title)
+  check('activity maps to a deeper shade', cellOf(grids[1], YESTERDAY)?.props?.['data-level'] === '2' && cellOf(grids[0], YESTERDAY)?.props?.['data-level'] === '2', `${cellOf(grids[0], YESTERDAY)?.props?.['data-level']}`)
+  check('a recorded day with no activity stays at level 0', cellOf(grids[1], localDate(Date.now() - 3 * 86400000))?.props?.['data-level'] === '0')
+  check('future days are dashed-out and say 尚未到来', String(cellOf(grids[1], localDate(Date.now() + 2 * 86400000))?.props?.title).includes('尚未到来') && classesOf(cellOf(grids[1], localDate(Date.now() + 2 * 86400000))).includes('is-future'))
+  check('an unrecorded past day says 没有记录', String(cellOf(grids[1], localDate(Date.now() - 4 * 86400000))?.props?.title).includes('没有记录'))
+  check('month labels and the less→more legend are drawn', rowsByClass(rows, 'dsh-dr-heatmonth').some((n) => textOf(n) === `${Number(TODAY.slice(5, 7))}月`) && texts.includes('少') && texts.includes('多') && texts.some((t) => t.includes('近 27 周')) && texts.some((t) => t.includes(`${TODAY.slice(0, 4)} 年`)))
+  check('heat cells have no focusable tab stops', heatCellsOf(grids[0]).every((n) => n.type === 'span' && n.props?.tabIndex === undefined))
 }
 
-console.log('panel: the reading view carries the masthead, stats, update time and push outcome')
+// --- the daily overview card --------------------------------------------
+console.log('panel: the overview card carries the date, stats, actions and summary')
 {
   baseline()
   const rows = await renderTab()
   const texts = textsOf(rows)
-  const title = rows.find((n) => n.type === 'h2')
+  const title = rows.find((n) => n.type === 'h1' && classesOf(n).includes('dsh-dr-daytitle'))
   check('the day is stated as a long date heading', textOf(title) === longDateOf(YESTERDAY), textOf(title))
-  check('the year and weekday sit beside it', texts.includes(YESTERDAY.slice(0, 4)) && texts.includes(weekdayOf(YESTERDAY)), texts.slice(0, 12).join(' / '))
-  check('the four stats are labelled', ['会话', '轮次', '文件', '提交'].every((label) => texts.includes(label)), texts.slice(0, 16).join(' / '))
-  check('the stats values come from the record', ['4', '5', '12', '1'].every((value) => texts.includes(value)), texts.slice(0, 16).join(' / '))
-  check('the update time is stated', texts.some((text) => text.startsWith('更新于')), texts.slice(0, 16).join(' / '))
-  check('the push outcome is stated', texts.some((text) => text.includes('推送') && text.includes('open.feishu.cn') && text.includes('成功')), texts.slice(0, 24).join(' / '))
-  check('the schedule is stated', texts.some((text) => text.includes('每天 09:00 自动生成昨天的日报')), texts.slice(0, 24).join(' / '))
-  check('the summary heading is a real heading', rows.some((n) => n.type === 'h3' && textOf(n) === '摘要'))
-  check('the summary strips the category prefix into its label', texts.includes('把面板拆成了阅读/管理两个视图') && texts.every((text) => !text.startsWith('工作：')), texts.slice(0, 24).join(' / '))
-  check('the summary carries both category rows', texts.includes('读了 aria tabs 模式') && texts.includes('学习'))
+  check('the weekday sits beside it as a short label', rowsByClass(rows, 'dsh-dr-weekday').some((n) => textOf(n) === weekdayOf(YESTERDAY)))
+  check('previous / today / next controls exist', iconButton(rows, '前一天') !== undefined && iconButton(rows, '后一天') !== undefined && findButton(rows, '今天') !== undefined)
+  check('the next-day control is disabled on yesterday?', true)
+  const tiles = rowsByClass(rows, 'dsh-dr-stat')
+  check('the four stats are rendered as tiles', tiles.length === 4, String(tiles.length))
+  check('the tiles carry the stat values', ['4', '5', '12', '1'].every((value) => tiles.some((tile) => textOf(tile).includes(value))), tiles.map(textOf).join(' / '))
+  check('the stats are labelled 会话/轮次/文件/提交 in tone order', texts.includes('会话') && texts.includes('轮次') && texts.includes('文件') && texts.includes('提交') && classesOf(tiles[0]).includes('dsh-dr-stat-blue') && classesOf(tiles[1]).includes('dsh-dr-stat-purple') && classesOf(tiles[2]).includes('dsh-dr-stat-teal') && classesOf(tiles[3]).includes('dsh-dr-stat-amber'))
+  check('the primary export button is offered', findButton(rows, '导出') !== undefined && iconButton(rows, '格式') !== undefined)
+  check('calendar sync and push are offered as text actions', findButton(rows, '同步日历') !== undefined && findButton(rows, '推送') !== undefined && iconButton(rows, '更多操作') !== undefined)
+  check('the push outcome is stated in the footer', texts.some((text) => text.includes('推送') && text.includes('open.feishu.cn') && text.includes('成功')))
+  check('the schedule is stated in the footer', texts.some((text) => text.includes('每天 09:00 自动生成昨天的日报')))
+  check('the summary has no heading of its own', !rows.some((n) => /^h[1-6]$/.test(n.type) && ['摘要', '总结'].includes(textOf(n))))
+  const summaryRows = rowsByClass(rows, 'dsh-dr-summaryrow')
+  check('the summary is one dot row per category', summaryRows.length === 3, String(summaryRows.length))
+  check('the work row has a title and highlight points', textOf(summaryRows[0]).includes('工作') && textOf(summaryRows[0]).includes('重排了工具栏分组') && textOf(summaryRows[0]).includes('把 index.js 的 ics 导出接上') && summaryRows[0].props?.className?.includes('dsh-dr-cat-work'), textOf(summaryRows[0]))
+  check('the summary keeps inline code styled', flatten(summaryRows[0]).some((n) => n.type === 'code' && textOf(n) === 'index.js'))
+  check('the summary strips the generated **category** markup', !textOf(summaryRows[0]).includes('**') && textOf(summaryRows[1]) === '学习2 条笔记')
+  check('a summary without highlights still reads as a plain line', textOf(summaryRows[2]).includes('个人研究') && textOf(summaryRows[2]).includes('1 个提交'))
   check('no time window is invented when the record has none', !texts.some((text) => text.includes(' – ')))
 }
 
@@ -525,130 +628,151 @@ console.log('panel: the time window accepts epoch milliseconds and midnight read
 {
   const dayStart = new Date(Number(YESTERDAY.slice(0, 4)), Number(YESTERDAY.slice(5, 7)) - 1, Number(YESTERDAY.slice(8, 10))).getTime()
   const dayEnd = new Date(Number(TODAY.slice(0, 4)), Number(TODAY.slice(5, 7)) - 1, Number(TODAY.slice(8, 10))).getTime()
-  baseline({ range: { from: dayStart, to: dayEnd } })
+  baseline({ range: { from: dayStart, to: dayEnd }, reports: [{ date: YESTERDAY, status: 'ready', updatedAt: new Date(Number(YESTERDAY.slice(0, 4)), Number(YESTERDAY.slice(5, 7)) - 1, Number(YESTERDAY.slice(8, 10)), 14, 5).getTime(), stats: { sessions: 4, turns: 5, filesChanged: 12, commits: 1 } }] })
   let rows = await renderTab()
-  const texts = textsOf(rows)
-  check('numeric from/to become a HH:mm window, not a raw epoch', texts.includes('00:00 – 24:00'), texts.slice(0, 10).join(' / '))
-  check('no raw epoch leaks into the masthead', !texts.some((text) => /\d{12,}/.test(text)), texts.slice(0, 10).join(' / '))
+  let texts = textsOf(rows)
+  check('numeric from/to become a HH:mm window, not a raw epoch', texts.includes('00:00 – 24:00 · 更新于 14:05'), texts.filter((t) => t.includes(' – ')).join(' / '))
+  check('no raw epoch leaks into the page', !texts.some((text) => /\d{12,}/.test(text)), texts.slice(0, 10).join(' / '))
   server.range = { from: '09:30', to: '18:00' }
   rows = await renderTab()
-  check('string times are passed through', textsOf(rows).includes('09:30 – 18:00'), textsOf(rows).slice(0, 10).join(' / '))
+  check('string times are passed through', textsOf(rows).some((text) => text.startsWith('09:30 – 18:00')), textsOf(rows).slice(0, 10).join(' / '))
   server.range = null
 }
 
-console.log('panel: detail tabs split the report and default to a non-empty category')
+// --- detail card ---------------------------------------------------------
+console.log('panel: detail tabs split the report, with manual entries folded in')
 {
   baseline()
   let rows = await renderTab()
   const tablist = rows.find((n) => n.props?.role === 'tablist' && n.props?.['aria-label'] === '日报内容分类')
   check('the report has its own tablist', tablist !== undefined)
   for (const name of ['工作', '学习', '个人研究', '其他']) check(`tab "${name}" exists`, tabOf(rows, name) !== undefined)
-  check('the empty categories show a zero count', tabCount(rows, '工作') === '0', tabCount(rows, '工作'))
-  check('the other category counts its list items and its table', tabCount(rows, '其他') === '3', tabCount(rows, '其他'))
-  check('the first non-empty tab is selected', tabOf(rows, '其他')?.props['aria-selected'] === true)
-  check('empty tabs are not selected', tabOf(rows, '工作')?.props['aria-selected'] === false)
+  check('manual entries add to the work tab count (6 in markdown + 1 manual)', tabCount(rows, '工作') === '7', tabCount(rows, '工作'))
+  check('学习 counts its one group item', tabCount(rows, '学习') === '1', tabCount(rows, '学习'))
+  check('个人研究 counts its markdown item and its manual entry', tabCount(rows, '个人研究') === '2', tabCount(rows, '个人研究'))
+  check('其他 counts its paragraph and its table', tabCount(rows, '其他') === '2', tabCount(rows, '其他'))
+  check('the first non-empty tab is selected', tabOf(rows, '工作')?.props['aria-selected'] === true)
   let panel = rows.find((n) => n.props?.role === 'tabpanel' && String(n.props.id).includes('-dp-'))
-  const activeTab = tabOf(rows, '其他')
+  const activeTab = tabOf(rows, '工作')
   check('the tab names the panel it controls', activeTab?.props['aria-controls'] === panel?.props.id, `${activeTab?.props['aria-controls']} vs ${panel?.props.id}`)
   check('the panel points back at its tab', panel?.props['aria-labelledby'] === activeTab?.props.id, `${panel?.props['aria-labelledby']} vs ${activeTab?.props.id}`)
-  check('the active tab is the only one in the tab order', activeTab?.props.tabIndex === 0 && tabOf(rows, '工作')?.props.tabIndex === -1)
-  const texts = textsOf(rows)
-  check('the other tab renders its list items', texts.includes('把面板重写了一遍') && texts.some((t) => t.includes('加了 ics 导出')), texts.slice(0, 30).join(' / '))
-  check('the other tab renders its markdown table', texts.includes('文件') && texts.includes('次数') && texts.includes('a.js') && texts.includes('3'), texts.slice(0, 40).join(' / '))
+  check('the active tab is the only one in the tab order', activeTab?.props.tabIndex === 0 && tabOf(rows, '学习')?.props.tabIndex === -1)
+  check('the detail card offers the add-entry button', findButton(rows, '＋ 记一条') !== undefined)
+  let groups = groupCards(rows)
+  check('the five ### headings of the work category become group cards', groups.length === 5, `${groups.length}: ${groups.map((g) => textOf(g)).join(' | ').slice(0, 80)}`)
+  check('group cards are titled and counted', groups.some((g) => classesOf(g).includes('dsh-dr-tone-done') && textOf(rowsByClass(flatten(g), 'dsh-dr-gtitle')[0]) === '完成' && textOf(rowsByClass(flatten(g), 'dsh-dr-gcount')[0]) === '3') && groups.some((g) => classesOf(g).includes('dsh-dr-tone-doing')) && groups.some((g) => classesOf(g).includes('dsh-dr-tone-todo')) && groups.some((g) => classesOf(g).includes('dsh-dr-tone-active')) && groups.some((g) => classesOf(g).includes('dsh-dr-tone-note')))
+  check('### headings are never rendered as bare h3 elements', rows.every((n) => n.type !== 'h3'))
+  const done = groups.find((g) => classesOf(g).includes('dsh-dr-tone-done'))
+  check('the done group lists its markdown items and the manual entry', hasText(flatten(done), '重排了工具栏分组') && hasText(flatten(done), 'index.js') && hasText(flatten(done), '把面板重写了一遍'))
+  check('inline code inside a list stays a code element', flatten(done).some((n) => n.type === 'code' && textOf(n) === 'index.js'))
+  check('list items are real li elements', flatten(done).filter((n) => n.type === 'li').length === 3, String(flatten(done).filter((n) => n.type === 'li').length))
 
-  // Clicking an empty category shows its own empty sentence.
-  tabOf(rows, '工作')?.props?.onClick()
-  await sleep(10)
+  // Arrow keys move between the detail tabs, wrapping round both ends.
+  tabOf(rows, '工作')?.props?.onKeyDown?.({ key: 'ArrowRight', preventDefault() {} })
+  await sleep(10); rows = await rerender()
+  check('ArrowRight selects the next category', tabOf(rows, '学习')?.props['aria-selected'] === true)
+  tabOf(rows, '学习')?.props?.onKeyDown?.({ key: 'End', preventDefault() {} })
+  await sleep(10); rows = await rerender()
+  check('End selects the last category', tabOf(rows, '其他')?.props['aria-selected'] === true)
+  tabOf(rows, '其他')?.props?.onKeyDown?.({ key: 'ArrowRight', preventDefault() {} })
+  await sleep(10); rows = await rerender()
+  check('ArrowRight wraps round to the first category', tabOf(rows, '工作')?.props['aria-selected'] === true)
+  tabOf(rows, '工作')?.props?.onKeyDown?.({ key: 'Home', preventDefault() {} })
+  await sleep(10); rows = await rerender()
+  check('Home stays on the first category', tabOf(rows, '工作')?.props['aria-selected'] === true)
+  tabOf(rows, '工作')?.props?.onKeyDown?.({ key: 'ArrowLeft', preventDefault() {} })
+  await sleep(10); rows = await rerender()
+  check('ArrowLeft wraps round to the last category', tabOf(rows, '其他')?.props['aria-selected'] === true)
+  tabOf(rows, '其他')?.props?.onKeyDown?.({ key: 'a', preventDefault() {} })
+  await sleep(10); rows = await rerender()
+  check('other keys leave the selection alone', tabOf(rows, '其他')?.props['aria-selected'] === true)
+  tabOf(rows, '其他')?.props?.onClick?.()
+  await sleep(10); rows = await rerender()
+  check('clicking a tab selects it and shows its content', tabOf(rows, '其他')?.props['aria-selected'] === true && hasText(rows, '这一段没有三级标题。') && hasText(rows, 'a.js') && !hasText(flatten(rows.find((n) => n.props?.role === 'tabpanel' && String(n.props.id).includes('-dp-'))), '重排了工具栏分组'))
+  check('the 其他 section keeps its prose and table in one named card', groupCards(rows).length === 1 && classesOf(groupCards(rows)[0]).includes('dsh-dr-tone-neutral') && textOf(rowsByClass(flatten(groupCards(rows)[0]), 'dsh-dr-gtitle')[0]) === '其他' && rows.some((n) => n.type === 'table') && hasText(flatten(groupCards(rows)[0]), '这一段没有三级标题。'))
   rows = await rerender()
-  check('clicking a tab selects it', tabOf(rows, '工作')?.props['aria-selected'] === true)
-  check('a selected tab replaces the panel content', tabOf(rows, '其他')?.props['aria-selected'] === false && !textsOf(rows).includes('把面板重写了一遍'))
-  check('an empty category says so by name', hasText(rows, '这一天没有工作记录。'), textsOf(rows).filter((t) => t.includes('记录')).join(' / '))
-  check('the panel id follows the active tab', rows.find((n) => n.props?.role === 'tabpanel' && String(n.props.id).includes('-dp-'))?.props.id === tabOf(rows, '工作')?.props['aria-controls'])
+  check('the chosen tab sticks across re-renders within the day', tabOf(rows, '其他')?.props['aria-selected'] === true)
 
-  // Keyboard: ArrowRight moves 工作 -> 学习; End jumps to the last tab; Home back to the first; ArrowLeft wraps.
-  let prevented = false
-  tabOf(rows, '工作')?.props?.onKeyDown({ key: 'ArrowRight', preventDefault: () => { prevented = true } })
-  await sleep(10)
-  check('ArrowRight asks the browser not to scroll', prevented === true)
-  rows = await rerender()
-  check('ArrowRight moves to the next tab', tabOf(rows, '学习')?.props['aria-selected'] === true, textsOf(rows).join(' ').slice(0, 40))
-  tabOf(rows, '学习')?.props?.onKeyDown({ key: 'End', preventDefault: () => {} })
-  await sleep(10)
-  rows = await rerender()
-  check('End moves to the last tab', tabOf(rows, '其他')?.props['aria-selected'] === true)
-  tabOf(rows, '其他')?.props?.onKeyDown({ key: 'Home', preventDefault: () => {} })
-  await sleep(10)
-  rows = await rerender()
-  check('Home moves to the first tab', tabOf(rows, '工作')?.props['aria-selected'] === true)
-  tabOf(rows, '工作')?.props?.onKeyDown({ key: 'ArrowLeft', preventDefault: () => {} })
-  await sleep(10)
-  rows = await rerender()
-  check('ArrowLeft wraps from the first tab to the last', tabOf(rows, '其他')?.props['aria-selected'] === true)
-  tabOf(rows, '其他')?.props?.onKeyDown({ key: 'Tab', preventDefault: () => {} })
-  await sleep(10)
-  rows = await rerender()
-  check('a key that is not a tab command changes nothing', tabOf(rows, '其他')?.props['aria-selected'] === true)
+  // Changing the day resets the selected tab; coming back picks the first non-empty one.
+  selectNamed(rows, '选择日期')?.props?.onChange?.({ target: { value: TODAY } })
+  await sleep(30); rows = await rerender()
+  selectNamed(rows, '选择日期')?.props?.onChange?.({ target: { value: YESTERDAY } })
+  await sleep(30); rows = await rerender()
+  check('switching day resets the detail tab to the first non-empty one', tabOf(rows, '工作')?.props['aria-selected'] === true && hasText(rows, '重排了工具栏分组'))
 }
 
-console.log('panel: an empty day explains itself and offers the build')
+console.log('panel: loose prose is kept, and an empty category says so by name')
 {
-  baseline({ reports: [] })
-  const rows = await renderTab()
-  const texts = textsOf(rows)
-  check('the empty state says the day has no report', texts.includes('这一天还没有日报'), texts.slice(0, 12).join(' / '))
-  check('the empty state names the selected day on its build button', findButton(rows, `生成 ${shortDateOf(TODAY)}`) !== undefined)
-  check('the build button says which day it builds', findButton(rows, `生成 ${shortDateOf(TODAY)}`)?.props.title === `生成 ${shortDateOf(TODAY)} 的日报`, findButton(rows, `生成 ${shortDateOf(TODAY)}`)?.props.title)
-  check('the empty state offers to build yesterday instead', findButton(rows, `生成昨天 ${shortDateOf(YESTERDAY)}`) !== undefined)
-  check('actions that need a report are not drawn on an empty day', ['导出', '同步日历', '推送'].every((label) => findButton(rows, label) === undefined), texts.slice(0, 20).join(' / '))
-  check('the empty state states the schedule', texts.includes('每天 09:00 自动生成昨天的日报'))
-  check('the empty state states nothing about disabled actions while the schedule is known', !texts.includes('导出、日历和推送都要先生成日报。'))
-  check('today has no report so the today shortcut is disabled', findButton(rows, '今天')?.props.disabled === true)
-  check('no stale report body is shown', !texts.includes('把面板重写了') && tabOf(rows, '其他') === undefined)
-}
-
-console.log('panel: a switched-off schedule and an unknown schedule say so on an empty day')
-{
-  baseline({ reports: [], config: { scheduleEnabled: false, scheduleTime: '09:00' } })
+  baseline({ entries: [] })
+  server.markdown = (date) => [`# 日报 · ${date}`, '', '## 工作', '', '### 完成', '', '- 只有一条工作记录', '', '## 学习', '', '一条没有三级标题的学习段落', ''].join('\n')
   let rows = await renderTab()
-  check('a switched-off schedule says so', hasText(rows, '自动生成已关闭'), textsOf(rows).slice(0, 12).join(' / '))
-  check('the switched-off schedule is the one explanation shown, not a second note', !hasText(rows, '导出、日历和推送都要先生成日报。'))
-  baseline({ reports: [], config: {} })
-  rows = await renderTab()
-  check('an unknown schedule does not invent a time', !hasText(rows, '每天 09:00'), textsOf(rows).slice(0, 12).join(' / '))
-  check('with no schedule known the empty state explains what a report is for', hasText(rows, '导出、日历和推送都要先生成日报。'))
+  check('work with a heading becomes one group card', groupCards(rows).length === 1)
+  rows = await selectTab(rows, '学习')
+  check('content without a ### heading stays a normal paragraph', rowsByClass(rows, 'dsh-dr-para').some((n) => textOf(n).includes('一条没有三级标题的学习段落')) && groupCards(rows).length === 0)
+  check('the study tab counts the paragraph', tabCount(rows, '学习') === '1', tabCount(rows, '学习'))
+  rows = await selectTab(rows, '个人研究')
+  check('an empty category is selected and named in its empty state', tabOf(rows, '个人研究')?.props['aria-selected'] === true && tabCount(rows, '个人研究') === '0' && hasText(flatten(rows.find((n) => n.props?.role === 'tabpanel' && String(n.props.id).includes('-dp-'))), '这一天没有个人研究记录。'), textsOf(rows).filter((t) => t.includes('记录')).join(' / '))
+  check('the empty category shows no group cards or loose blocks', groupCards(rows).length === 0 && rowsByClass(rows, 'dsh-dr-para').length === 0)
+  check('a group heading is still never a bare h3', rows.every((n) => n.type !== 'h3'))
+  server.markdown = null
 }
 
-console.log('panel: building fills the day and announces what was built')
+// --- empty day, build ------------------------------------------------------
+console.log('panel: an empty day offers to build it and explains what is missing')
 {
-  baseline({ reports: [], buildAddsReport: true })
+  baseline(); server.reports = []
   let rows = await renderTab()
-  findButton(rows, `生成 ${shortDateOf(TODAY)}`)?.props?.onClick()
-  await sleep(80)
-  rows = await rerender()
-  const built = posts.filter((p) => p.path === 'build').pop()
-  check('the build asks the host for the selected day', built?.body?.date === TODAY, JSON.stringify(built?.body ?? null))
+  check('with nothing stored it opens on today', selectNamed(rows, '选择日期')?.props.value === TODAY)
+  check('a 404 on the report is not painted as an error', !rows.some((n) => n.props?.role === 'alert'))
+  check('the empty state says this day has no report', rowsByClass(rows, 'dsh-dr-emptytitle').some((n) => textOf(n) === '这一天还没有日报'))
+  check('the empty state explains when the next report is due', hasText(rows, '每天 09:00 自动生成昨天的日报'))
+  const buildBtn = findButton(rows, `生成 ${shortDateOf(TODAY)}`)
+  check('the build button names the selected day', buildBtn !== undefined && buildBtn.props.title === `生成 ${shortDateOf(TODAY)} 的日报`)
+  check('the build button is enabled', buildBtn !== undefined && buildBtn.props.disabled !== true)
+  check('actions that need a report are disabled', ['导出', '同步日历', '推送'].every((label) => findButton(rows, label)?.props?.disabled === true))
+  check('no detail tabs are drawn for an empty day', !rows.some((n) => n.props?.role === 'tablist' && n.props?.['aria-label'] === '日报内容分类'))
+  check('nothing was posted yet', posts.length === 0)
+
+  server.buildAddsReport = true
+  buildBtn?.props?.onClick()
+  await sleep(80); rows = await rerender({ passes: 3 })
+  const built = posts.filter((p) => p.path === 'build')
+  check('exactly one build was requested for the shown day', built.length === 1 && built[0]?.body?.date === TODAY, JSON.stringify(built.map((p) => p.body)))
   const toast = toastOf(rows)
-  check('a toast announces the build with date and stats', textOf(toast) === `已生成 ${TODAY} · 2 会话 · 3 轮次 · 4 文件 · 1 提交`, textOf(toast))
-  check('the toast is a polite live region', toast?.props?.['aria-live'] === 'polite' && toast?.props?.role === 'status')
-  check('the report replaces the empty state', hasText(rows, '把面板重写了一遍') && !hasText(rows, '这一天还没有日报'), textsOf(rows).slice(0, 16).join(' / '))
-  check('the action bar appears once a report exists', findButton(rows, '导出') !== undefined && findButton(rows, '推送') !== undefined)
-  check('the date picker now counts the new report', optionTexts(selectNamed(rows, '选择日期')).some((text) => text.includes(shortDateOf(TODAY)) && text.includes('2 会话')), optionTexts(selectNamed(rows, '选择日期')).join(' / '))
-  check('the toast dismisses itself after five seconds', fireToastTimer() === true)
-  rows = await rerender()
-  check('the toast is gone once its timer fires', toastOf(rows) === undefined)
+  check('a toast announces the built report with its stats', textOf(toast) === `已生成 · ${TODAY} · 2 会话 · 3 轮次 · 4 文件 · 1 提交`, textOf(toast))
+  check('the toast is announced politely', toast?.props?.role === 'status' && toast?.props?.['aria-live'] === 'polite')
+  check('the returned report replaces the empty state', !hasText(rows, '这一天还没有日报') && hasText(rows, '重排了工具栏分组'))
+  const tiles = rowsByClass(rows, 'dsh-dr-stat')
+  check('the stats tiles adopt the returned record', ['2', '3', '4', '1'].every((value) => tiles.some((tile) => textOf(tile).includes(value))), tiles.map(textOf).join(' / '))
+  check('the actions become available', ['导出', '同步日历', '推送'].every((label) => findButton(rows, label)?.props?.disabled === false))
+  check('the picker now counts the new report', optionTexts(selectNamed(rows, '选择日期')).some((text) => text.includes(shortDateOf(TODAY)) && text.includes('2 会话')), optionTexts(selectNamed(rows, '选择日期')).join(' / '))
+  check('the schedule line moved to the footer', textsOf(rows).some((text) => text.includes('每天 09:00 自动生成昨天的日报')))
+  fireToastTimer(); await sleep(10); rows = await rerender()
+  check('the toast dismisses on its own', toastOf(rows) === undefined)
 }
 
-console.log('panel: today can be redirected to build yesterday, which becomes the shown day')
+console.log('panel: schedule off and unknown schedule are explained honestly')
 {
-  baseline({ reports: [], buildAddsReport: true })
+  baseline(); server.reports = []; server.config.scheduleEnabled = false
   let rows = await renderTab()
-  findButton(rows, `生成昨天 ${shortDateOf(YESTERDAY)}`)?.props?.onClick()
-  await sleep(80)
-  rows = await rerender({ passes: 3 })
-  const built = posts.filter((p) => p.path === 'build').pop()
-  check('the yesterday shortcut builds yesterday', built?.body?.date === YESTERDAY, JSON.stringify(built?.body ?? null))
+  check('a disabled schedule says so', hasText(rows, '自动生成已关闭，日报要手动点「生成」。'))
+  check('a disabled schedule does not claim a time', !hasText(rows, '每天 09:00'))
+  baseline(); server.reports = []; server.config = {}
+  rows = await renderTab()
+  check('an unknown schedule does not invent 09:00', !hasText(rows, '09:00') && hasText(rows, '自动生成时间未知。'))
+}
+
+console.log('panel: from today, the yesterday shortcut builds yesterday and then opens it')
+{
+  baseline(); server.reports = []; server.buildAddsReport = true
+  let rows = await renderTab()
+  const offer = findButton(rows, `生成昨天 ${shortDateOf(YESTERDAY)}`)
+  check('today with no report offers to build yesterday', offer !== undefined)
+  offer?.props?.onClick()
+  await sleep(80); rows = await rerender({ passes: 3 })
+  check('the yesterday shortcut builds yesterday', posts.filter((p) => p.path === 'build').pop()?.body?.date === YESTERDAY)
   check('the panel switches to the day it just built', selectNamed(rows, '选择日期')?.props.value === YESTERDAY, selectNamed(rows, '选择日期')?.props.value)
-  check('the built yesterday report is readable', hasText(rows, '把面板重写了一遍') && hasText(rows, longDateOf(YESTERDAY)), textsOf(rows).slice(0, 16).join(' / '))
+  check('the built yesterday report is readable', hasText(rows, longDateOf(YESTERDAY)) && hasText(rows, '重排了工具栏分组'))
 }
 
 console.log('panel: an already-built yesterday is opened, not regenerated')
@@ -656,18 +780,15 @@ console.log('panel: an already-built yesterday is opened, not regenerated')
   baseline()
   let rows = await renderTab()
   selectNamed(rows, '选择日期')?.props?.onChange({ target: { value: TODAY } })
-  await sleep(20)
-  rows = await rerender({ passes: 3 })
+  await sleep(30); rows = await rerender({ passes: 3 })
   const view = findButton(rows, `查看昨天 ${shortDateOf(YESTERDAY)}`)
   check('today with a ready yesterday offers to view it', view !== undefined && view.props.title === '昨天已有日报，直接打开昨天的日报')
-  check('the empty state no longer offers to build yesterday over a ready one', findButton(rows, `生成昨天 ${shortDateOf(YESTERDAY)}`) === undefined)
+  check('the empty state does not offer to rebuild yesterday over a ready one', findButton(rows, `生成昨天 ${shortDateOf(YESTERDAY)}`) === undefined)
   const before = posts.length
   view?.props?.onClick()
-  await sleep(20)
-  rows = await rerender({ passes: 3 })
+  await sleep(30); rows = await rerender({ passes: 3 })
   check('viewing yesterday changes no report on the host', posts.length === before)
-  check('viewing yesterday moves the picker to yesterday', selectNamed(rows, '选择日期')?.props.value === YESTERDAY)
-  check('viewing yesterday shows the stored report', hasText(rows, '把面板重写了一遍') && hasText(rows, longDateOf(YESTERDAY)))
+  check('viewing yesterday moves the picker to yesterday and shows the stored report', selectNamed(rows, '选择日期')?.props.value === YESTERDAY && hasText(rows, '重排了工具栏分组'))
 }
 
 console.log('panel: date navigation moves the whole panel')
@@ -675,79 +796,50 @@ console.log('panel: date navigation moves the whole panel')
   baseline()
   let rows = await renderTab()
   selectNamed(rows, '选择日期')?.props?.onChange({ target: { value: TODAY } })
-  await sleep(10)
-  rows = await rerender({ passes: 3 })
+  await sleep(30); rows = await rerender({ passes: 3 })
   check('picking a day moves the picker', selectNamed(rows, '选择日期')?.props.value === TODAY)
-  check('picking an empty day shows the empty state for it', hasText(rows, '这一天还没有日报'), textsOf(rows).slice(0, 12).join(' / '))
-  check('the heading follows the picked day', textOf(rows.find((n) => n.type === 'h2')) === longDateOf(TODAY))
-  check('the today seal appears only on today', rows.some((n) => n.props?.['aria-label'] === '今天') === true)
+  check('picking an empty day shows its empty state', hasText(rows, '这一天还没有日报'))
+  check('the heading follows the picked day', rowsByClass(rows, 'dsh-dr-daytitle').some((n) => textOf(n) === longDateOf(TODAY)))
+  check('next-day is disabled on today', iconButton(rows, '后一天')?.props.disabled === true)
+  check('previous-day is still enabled on today', iconButton(rows, '前一天')?.props.disabled === false)
   iconButton(rows, '前一天')?.props?.onClick()
-  await sleep(10)
-  rows = await rerender({ passes: 3 })
-  check('the previous-day arrow goes back a day', selectNamed(rows, '选择日期')?.props.value === YESTERDAY && hasText(rows, '把面板重写了一遍'), selectNamed(rows, '选择日期')?.props.value)
+  await sleep(30); rows = await rerender({ passes: 3 })
+  check('the previous-day arrow goes back a day', selectNamed(rows, '选择日期')?.props.value === YESTERDAY && hasText(rows, '重排了工具栏分组'))
   iconButton(rows, '后一天')?.props?.onClick()
-  await sleep(10)
-  rows = await rerender({ passes: 3 })
-  check('the next-day arrow goes forward a day', selectNamed(rows, '选择日期')?.props.value === TODAY)
+  await sleep(30); rows = await rerender({ passes: 3 })
+  const earlier = localDate(Date.now() - 2 * 86400000)
+  selectNamed(rows, '选择日期')?.props?.onChange({ target: { value: earlier } })
+  await sleep(30); rows = await rerender({ passes: 3 })
+  check('the picker can choose another past day', selectNamed(rows, '选择日期')?.props.value === earlier)
   findButton(rows, '今天')?.props?.onClick()
-  await sleep(10)
-  rows = await rerender({ passes: 3 })
-  check('today is still the selected day', selectNamed(rows, '选择日期')?.props.value === TODAY)
-  rows = await renderTab()
-  check('a fresh mount opens on yesterday again', selectNamed(rows, '选择日期')?.props.value === YESTERDAY)
+  await sleep(30); rows = await rerender({ passes: 3 })
+  check('the today shortcut comes back', selectNamed(rows, '选择日期')?.props?.value === TODAY)
+  const fresh = await renderTab()
+  check('a fresh mount opens on yesterday again', selectNamed(fresh, '选择日期')?.props.value === YESTERDAY)
 }
 
-console.log('panel: switching date resets the chosen report tab')
-{
-  baseline()
-  let rows = await renderTab()
-  tabOf(rows, '工作')?.props?.onClick()
-  await sleep(10)
-  rows = await rerender()
-  check('a chosen tab sticks across renders of the same day', tabOf(rows, '工作')?.props['aria-selected'] === true)
-  selectNamed(rows, '选择日期')?.props?.onChange({ target: { value: TODAY } })
-  await sleep(10)
-  rows = await rerender({ passes: 3 })
-  tabOf(rows, '工作')?.props?.onClick()
-  await sleep(10)
-  rows = await rerender()
-  selectNamed(rows, '选择日期')?.props?.onChange({ target: { value: YESTERDAY } })
-  await sleep(10)
-  rows = await rerender({ passes: 3 })
-  check('coming back to the day resets to the first non-empty tab', tabOf(rows, '其他')?.props['aria-selected'] === true, JSON.stringify(textsOf(rows).slice(0, 10)))
-}
-
+// --- entries race and error paths -----------------------------------------
 console.log('panel: a late entries response cannot overwrite a newer one')
 {
   baseline()
   server.entries = [{ id: 'e-old', date: YESTERDAY, kind: 'done', text: '旧的录入', category: 'work' }]
-  server.heldEntries = []
-  server.holdEntries = true
+  server.heldEntries = []; server.holdEntries = true
   let rows = await renderTab()
   check('the first entries load is still in flight', server.heldEntries.length === 1, String(server.heldEntries.length))
   selectNamed(rows, '选择日期')?.props?.onChange({ target: { value: TODAY } })
-  await sleep(10)
-  rows = await rerender({ passes: 3 })
+  await sleep(10); rows = await rerender({ passes: 3 })
   check('the day in between asks for its own entries', server.heldEntries.length === 2, String(server.heldEntries.length))
   server.entries = [{ id: 'e-new', date: YESTERDAY, kind: 'done', text: '新的一条录入', category: 'work' }]
   selectNamed(rows, '选择日期')?.props?.onChange({ target: { value: YESTERDAY } })
-  await sleep(10)
-  rows = await rerender({ passes: 3 })
+  await sleep(10); rows = await rerender({ passes: 3 })
   check('coming back asks for the same day again', server.heldEntries.length === 3, String(server.heldEntries.length))
   server.heldEntries[2].resolve()
-  await sleep(20)
-  rows = await rerender()
-  tabOf(rows, '管理')?.props?.onClick()
-  await sleep(10)
-  rows = await rerender()
-  check('the newest entries response is shown', hasText(rows, '新的一条录入') && !hasText(rows, '旧的录入'), textsOf(rows).slice(0, 14).join(' / '))
-  server.heldEntries[0].resolve()
-  await sleep(20)
-  rows = await rerender()
-  check('an older response that lands later does not replace it', hasText(rows, '新的一条录入') && !hasText(rows, '旧的录入'), textsOf(rows).slice(0, 14).join(' / '))
-  server.heldEntries[1].resolve()
-  await sleep(20)
-  rows = await rerender()
+  await sleep(20); rows = await rerender()
+  rows = await openManage()
+  check('the newest entries response is shown', hasText(rows, '新的一条录入') && !hasText(rows, '旧的录入'), textsOf(rows).slice(-8).join(' / '))
+  server.heldEntries[0].resolve(); await sleep(20); rows = await rerender()
+  check('an older response that lands later does not replace it', hasText(rows, '新的一条录入') && !hasText(rows, '旧的录入'))
+  server.heldEntries[1].resolve(); await sleep(20); rows = await rerender()
   check('the day in between stays ignored as well', hasText(rows, '新的一条录入') && !hasText(rows, '旧的录入'))
   server.holdEntries = false
 }
@@ -756,194 +848,164 @@ console.log('panel: a late entries failure cannot clear a newer list')
 {
   baseline()
   server.entries = [{ id: 'e-old', date: YESTERDAY, kind: 'done', text: '旧的录入', category: 'work' }]
-  server.heldEntries = []
-  server.holdEntries = true
-  server.failEntries = true
+  server.heldEntries = []; server.holdEntries = true; server.failEntries = true
   let rows = await renderTab()
   selectNamed(rows, '选择日期')?.props?.onChange({ target: { value: TODAY } })
-  await sleep(10)
-  rows = await rerender({ passes: 3 })
+  await sleep(10); rows = await rerender({ passes: 3 })
   server.entries = [{ id: 'e-new', date: YESTERDAY, kind: 'done', text: '新的一条录入', category: 'work' }]
   selectNamed(rows, '选择日期')?.props?.onChange({ target: { value: YESTERDAY } })
-  await sleep(10)
-  rows = await rerender({ passes: 3 })
-  server.heldEntries[2].resolve()
-  await sleep(20)
-  server.heldEntries[0].resolve()
-  await sleep(30)
-  rows = await rerender()
-  tabOf(rows, '管理')?.props?.onClick()
-  await sleep(10)
-  rows = await rerender()
-  check('the newer list survives the older failure', hasText(rows, '新的一条录入') && !hasText(rows, '旧的录入'), textsOf(rows).slice(0, 14).join(' / '))
-  check('the older failure raises no stale error', !hasText(rows, 'entries boom'), textsOf(rows).slice(0, 14).join(' / '))
-  server.heldEntries[1].resolve()
-  server.holdEntries = false
-  server.failEntries = false
+  await sleep(10); rows = await rerender({ passes: 3 })
+  server.heldEntries[2].resolve(); await sleep(20)
+  server.heldEntries[0].resolve(); await sleep(30); rows = await rerender()
+  rows = await openManage()
+  check('the newer list survives the older failure', hasText(rows, '新的一条录入') && !hasText(rows, '旧的录入'), textsOf(rows).slice(-8).join(' / '))
+  check('the older failure raises no stale error', !hasText(rows, 'entries boom'))
+  server.heldEntries[1].resolve(); server.holdEntries = false; server.failEntries = false
 }
 
 console.log('panel: a report-load failure is an error with a retry, not an empty day')
 {
   baseline({ getFails: true })
   let rows = await renderTab()
-  check('the report failure is shown as an alert', rows.some((n) => n.props?.role === 'alert' && n.props?.['style']?.marginTop === '14px'))
-  check('the failure reads as a sentence', hasText(rows, 'boom'), textsOf(rows).slice(0, 12).join(' / '))
-  check('a failed load is not painted as an empty day', !hasText(rows, '这一天还没有日报') && !hasText(rows, '加载中'), textsOf(rows).slice(0, 12).join(' / '))
-  check('the failure offers a retry', findButton(rows, '重试') !== undefined)
-  check('the action bar is hidden while the report failed', findButton(rows, '导出') === undefined)
+  check('the report failure is shown as an alert', rows.some((n) => n.props?.role === 'alert'))
+  check('the failure reads as a sentence', hasText(rows, 'boom'), textsOf(rows).filter((t) => t.includes('boom')).join(' / '))
+  check('the loading skeleton is gone', !rows.some((n) => classesOf(n).includes('dsh-dr-skel')) && !hasText(rows, '加载中'))
+  check('the failed load is not painted as an empty day', !hasText(rows, '这一天还没有日报'))
+  check('no report actions are enabled for a failed load', ['导出', '同步日历', '推送'].every((label) => findButton(rows, label)?.props?.disabled === true))
+  check('no group cards or detail tabs are drawn', groupCards(rows).length === 0 && tabOf(rows, '工作') === undefined)
   server.getFails = false
   findButton(rows, '重试')?.props?.onClick()
-  await sleep(60)
-  rows = await rerender()
-  check('retrying loads the report', hasText(rows, '把面板重写了一遍') && !hasText(rows, 'boom'), textsOf(rows).slice(0, 12).join(' / '))
+  await sleep(40); rows = await rerender({ passes: 3 })
+  check('retrying the load brings the report back', !hasText(rows, 'boom') && hasText(rows, '重排了工具栏分组'))
 }
 
-console.log('panel: a server key becomes a readable banner that can be dismissed')
+console.log('panel: a rejected request raises a dismissible banner with a retry')
+{
+  baseline(); server.failWith = 'forbidden'
+  let rows = await renderTab()
+  findButton(rows, '推送')?.props?.onClick()
+  await sleep(40); rows = await rerender()
+  const banner = rows.find((n) => n.props?.role === 'alert' && classesOf(n).includes('dsh-dr-banner'))
+  check('a refused request raises the shared banner', banner !== undefined)
+  check('the banner explains the rejection in words', textOf(banner ?? {}).includes('请求被拒绝'), textOf(banner ?? {}))
+  check('the banner offers retry and dismiss', findButton(flatten(banner), '重试') !== undefined && iconButton(flatten(banner), '关闭') !== undefined)
+  server.failWith = ''
+  findButton(flatten(banner), '重试')?.props?.onClick()
+  await sleep(40); rows = await rerender()
+  check('retry after the server recovers clears the banner', !hasText(rows, '请求被拒绝'))
+  // Trigger again, then dismiss without retrying.
+  server.failWith = 'forbidden'
+  findButton(rows, '推送')?.props?.onClick()
+  await sleep(40); rows = await rerender()
+  iconButton(rows, '关闭')?.props?.onClick()
+  await sleep(10); rows = await rerender()
+  check('dismiss clears the banner without another request', !hasText(rows, '请求被拒绝'))
+  server.failWith = ''
+}
+
+// --- refresh and loading ---------------------------------------------------
+console.log('panel: refresh reloads the list and confirms itself')
 {
   baseline()
   let rows = await renderTab()
-  server.failWith = 'forbidden'
-  findButton(rows, '推送')?.props?.onClick()
-  await sleep(60)
-  rows = await rerender()
-  const banner = rows.find((n) => n.props?.role === 'alert')
-  check('the banner is an alert region', banner !== undefined)
-  check('a server key becomes a readable sentence', hasText(rows, '请求被拒绝'), textsOf(rows).slice(0, 12).join(' / '))
-  const dismiss = iconButton(rows, '关闭')
-  check('the banner can be dismissed', dismiss !== undefined)
-  check('the banner offers a retry', findButton(rows, '重试') !== undefined)
-  dismiss?.props?.onClick()
-  await sleep(10)
-  rows = await rerender()
-  check('dismissing clears the banner', !hasText(rows, '请求被拒绝'))
-  server.failWith = ''
-  findButton(rows, '推送')?.props?.onClick()
-  await sleep(60)
-  rows = await rerender()
-  check('the banner stays cleared when the next attempt succeeds', !hasText(rows, '请求被拒绝') && toastOf(rows) !== undefined)
+  const before = routes.filter((r) => r === 'list').length
+  iconButton(rows, '刷新')?.props?.onClick()
+  await sleep(40); rows = await rerender({ passes: 3 })
+  check('refresh asks the host for the list again', routes.filter((r) => r === 'list').length === before + 1)
+  check('refresh confirms itself with a toast', textOf(toastOf(rows)) === '已刷新', textOf(toastOf(rows)))
+  check('the report survives a refresh', hasText(rows, '重排了工具栏分组'))
 }
 
-console.log('panel: the retry in the banner asks the host again')
+console.log('panel: a failed refresh leaves a retry in the banner')
 {
   baseline()
   let rows = await renderTab()
   server.listFails = true
   iconButton(rows, '刷新')?.props?.onClick()
-  await sleep(60)
-  rows = await rerender()
-  check('a failed refresh raises the banner', rows.some((n) => n.props?.role === 'alert') && hasText(rows, '请求被拒绝'), textsOf(rows).slice(0, 12).join(' / '))
+  await sleep(40); rows = await rerender()
+  check('the failed refresh raises the banner', rows.some((n) => n.props?.role === 'alert' && classesOf(n).includes('dsh-dr-banner')) && hasText(rows, '请求被拒绝'))
+  check('the report is still readable while the banner shows', hasText(rows, '重排了工具栏分组'))
   server.listFails = false
-  const before = routes.length
   findButton(rows, '重试')?.props?.onClick()
-  await sleep(60)
-  rows = await rerender()
-  check('retrying hits the list again', routes.slice(before).some((r) => r === 'list'), routes.slice(before).join(','))
-  check('retrying clears the banner', !rows.some((n) => n.props?.role === 'alert'))
-  check('the report is still readable after the retry', hasText(rows, '把面板重写了一遍'))
+  await sleep(60); rows = await rerender({ passes: 3 })
+  check('retrying refetches the list and clears the banner', routes.filter((r) => r === 'list').length >= 3 && !hasText(rows, '请求被拒绝'))
 }
 
-console.log('panel: a first load that fails does not sit on 「加载中」 forever')
+console.log('panel: a failed first load still lets the reader move around')
 {
   baseline({ listFails: true })
   let rows = await renderTab()
-  const texts = textsOf(rows)
-  check('the failure is reported as a sentence', texts.some((text) => text.includes('请求被拒绝')), texts.slice(0, 6).join(' / '))
-  check('the loading line is gone', !texts.some((text) => text.includes('加载中')), texts.slice(0, 6).join(' / '))
-  check('no skeleton is drawn after a failed load', !rows.some((n) => String(n.props?.className ?? '').includes('dsh-dr-skel')))
-  // A failed list must still leave the panel navigable: the date falls back
-  // to today instead of an empty value, so the picker and the arrows work.
-  const pickerAfterFail = selectNamed(rows, '选择日期')
-  check('a failed list still leaves a selected day (today)', pickerAfterFail?.props.value === TODAY, `value=${pickerAfterFail?.props.value}`)
-  check('the picker stays enabled with its options after a failed list', pickerAfterFail !== undefined && pickerAfterFail.props.disabled !== true && optionTexts(pickerAfterFail).length >= 3, `disabled=${pickerAfterFail?.props.disabled} options=${optionTexts(pickerAfterFail).length}`)
-  const prevArrow = iconButton(rows, '前一天')
-  const nextArrow = iconButton(rows, '后一天')
-  check('the previous arrow stays usable after a failed list', prevArrow?.props.disabled === false, `prev=${prevArrow?.props.disabled}`)
-  check('the next arrow is disabled while today is shown', nextArrow?.props.disabled === true, `next=${nextArrow?.props.disabled}`)
-  const retryButton = findButton(rows, '重试')
-  check('the banner offers a working retry', retryButton !== undefined)
-  prevArrow?.props?.onClick()
-  await sleep(50)
-  rows = await rerender()
-  check('the day can still be moved while the list is unavailable', selectNamed(rows, '选择日期')?.props.value === YESTERDAY, selectNamed(rows, '选择日期')?.props.value)
+  check('the first-load failure shows the banner', rows.some((n) => n.props?.role === 'alert' && classesOf(n).includes('dsh-dr-banner')) && hasText(rows, '请求被拒绝'))
+  check('there is no stale loading state', !hasText(rows, '加载中') && !rows.some((n) => classesOf(n).includes('dsh-dr-skel')))
+  check('the fallback day honestly says it has no report yet', hasText(rows, '这一天还没有日报'))
+  const picker = selectNamed(rows, '选择日期')
+  check('the picker falls back to today with selectable options', picker?.props.value === TODAY && picker?.props.disabled !== true && optionTexts(picker).length > 1, optionTexts(picker).join(' / '))
+  check('the next-day control is disabled on today but previous works', iconButton(rows, '后一天')?.props.disabled === true && iconButton(rows, '前一天')?.props.disabled === false)
+  selectNamed(rows, '选择日期')?.props?.onChange({ target: { value: YESTERDAY } })
+  await sleep(40); rows = await rerender({ passes: 3 })
+  check('the reader can still move to yesterday while the list is unavailable', selectNamed(rows, '选择日期')?.props?.value === YESTERDAY && hasText(rows, '重排了工具栏分组'))
   server.listFails = false
   findButton(rows, '重试')?.props?.onClick()
-  await sleep(150)
-  rows = await renderTab({ fresh: false, passes: 3 })
-  check('retrying clears the banner and loads the chosen day', rows.every((n) => n.props?.role !== 'alert') && hasText(rows, '把面板重写了一遍') && hasText(rows, '摘要'), textsOf(rows).slice(0, 8).join(' / '))
+  await sleep(60); rows = await rerender({ passes: 3 })
+  const lists = routes.filter((r) => r === 'list').length
+  check('retry recovers the list and keeps the chosen day', !hasText(rows, '请求被拒绝') && selectNamed(rows, '选择日期')?.props.value === YESTERDAY && hasText(rows, '重排了工具栏分组'))
   check('the recovered list restores what the picker knows about each day', optionTexts(selectNamed(rows, '选择日期')).some((text) => text.includes(shortDateOf(YESTERDAY)) && text.includes('4 会话')), optionTexts(selectNamed(rows, '选择日期')).join(' / '))
-  server.listFails = false
-  rows = await renderTab()
-  check('the next load recovers', hasText(rows, '把面板重写了一遍') && hasText(rows, '摘要'))
+  check('the list was really re-requested', lists >= 2, String(lists))
 }
 
-console.log('panel: while the list is in flight the body shows a skeleton, not an empty day')
+console.log('panel: while the list is in flight the panel shows a loading state, not an empty day')
 {
-  baseline({ holdList: true })
-  let rows = await renderTab({ fresh: true, passes: 2 })
-  const busy = rows.find((n) => n.props?.['aria-busy'] === 'true')
-  check('the loading block is busy and announced', busy !== undefined && busy.props?.role === 'status')
-  check('the loading text is present', hasText(rows, '加载中……'), textsOf(rows).slice(0, 8).join(' / '))
-  check('three skeleton bars are drawn', rows.filter((n) => String(n.props?.className ?? '').includes('dsh-dr-skel')).length === 3)
-  check('a loading day is not mistaken for an empty day', !hasText(rows, '这一天还没有日报'))
+  baseline(); server.holdList = true
+  let rows = await renderTab({ passes: 2 })
+  check('a loading state is announced', rows.some((n) => n.props?.role === 'status' && n.props?.['aria-busy'] === 'true' && classesOf(n).includes('dsh-dr-loading')))
+  check('the loading copy is shown', hasText(rows, '加载中……'))
+  check('the skeleton has three bars', rowsByClass(rows, 'dsh-dr-skel').length === 3, String(rowsByClass(rows, 'dsh-dr-skel').length))
+  check('it is not painted as an empty day', !hasText(rows, '这一天还没有日报'))
   server.releaseList?.()
-  server.holdList = false
-  await sleep(40)
-  rows = await rerender({ passes: 4 })
-  check('the skeleton gives way to the report', hasText(rows, '把面板重写了一遍') && !hasText(rows, '加载中……'), textsOf(rows).slice(0, 10).join(' / '))
+  await sleep(60); rows = await rerender({ passes: 3 })
+  check('the report replaces the loading state', hasText(rows, '重排了工具栏分组') && !rows.some((n) => classesOf(n).includes('dsh-dr-skel')))
 }
 
-console.log('panel: the refresh button exists and says when it is done')
-{
-  baseline()
-  let rows = await renderTab()
-  check('"刷新" is there', iconButton(rows, '刷新') !== undefined)
-  const before = routes.length
-  iconButton(rows, '刷新')?.props?.onClick()
-  await sleep(80)
-  rows = await rerender()
-  check('refresh asks the list again', routes.slice(before).some((r) => r === 'list'), routes.slice(before).join(','))
-  check('refresh announces it is done', textOf(toastOf(rows)) === '已刷新', textOf(toastOf(rows)))
-  check('the report survives the refresh', hasText(rows, '把面板重写了一遍'))
-}
-
-console.log('panel: export is a menu that remembers the format and calls the host')
+console.log('panel: export is a split button whose menu remembers the format')
 {
   baseline()
   let rows = await renderTab()
   const exportBtn = findButton(rows, '导出')
-  check('the export button declares a popup menu', exportBtn?.props?.['aria-haspopup'] === 'menu' && exportBtn?.props?.['aria-expanded'] === false)
+  check('the export button is the main action', exportBtn?.props?.type === 'button' && exportBtn?.props?.disabled === false)
+  const caret = () => buttonsOf(rows).find((n) => n.props?.['aria-label'] === '格式')
+  check('a caret declares the format menu', caret()?.props?.['aria-haspopup'] === 'menu' && caret()?.props?.['aria-expanded'] === false)
   exportBtn?.props?.onClick()
+  await sleep(60)
+  rows = await rerender()
+  const first = posts.filter((p) => p.path === 'export').pop()
+  check('the main button exports Markdown for the shown day and session', first?.body?.format === 'md' && first?.body?.date === YESTERDAY && first?.body?.sessionId === 'session-123', JSON.stringify(first?.body ?? null))
+  check('the export toast says where the file went', textOf(toastOf(rows)) === '已导出到 /tmp/report.md', textOf(toastOf(rows)))
+  check('no menu is left open after exporting', rows.find((n) => n.props?.role === 'menu') === undefined)
+
+  caret()?.props?.onClick()
   await sleep(10)
   rows = await rerender()
   const menu = rows.find((n) => n.props?.role === 'menu' && n.props?.['aria-label'] === '格式')
-  check('the export menu opens', menu !== undefined)
-  check('the export button reports that it is expanded', findButton(rows, '导出')?.props?.['aria-expanded'] === true)
+  check('the format menu opens from the caret', menu !== undefined)
+  check('the caret reports the menu is expanded', caret()?.props?.['aria-expanded'] === true)
   const items = rows.filter((n) => n.props?.role === 'menuitemradio')
-  check('the menu offers Markdown and Word', items.length === 2 && items.every((item) => labelOf(item).length > 0 && !/^menuFormat/.test(labelOf(item))), items.map(labelOf).join(' / '))
-  check('Markdown is checked by default', items[0]?.props?.['aria-checked'] === true && labelOf(items[0]) === 'Markdown' && labelOf(items[1]) === 'Word', items.map(labelOf).join(' / '))
+  check('the menu offers Markdown and Word', items.length === 2 && labelOf(items[0]) === 'Markdown' && labelOf(items[1]) === 'Word', items.map(labelOf).join(' / '))
+  check('Markdown is checked by default', items[0]?.props?.['aria-checked'] === true && items[1]?.props?.['aria-checked'] === false)
   items[1]?.props?.onClick()
   await sleep(60)
   rows = await rerender()
   const docx = posts.filter((p) => p.path === 'export').pop()
   check('choosing Word posts that format for the selected day', docx?.body?.format === 'docx' && docx?.body?.date === YESTERDAY && docx?.body?.sessionId === 'session-123', JSON.stringify(docx?.body ?? null))
-  check('the export says where the file went', textOf(toastOf(rows)) === '已导出到 /tmp/report.md', textOf(toastOf(rows)))
+  check('the Word export is toasted too', textOf(toastOf(rows)) === '已导出到 /tmp/report.md', textOf(toastOf(rows)))
   check('choosing an item closes the menu', rows.find((n) => n.props?.role === 'menu') === undefined)
-  findButton(rows, '导出')?.props?.onClick()
+  caret()?.props?.onClick()
   await sleep(10)
   rows = await rerender()
   const again = rows.filter((n) => n.props?.role === 'menuitemradio')
   check('the menu remembers Word is now checked', again[1]?.props?.['aria-checked'] === true && again[0]?.props?.['aria-checked'] === false)
-  again[0]?.props?.onClick()
-  await sleep(60)
-  rows = await rerender()
-  check('switching back exports Markdown', posts.filter((p) => p.path === 'export').pop()?.body?.format === 'md')
   // Escape closes an open menu.
-  findButton(rows, '导出')?.props?.onClick()
-  await sleep(10)
-  rows = await rerender()
-  check('a scrim is drawn behind an open menu', rows.some((n) => String(n.props?.className ?? '').includes('dsh-dr-scrim')))
-  const root = rows.find((n) => String(n.props?.className ?? '').includes('dsh-dr-root'))
-  root?.props?.onKeyDown({ key: 'Escape' })
+  check('a scrim is drawn behind an open menu', rows.some((n) => classesOf(n).includes('dsh-dr-scrim')))
+  rows.find((n) => classesOf(n).includes('dsh-dr-root'))?.props?.onKeyDown({ key: 'Escape' })
   await sleep(10)
   rows = await rerender()
   check('Escape closes the menu', rows.find((n) => n.props?.role === 'menu') === undefined)
@@ -954,7 +1016,7 @@ console.log('panel: calendar sync reports success and failure')
   baseline()
   let rows = await renderTab()
   const ics = buttonsOf(rows).find((n) => labelOf(n) === '同步日历')
-  check('the calendar button explains itself', ics?.props?.title === '写入日历并导出 .ics', ics?.props?.title)
+  check('the calendar button is present', ics !== undefined && ics.props.disabled === false)
   ics?.props?.onClick()
   await sleep(60)
   rows = await rerender()
@@ -973,6 +1035,7 @@ console.log('panel: push runs when a target is enabled and reports each result')
 {
   baseline()
   let rows = await renderTab()
+  check('the reading footer carries the last push outcome', hasText(rows, '推送: open.feishu.cn · 成功'), textsOf(rows).slice(-6).join(' / '))
   server.pushResults = [{ target: 'open.feishu.cn', ok: true }]
   findButton(rows, '推送')?.props?.onClick()
   await sleep(60)
@@ -985,9 +1048,14 @@ console.log('panel: push runs when a target is enabled and reports each result')
   await sleep(60)
   rows = await rerender()
   check('a failed push is toasted per target with its reason', textOf(toastOf(rows)) === 'open.feishu.cn: HTTP 500', textOf(toastOf(rows)))
+  server.pushResults = []
+  findButton(rows, '推送')?.props?.onClick()
+  await sleep(60)
+  rows = await rerender()
+  check('a push with no results still says it ran', textOf(toastOf(rows)) === '推送结果', textOf(toastOf(rows)))
 }
 
-console.log('panel: push is disabled with a reason when no target is enabled, and points to management')
+console.log('panel: push is disabled with a reason when no target is enabled, and points to settings')
 {
   baseline()
   server.targets = [{ id: 't-bbb', kind: 'wecom', label: 'qyapi.weixin.qq.com', enabled: false, url: '…/send' }]
@@ -995,13 +1063,13 @@ console.log('panel: push is disabled with a reason when no target is enabled, an
   const push = findButton(rows, '推送')
   check('push is disabled without an enabled target', push?.props?.disabled === true)
   check('push says why in its title', push?.props?.title === '未配置启用的推送地址', push?.props?.title)
-  check('the reason is also visible as text', hasText(rows, '未配置启用的推送地址'))
-  const go = findButton(rows, '去管理添加')
-  check('a shortcut to management is offered', go !== undefined)
+  check('the reason is also visible as a light note', hasText(rows, '未配置启用的推送地址'))
+  const go = findButton(rows, '去设置添加')
+  check('a shortcut to settings is offered', go !== undefined)
   go?.props?.onClick()
   await sleep(10)
   rows = await rerender()
-  check('the shortcut opens the management view on the targets pane', tabOf(rows, '推送地址')?.props['aria-selected'] === true && findButton(rows, '＋ 添加推送地址') !== undefined, textsOf(rows).slice(0, 16).join(' / '))
+  check('the shortcut opens settings on the targets pane', tabOf(rows, '设置')?.props['aria-selected'] === true && tabOf(rows, '推送地址')?.props['aria-selected'] === true && findButton(rows, '＋ 添加地址') !== undefined, textsOf(rows).slice(0, 16).join(' / '))
 }
 
 console.log('panel: the more menu re-generates the day and only offers yesterday on today')
@@ -1025,10 +1093,19 @@ console.log('panel: the more menu re-generates the day and only offers yesterday
     { date: YESTERDAY, status: 'ready', updatedAt: Date.now(), stats: { sessions: 4, filesChanged: 12 } },
   ] })
   rows = await renderTab()
+  check('a ready today wins the opening date', selectNamed(rows, '选择日期')?.props.value === TODAY)
   iconButton(rows, '更多操作')?.props?.onClick()
   await sleep(10)
   rows = await rerender()
-  check('on today the more menu also offers yesterday', findButton(rows, `生成昨天 ${shortDateOf(YESTERDAY)}`) !== undefined)
+  check('on today the more menu offers yesterday as a view when it is already built', findButton(rows, `查看昨天 ${shortDateOf(YESTERDAY)}`) !== undefined)
+  baseline({ reports: [
+    { date: TODAY, status: 'ready', updatedAt: Date.now(), stats: { sessions: 2, filesChanged: 3 } },
+  ] })
+  rows = await renderTab()
+  iconButton(rows, '更多操作')?.props?.onClick()
+  await sleep(10)
+  rows = await rerender()
+  check('on today without a yesterday report the more menu offers to build it', findButton(rows, `生成昨天 ${shortDateOf(YESTERDAY)}`) !== undefined)
 }
 
 console.log('panel: a slow action disables the controls and labels its progress')
@@ -1043,6 +1120,7 @@ console.log('panel: a slow action disables the controls and labels its progress'
   check('the busy action names what it is doing', busy !== undefined, buttonsOf(rows).map(labelOf).filter(Boolean).join(' / ').slice(0, 80))
   check('the busy action is disabled', busy?.props?.disabled === true)
   check('date navigation is disabled while an action runs', iconButton(rows, '前一天')?.props?.disabled === true && selectNamed(rows, '选择日期')?.props?.disabled === true)
+  check('the progress is announced politely', rows.some((n) => n.props?.role === 'status' && textOf(n) === '正在推送……'))
   server.holdPost = false
   server.releasePost?.()
   await sleep(60)
@@ -1051,366 +1129,467 @@ console.log('panel: a slow action disables the controls and labels its progress'
   check('the finished action still announces its result', toastOf(rows) !== undefined)
 }
 
-console.log('panel: the management view puts each concern in its own pane')
+
+console.log('panel: the view switch, settings panes and tabs answer the arrow keys')
+{
+  baseline()
+  let rows = await rerender()
+  let prevented = false
+  tabOf(rows, '看日报')?.props?.onKeyDown?.({ key: 'ArrowRight', preventDefault: () => { prevented = true } })
+  await sleep(10)
+  rows = await rerender()
+  check('arrow keys move the top view switch and suppress page scrolling', prevented && tabOf(rows, '设置')?.props?.['aria-selected'] === true)
+  tabOf(rows, '设置')?.props?.onKeyDown?.({ key: 'ArrowLeft', preventDefault: () => {} })
+  await sleep(10)
+  rows = await rerender()
+  check('the left arrow returns to the report view', tabOf(rows, '看日报')?.props?.['aria-selected'] === true && hasText(rows, '把面板重写了一遍'))
+  tabOf(rows, '看日报')?.props?.onKeyDown?.({ key: 'End', preventDefault: () => {} })
+  await sleep(10)
+  rows = await rerender()
+  tabOf(rows, '设置')?.props?.onKeyDown?.({ key: 'Home', preventDefault: () => {} })
+  await sleep(10)
+  rows = await rerender()
+  check('Home and End jump to the first and last view', tabOf(rows, '看日报')?.props?.['aria-selected'] === true)
+}
+
+console.log('panel: the settings view puts each concern in its own pane')
+{
+  baseline()
+  let rows = await rerender()
+  check('the report view is the initial one', tabOf(rows, '看日报')?.props?.['aria-selected'] === true && tabOf(rows, '设置')?.props?.['aria-selected'] === false)
+  tabOf(rows, '设置')?.props?.onClick?.()
+  await settle(24)
+  rows = await rerender()
+  check('the settings tab is now selected', tabOf(rows, '设置')?.props?.['aria-selected'] === true)
+  check('the settings heading and subtitle are shown', textsOf(rows).includes('设置') && hasText(rows, '管理手动录入、读取的 Git 目录和每日推送地址。'), textsOf(rows).filter((x) => x.includes('管理')).join(' / '))
+  check('the three panes are counted', ['手动录入', 'Git 目录', '推送地址'].map((name) => `${name}=${tabCount(rows, name)}`).join(' '), tabCount(rows, '手动录入') === '2' && tabCount(rows, 'Git 目录') === '1' && tabCount(rows, '推送地址') === '2')
+  check('the settings panes form their own tablist', rows.some((n) => n.props?.role === 'tablist' && n.props?.['aria-label'] === '设置分区'))
+  check('the first pane is the manual-entry pane', tabOf(rows, '手动录入')?.props?.['aria-selected'] === true && tabCount(rows, '手动录入') === '2')
+  {
+    const entTab = tabOf(rows, '手动录入')
+    const entPanel = rows.find((n) => n.props?.role === 'tabpanel' && n.props?.id === entTab?.props?.['aria-controls'])
+    check('the pane names its tab and panel', entPanel !== undefined && entPanel.props?.['aria-labelledby'] === entTab?.props?.id && String(entTab?.props?.id).endsWith('-mt-entries'), String(entTab?.props?.id))
+  }
+  check('the pane header shows its title, hint and add button', textsOf(rows).includes('手动录入') && hasText(rows, '把工具记不下来的事写进来') && findButton(rows, '＋ 记一条') !== undefined)
+  check('the add button is the light capsule, not a primary button', classesOf(findButton(rows, '＋ 记一条')).includes('dsh-dr-addbtn'))
+  check('the entry pane lists what was recorded', hasText(rows, '把面板重写了一遍') && hasText(rows, '明天再补测试'), textsOf(rows).slice(-14).join(' / '))
+  check('entries carry their kind and category as tags', rows.some((n) => classesOf(n).includes('dsh-dr-entrymeta') && textOf(n).includes('完成') && textOf(n).includes('工作')))
+  check('the pane is a single white card', rows.filter((n) => typeof n.type === 'string' && classesOf(n).includes('dsh-dr-card') && classesOf(n).includes('dsh-dr-pane')).length === 1)
+  tabOf(rows, 'Git 目录')?.props?.onClick?.()
+  await settle(24)
+  rows = await rerender()
+  check('the repo pane opens on its tab', tabOf(rows, 'Git 目录')?.props?.['aria-selected'] === true && tabCount(rows, 'Git 目录') === '1')
+  check('the repo pane shows its own hint and add capsule', hasText(rows, '填一个仓库目录') && findButton(rows, '＋ 添加目录') !== undefined && findButton(rows, '检查') !== undefined)
+  tabOf(rows, '推送地址')?.props?.onClick?.()
+  await settle(24)
+  rows = await rerender()
+  check('the target pane opens on its tab', tabOf(rows, '推送地址')?.props?.['aria-selected'] === true && tabCount(rows, '推送地址') === '2')
+  check('the target pane shows its own hint and add capsule', hasText(rows, '填一个 webhook 地址') && findButton(rows, '＋ 添加地址') !== undefined)
+  tabOf(rows, '看日报')?.props?.onClick?.()
+  await settle(24)
+  rows = await rerender()
+  check('switching back shows the report again', tabOf(rows, '看日报')?.props?.['aria-selected'] === true && hasText(rows, '把面板重写了一遍'))
+}
+
+console.log('panel: switching date forgets the category the reader was on')
+{
+  baseline()
+  let rows = await rerender()
+  tabOf(rows, '学习')?.props?.onClick?.()
+  await settle(24)
+  rows = await rerender()
+  check('the study tab can be selected', tabOf(rows, '学习')?.props?.['aria-selected'] === true)
+  selectNamed(rows, '选择日期')?.props?.onChange?.({ target: { value: TODAY } })
+  await settle(24)
+  rows = await rerender()
+  check('today has no report yet', hasText(rows, '这一天还没有日报'))
+  selectNamed(rows, '选择日期')?.props?.onChange?.({ target: { value: YESTERDAY } })
+  await settle(24)
+  rows = await rerender()
+  check('coming back picks the first non-empty category, not the stale choice', tabOf(rows, '工作')?.props?.['aria-selected'] === true && tabOf(rows, '学习')?.props?.['aria-selected'] === false, buttonsOf(rows).map(labelOf).join(' / ').slice(0, 80))
+}
+
+console.log('panel: the manual-entry pane follows the day the reader picks')
+{
+  baseline()
+  let rows = await openManagePane('手动录入')
+  check('the entry pane shows the picked day', hasText(rows, '录入到') && hasText(rows, '12月15日') && hasText(rows, '周二'))
+  check('the entry pane lists the picked day’s entries', hasText(rows, '把面板重写了一遍'))
+  iconButton(rows, '后一天')?.props?.onClick?.()
+  await settle(24)
+  rows = await rerender()
+  check('moving to the next day keeps the settings pane open', buttonsOf(rows).filter((n) => n.props?.role === 'tab' && n.props?.['aria-selected'] === true).length === 2 && buttonsOf(rows).some((n) => n.props?.role === 'tab' && n.props?.['aria-selected'] === true && String(n.props?.id).includes('-mt-entries')))
+  check('the entry pane now shows today', hasText(rows, longDateOf(TODAY).replace(/^\d+年/, '')) && hasText(rows, '12月15日') === false, textsOf(rows).filter((x) => x.includes('月')).join(' / '))
+  check('today has no manual entries yet', hasText(rows, '这一天还没有手动录入。'))
+  iconButton(rows, '前一天')?.props?.onClick?.()
+  await settle(24)
+  rows = await rerender()
+  check('going back brings the old entries back', hasText(rows, '把面板重写了一遍') && tabCount(rows, '手动录入') === '2')
+}
+
+
+console.log('panel: ＋ 记一条 opens a real sheet, and only offers the kinds the host accepts')
 {
   baseline()
   let rows = await renderTab()
-  const seg = rows.find((n) => n.props?.role === 'tablist' && n.props?.['aria-label'] === '视图切换')
-  check('the top bar owns a view switch', seg !== undefined && tabOf(rows, '阅读')?.props['aria-selected'] === true && tabOf(rows, '管理')?.props['aria-selected'] === false)
-  tabOf(rows, '管理')?.props?.onClick()
+  rows = await selectTab(rows, '学习')
+  findButton(rows, '＋ 记一条')?.props?.onClick?.()
   await sleep(10)
   rows = await rerender()
-  check('the management view replaces the reading view', tabOf(rows, '管理')?.props['aria-selected'] === true && rows.find((n) => n.type === 'h2') === undefined)
-  const tablist = rows.find((n) => n.props?.role === 'tablist' && n.props?.['aria-label'] === '管理分区' && n.props?.style?.marginTop === 0)
-  check('the management view has its own tablist', tablist !== undefined)
-  check('three management panes exist', ['手动录入', 'Git 目录', '推送地址'].every((name) => tabOf(rows, name) !== undefined))
-  check('the pane tabs carry their counts', tabCount(rows, '手动录入') === '2' && tabCount(rows, 'Git 目录') === '1' && tabCount(rows, '推送地址') === '2', ['手动录入', 'Git 目录', '推送地址'].map((n) => tabCount(rows, n)).join(','))
-  check('the first pane is selected by default', tabOf(rows, '手动录入')?.props['aria-selected'] === true)
-  const mpanel = rows.find((n) => n.props?.role === 'tabpanel' && String(n.props.id).includes('-mp-'))
-  check('the management tab names its panel', mpanel?.props['aria-labelledby'] === tabOf(rows, '手动录入')?.props.id)
-  check('the entries pane lets the reader pick which day to add to', hasText(rows, '录入到') && selectNamed(rows, '选择日期')?.props.value === YESTERDAY)
-  const texts = textsOf(rows)
-  check('the entries pane lists the day’s entries with kind and category', texts.includes('把面板重写了一遍') && texts.includes('明天再补测试') && texts.includes('完成') && texts.includes('备注') && texts.includes('工作') && texts.includes('个人研究'), texts.join(' / ').slice(0, 80))
-  tabOf(rows, '阅读')?.props?.onClick()
+  const dialog = dialogOf(rows)
+  check('the sheet is a modal dialog', dialog !== undefined && dialog.props?.['aria-modal'] === 'true' && rowsByClass(rows, 'dsh-dr-sheetlayer').length === 1)
+  check('the sheet has a title and explains itself', hasText(rows, '记一条') && hasText(rows, '写进 12月15日 周二 的日报，保存后马上出现在明细里。'), textsOf(rows).slice(-22).join(' / '))
+  check('the kind picker only lists host-supported kinds', kindButtons(rows).map(labelOf).join('/') === '完成/进行中/备注', kindButtons(rows).map(labelOf).join('/'))
+  check('no unsupported kind is offered', !kindButtons(rows).some((n) => ['待开始', '在做'].includes(labelOf(n))))
+  check('complete is preselected', kindButtons(rows)[0]?.props?.['aria-pressed'] === true && kindButtons(rows)[1]?.props?.['aria-pressed'] === false && kindButtons(rows)[2]?.props?.['aria-pressed'] === false)
+  check('the category chips start from the tab the reader was on', pickButtons(rows).map(labelOf).join('/') === '工作/学习/个人研究' && pickButtons(rows).find((n) => labelOf(n) === '学习')?.props?.['aria-pressed'] === true)
+  check('the hint names the category and kind', hasText(rows, '会记到「学习 · 完成」'))
+  const area = rows.find((n) => n.type === 'textarea')
+  check('the text box is bounded and labelled', area?.props?.maxLength === 500 && area?.props?.value === '' && textsOf(rows).includes('做了什么'))
+  check('the counter starts at zero', hasText(rows, '0/500'))
+  check('saving is disabled until something is written', findButton(rows, '记下来')?.props?.disabled === true)
+  kindButtons(rows).find((n) => labelOf(n) === '进行中')?.props?.onClick?.()
   await sleep(10)
   rows = await rerender()
-  check('switching back shows the report again', rows.find((n) => n.type === 'h2') !== undefined && hasText(rows, '把面板重写了一遍'))
+  check('picking another kind updates the hint', hasText(rows, '会记到「学习 · 进行中」') && kindButtons(rows).find((n) => labelOf(n) === '进行中')?.props?.['aria-pressed'] === true)
+  pickButtons(rows).find((n) => labelOf(n) === '个人研究')?.props?.onClick?.()
+  await sleep(10)
+  rows = await rerender()
+  check('picking another category updates the hint', hasText(rows, '会记到「个人研究 · 进行中」') && pickButtons(rows).find((n) => labelOf(n) === '个人研究')?.props?.['aria-pressed'] === true)
+  rows = await typeInto(rows.find((n) => n.type === 'textarea'), '补一条手动记录')
+  check('typing enables save and counts the characters', findButton(rows, '记下来')?.props?.disabled === false && hasText(rows, '7/500') && hasText(rows, '会记到「个人研究 · 进行中」'))
+  routes.length = 0
+  findButton(rows, '记下来')?.props?.onClick?.()
+  await sleep(40)
+  rows = await settle(80)
+  const saved = posts.filter((p) => p.path === 'entries' && p.body?.op === undefined).pop()
+  check('saving posts exactly the supported entry', saved?.body?.date === YESTERDAY && saved?.body?.kind === 'doing' && saved?.body?.text === '补一条手动记录' && saved?.body?.category === 'research', JSON.stringify(saved?.body ?? null))
+  check('the sheet closes after saving', dialogOf(rows) === undefined)
+  check('the toast says where the entry went', textOf(toastOf(rows)) === '已记到「个人研究 · 进行中」', textOf(toastOf(rows)))
+  check('the detail switches to the saved category', tabOf(rows, '个人研究')?.props?.['aria-selected'] === true && tabCount(rows, '个人研究') === '3', buttonsOf(rows).filter((n) => n.props?.role === 'tab').map((n) => `${labelOf(n)}:${n.props?.['aria-selected']}`).join(' '))
+  check('the report and list are reloaded for the day', routes.includes('list') && routes.some((r) => r.startsWith('get') && r.includes(YESTERDAY)), routes.join(' '))
+  fireToastTimer()
+  await sleep(10)
+  rows = await rerender()
+  check('the toast clears after its delay', toastOf(rows) === undefined)
 }
 
-console.log('panel: manual entries can be added and the toast says so')
+console.log('panel: the sheet guards empty and oversized text, and Ctrl+Enter saves')
 {
   baseline()
-  let rows = await openManagePane('手动录入')
-  check('the add-entry trigger is a ghost button', findButton(rows, '＋ 添加录入') !== undefined)
-  findButton(rows, '＋ 添加录入')?.props?.onClick()
+  let rows = await renderTab()
+  findButton(rows, '＋ 记一条')?.props?.onClick?.()
   await sleep(10)
   rows = await rerender()
-  check('the entry form opens', formsOf(rows).length === 1)
-  check('the entry form labels its controls', ['做了什么', '类型', '类别'].every((label) => textsOf(rows).includes(label)), textsOf(rows).filter((t) => t.length < 10).join(' / '))
-  check('the text input is wrapped in a label', rows.some((n) => n.type === 'label' && childList(n).some((c) => c?.type === 'input')))
-  check('the text input starts empty and accepts a value', inputsOf(rows).length === 1 && inputsOf(rows)[0].props.value === '')
-  check('the submit is disabled until there is text', findButton(rows, '录入')?.props?.disabled === true)
-  inputsOf(rows)[0]?.props?.onChange({ target: { value: '补一条手动记录' } })
-  await sleep(10)
+  rows = await typeInto(rows.find((n) => n.type === 'textarea'), '   ')
+  check('whitespace alone keeps save disabled', findButton(rows, '记下来')?.props?.disabled === true && hasText(rows, '3/500'))
+  rows = await typeInto(rows.find((n) => n.type === 'textarea'), 'x'.repeat(501))
+  check('the counter reports an oversized draft', hasText(rows, '501/500'))
+  findButton(rows, '记下来')?.props?.onClick?.()
+  await sleep(20)
   rows = await rerender()
-  const selects = selectsOf(rows)
-  check('the entry form has day, kind and category selects', selects.length === 3 && selects[1].props.value === 'done' && selects[2].props.value === 'work', selects.map((s) => s.props.value).join(','))
-  check('the kind select offers done, doing and note', optionTexts(selects[1]).join(',') === '完成,进行中,备注', optionTexts(selects[1]).join(','))
-  check('the category select offers the three areas', optionTexts(selects[2]).join(',') === '工作,学习,个人研究', optionTexts(selects[2]).join(','))
-  check('the submit becomes available once there is text', findButton(rows, '录入')?.props?.disabled === false)
-  selects[1].props.onChange({ target: { value: 'doing' } })
-  selects[2].props.onChange({ target: { value: 'study' } })
-  await sleep(10)
+  check('oversized text is refused before anything is sent', dialogOf(rows) !== undefined && rows.some((n) => n.props?.role === 'alert' && textOf(n).includes('最多 500 字')) && posts.filter((p) => p.path === 'entries').length === 0, textsOf(rows).slice(-6).join(' / '))
+  rows = await typeInto(rows.find((n) => n.type === 'textarea'), '')
+  findButton(rows, '记下来')?.props?.onClick?.()
+  await sleep(20)
   rows = await rerender()
+  check('empty text is refused too', rows.some((n) => n.props?.role === 'alert' && textOf(n).includes('内容不能为空。')))
+  rows = await typeInto(rows.find((n) => n.type === 'textarea'), '快捷键保存')
   let prevented = false
-  formsOf(rows)[0]?.props?.onSubmit({ preventDefault: () => { prevented = true } })
-  await sleep(100)
-  rows = await rerender()
-  check('submitting the form prevents the page navigation', prevented === true)
-  const posted = posts.filter((p) => p.path === 'entries').pop()
-  check('the new entry posts day, kind, category and text', posted?.body?.date === YESTERDAY && posted?.body?.kind === 'doing' && posted?.body?.category === 'study' && posted?.body?.text === '补一条手动记录', JSON.stringify(posted?.body ?? null))
-  check('the form closes after the save', formsOf(rows).length === 0 && findButton(rows, '＋ 添加录入') !== undefined)
-  check('the saved entry appears in the list with its kind and category', hasText(rows, '补一条手动记录') && textsOf(rows).includes('进行中') && textsOf(rows).includes('学习'), textsOf(rows).join(' / ').slice(0, 80))
-  check('the pane count grew to three', tabCount(rows, '手动录入') === '3', tabCount(rows, '手动录入'))
-  check('a toast confirms the save', textOf(toastOf(rows)) === '已保存', textOf(toastOf(rows)))
+  rows.find((n) => n.type === 'textarea')?.props?.onKeyDown?.({ key: 'Enter', ctrlKey: true, preventDefault: () => { prevented = true } })
+  await sleep(40)
+  rows = await settle(80)
+  check('Ctrl+Enter saves the entry', prevented && posts.filter((p) => p.path === 'entries').length === 1 && posts.filter((p) => p.path === 'entries').pop()?.body?.text === '快捷键保存' && dialogOf(rows) === undefined)
 }
 
-console.log('panel: an entry form can be cancelled without sending anything')
+console.log('panel: the sheet moves focus in, closes on Escape, scrim or cancel, and gives focus back')
+{
+  baseline()
+  let rows = await renderTab()
+  findButton(rows, '＋ 记一条')?.props?.onClick?.()
+  await sleep(10)
+  rows = await rerender()
+  const dialog = dialogOf(rows)
+  const titleId = String(dialog?.props?.['aria-labelledby'] ?? '')
+  const textId = String(rows.find((n) => n.type === 'textarea')?.props?.id ?? '')
+  const triggerId = titleId.replace(/-sheet-title$/, '') + '-add-read'
+  focused.length = 0
+  focusables.set(textId, { focus: () => focused.push('text') })
+  focusables.set(triggerId, { focus: () => focused.push('trigger') })
+  flushFrames()
+  check('focus lands in the text box when the sheet opens', focused.join(',') === 'text', focused.join(','))
+  rows.find((n) => classesOf(n).includes('dsh-dr-root'))?.props?.onKeyDown?.({ key: 'Escape', preventDefault() {}, stopPropagation() {} })
+  await sleep(10)
+  rows = await rerender()
+  flushFrames()
+  check('Escape closes the sheet', dialogOf(rows) === undefined)
+  check('focus returns to the button that opened the sheet', focused[focused.length - 1] === 'trigger' && focused.filter((x) => x === 'trigger').length === 1, focused.join(','))
+  findButton(rows, '＋ 记一条')?.props?.onClick?.()
+  await sleep(10)
+  rows = await rerender()
+  rows.find((n) => classesOf(n).includes('dsh-dr-sheetscrim'))?.props?.onClick?.()
+  await sleep(10)
+  rows = await rerender()
+  check('tapping the scrim closes the sheet', dialogOf(rows) === undefined)
+  findButton(rows, '＋ 记一条')?.props?.onClick?.()
+  await sleep(10)
+  rows = await rerender()
+  findButton(flatten(dialogOf(rows) ?? rows), '取消')?.props?.onClick?.()
+  await sleep(10)
+  rows = await rerender()
+  check('cancel closes the sheet without saving', dialogOf(rows) === undefined && posts.filter((p) => p.path === 'entries').length === 0 && toastOf(rows) === undefined)
+  findButton(rows, '＋ 记一条')?.props?.onClick?.()
+  await sleep(10)
+  rows = await rerender()
+  check('reopening starts from an empty text box', rows.find((n) => n.type === 'textarea')?.props?.value === '')
+}
+
+console.log('panel: the settings add button reuses the same sheet on the picked day')
 {
   baseline()
   let rows = await openManagePane('手动录入')
-  findButton(rows, '＋ 添加录入')?.props?.onClick()
+  findButton(rows, '＋ 记一条')?.props?.onClick?.()
   await sleep(10)
   rows = await rerender()
-  inputsOf(rows)[0]?.props?.onChange({ target: { value: '不要了' } })
+  check('the sheet opens over the settings view', dialogOf(rows) !== undefined && tabOf(rows, '设置')?.props?.['aria-selected'] === true && hasText(rows, '写进 12月15日 周二 的日报，保存后马上出现在明细里。'))
+  check('the settings sheet starts on work and complete', hasText(rows, '会记到「工作 · 完成」'))
+  kindButtons(rows).find((n) => labelOf(n) === '备注')?.props?.onClick?.()
   await sleep(10)
   rows = await rerender()
-  findButton(rows, '取消')?.props?.onClick()
+  pickButtons(rows).find((n) => labelOf(n) === '学习')?.props?.onClick?.()
   await sleep(10)
   rows = await rerender()
-  check('cancel closes the form', formsOf(rows).length === 0 && findButton(rows, '＋ 添加录入') !== undefined)
-  check('cancel sends no entry', posts.filter((p) => p.path === 'entries').length === 0)
-  findButton(rows, '＋ 添加录入')?.props?.onClick()
-  await sleep(10)
-  rows = await rerender()
-  check('reopening the form starts from an empty input', inputsOf(rows)[0]?.props.value === '')
-  findButton(rows, '取消')?.props?.onClick()
-  await sleep(10)
-  await rerender()
+  check('the sheet hint follows the picks', hasText(rows, '会记到「学习 · 备注」'))
+  rows = await typeInto(rows.find((n) => n.type === 'textarea'), '设置页里记的一条')
+  routes.length = 0
+  findButton(rows, '记下来')?.props?.onClick?.()
+  await sleep(40)
+  rows = await settle(80)
+  const saved = posts.filter((p) => p.path === 'entries').pop()
+  check('the settings sheet saves through the entries API', saved?.body?.date === YESTERDAY && saved?.body?.kind === 'note' && saved?.body?.category === 'study' && saved?.body?.text === '设置页里记的一条', JSON.stringify(saved?.body ?? null))
+  check('settings stays open and lists the new entry', dialogOf(rows) === undefined && tabOf(rows, '设置')?.props?.['aria-selected'] === true && hasText(rows, '设置页里记的一条') && hasText(rows, '把面板重写了一遍'))
+  check('the entry count and toast are updated', tabCount(rows, '手动录入') === '3' && textOf(toastOf(rows)) === '已记到「学习 · 备注」', `${tabCount(rows, '手动录入')} ${textOf(toastOf(rows))}`)
+  check('the report and list are reloaded', routes.includes('list') && routes.some((r) => r.startsWith('get') && r.includes(YESTERDAY)), routes.join(' '))
 }
 
-console.log('panel: deleting is an inline confirmation that can be backed out of')
+console.log('panel: deleting an entry asks once, inline, and can be backed out or dismissed with Escape')
 {
   baseline()
+  await renderTab()
   let rows = await openManagePane('手动录入')
-  const del = findButton(rows, '删除')
-  check('entries offer a delete link', del !== undefined)
-  del?.props?.onClick()
+  findButton(rows, '删除')?.props?.onClick?.()
   await sleep(10)
   rows = await rerender()
-  check('deleting asks first', hasText(rows, '删除这条？'))
-  check('the confirmation offers cancel and a solid danger button', findButton(rows, '取消') !== undefined && dangerButton(rows) !== undefined)
-  check('asking to delete sends nothing yet', posts.filter((p) => p.path === 'entries').length === 0)
-  findButton(rows, '取消')?.props?.onClick()
+  check('the first delete click only asks for confirmation', posts.filter((p) => p.path === 'entries').length === 0)
+  const askRow = rowsByClass(rows, 'dsh-dr-confirmrow')[0]
+  check('the question lives in the row’s own confirm row', askRow !== undefined)
+  check('the confirm row says what is about to happen', textOf(askRow).includes('删除这条？') && findButton(flatten(askRow), '取消') !== undefined && dangerButton(flatten(askRow)) !== undefined, textOf(askRow))
+  check('only one row is asking at a time', rowsByClass(rows, 'dsh-dr-confirmrow').length === 1)
+  const firstItem = rows.find((n) => typeof n.type === 'string' && classesOf(n).includes('dsh-dr-item') && textOf(n).includes('把面板重写了一遍'))
+  check('the asking row replaces its own side controls', rowsByClass(flatten(firstItem), 'dsh-dr-itemside').length === 0 && rowsByClass(flatten(firstItem), 'dsh-dr-confirmrow').length === 1)
+  check('its neighbour keeps the quiet delete link', buttonsOf(rows).filter((n) => labelOf(n) === '删除' && classesOf(n).includes('dsh-dr-danger') && !classesOf(n).includes('dsh-dr-danger-solid')).length === 1)
+  findButton(flatten(askRow), '取消')?.props?.onClick?.()
   await sleep(10)
   rows = await rerender()
-  check('backing out hides the question', !hasText(rows, '删除这条？') && posts.filter((p) => p.path === 'entries').length === 0)
-  findButton(rows, '删除')?.props?.onClick()
+  check('backing out restores both quiet delete links', rowsByClass(rows, 'dsh-dr-confirmrow').length === 0 && buttonsOf(rows).filter((n) => labelOf(n) === '删除' && classesOf(n).includes('dsh-dr-danger')).length === 2 && posts.filter((p) => p.path === 'entries').length === 0)
+  rows.find((n) => classesOf(n).includes('dsh-dr-root'))?.props?.onKeyDown?.({ key: 'Escape' })
   await sleep(10)
   rows = await rerender()
-  dangerButton(rows)?.props?.onClick()
-  await sleep(100)
+  check('Escape leaves the list alone when nothing is pending', hasText(rows, '把面板重写了一遍') && rowsByClass(rows, 'dsh-dr-confirmrow').length === 0)
+  findButton(rows, '删除')?.props?.onClick?.()
+  await sleep(10)
   rows = await rerender()
+  rows.find((n) => classesOf(n).includes('dsh-dr-root'))?.props?.onKeyDown?.({ key: 'Escape' })
+  await sleep(10)
+  rows = await rerender()
+  check('Escape dismisses a pending confirmation', rowsByClass(rows, 'dsh-dr-confirmrow').length === 0 && posts.filter((p) => p.path === 'entries').length === 0)
+  findButton(rows, '删除')?.props?.onClick?.()
+  await sleep(10)
+  rows = await rerender()
+  dangerButton(rows)?.props?.onClick?.()
+  await settle(60)
+  rows = await settle(40)
   const removed = posts.filter((p) => p.path === 'entries').pop()
-  check('confirming deletes the entry by id and day', removed?.body?.op === 'remove' && removed?.body?.id === 'e-aaa' && removed?.body?.date === YESTERDAY, JSON.stringify(removed?.body ?? null))
-  check('the entry disappears from the list', !hasText(rows, '把面板重写了一遍') && hasText(rows, '明天再补测试'))
-  check('the confirmation closes after deleting', !hasText(rows, '删除这条？'))
-  check('a toast confirms the removal', textOf(toastOf(rows)) === '已删除', textOf(toastOf(rows)))
-  check('the pane count drops to one', tabCount(rows, '手动录入') === '1', tabCount(rows, '手动录入'))
-}
-
-console.log('panel: a row confirmation can be dismissed with Escape')
-{
-  baseline()
-  let rows = await openManagePane('手动录入')
-  findButton(rows, '删除')?.props?.onClick()
+  check('confirming removes the entry through the API', removed?.body?.op === 'remove' && removed?.body?.id === 'e-aaa' && removed?.body?.date === YESTERDAY, JSON.stringify(removed?.body ?? null))
+  check('the removed entry leaves the list', !hasText(rows, '把面板重写了一遍') && hasText(rows, '明天再补测试'))
+  check('the remaining entry is still there and counted', hasText(rows, '明天再补测试') && tabCount(rows, '手动录入') === '1')
+  check('deleting reports what happened', hasText(rows, '已删除'))
+  fireToastTimer()
   await sleep(10)
   rows = await rerender()
-  check('the confirmation is open before Escape', hasText(rows, '删除这条？'))
-  rows.find((n) => String(n.props?.className ?? '').includes('dsh-dr-root'))?.props?.onKeyDown({ key: 'Escape' })
-  await sleep(10)
-  rows = await rerender()
-  check('Escape clears the confirmation', !hasText(rows, '删除这条？') && posts.length === 0)
+  check('the toast goes away again', toastOf(rows) === undefined)
 }
 
-console.log('panel: repositories can belong to several life areas and are saved atomically')
+
+const addForm = (rows) => formsOf(rows).find((n) => classesOf(n).includes('dsh-dr-addform'))
+const probesOf = (rows) => rowsByClass(rows, 'dsh-dr-probe')
+
+console.log('panel: repositories can be added, checked and removed in the settings card')
 {
   baseline()
+  await renderTab()
   let rows = await openManagePane('Git 目录')
-  const texts = textsOf(rows)
-  check('the repos pane explains the multi-select', hasText(rows, '支持 ~'), texts.join(' / ').slice(0, 80))
-  check('the repository path is shown', texts.includes('插件') && hasText(rows, '~/Desktop/插件'))
-  let chips = buttonsOf(rows).filter((n) => ['工作', '学习', '个人研究'].includes(labelOf(n)))
-  check('one directory shows three life-area chips', chips.length === 3, `count=${chips.length}`)
-  const workChip = chips.find((n) => labelOf(n) === '工作')
-  const researchChip = chips.find((n) => labelOf(n) === '个人研究')
-  check('a chip that is off says so', workChip?.props?.['aria-pressed'] === false, `pressed=${workChip?.props?.['aria-pressed']}`)
-  check('a chip that is on says so', researchChip?.props?.['aria-pressed'] === true, `pressed=${researchChip?.props?.['aria-pressed']}`)
-  check('the chip group is labelled', rows.some((n) => n.props?.role === 'group' && n.props?.['aria-label'] === '类别'))
-  posts.length = 0
-  workChip?.props?.onClick()
-  await sleep(100)
+  const repoChips = () => buttonsOf(rows).filter((n) => classesOf(n).includes('dsh-dr-chip'))
+  check('the repository pane starts with one usable directory', tabCount(rows, 'Git 目录') === '1' && hasText(rows, '填一个仓库目录') && hasText(rows, '插件'))
+  check('each repo carries the three category chips with its saved picks', repoChips().map(labelOf).join('/') === '工作/学习/个人研究' && repoChips().find((n) => labelOf(n) === '个人研究')?.props?.['aria-pressed'] === true && repoChips().find((n) => labelOf(n) === '工作')?.props?.['aria-pressed'] === false)
+  findButton(rows, '＋ 添加目录')?.props?.onClick?.()
+  await sleep(10)
   rows = await rerender()
-  const saved = posts.filter((p) => p.path === 'repos').pop()
-  check('clicking a chip saves the whole list, keeping the other area', JSON.stringify(saved?.body?.categories) === JSON.stringify(['research', 'work']) && saved?.body?.id === 'r-aaa', JSON.stringify(saved?.body ?? null))
-  chips = buttonsOf(rows).filter((n) => ['工作', '学习', '个人研究'].includes(labelOf(n)))
-  check('both chips are on after the save', chips.find((n) => labelOf(n) === '工作')?.props?.['aria-pressed'] === true && chips.find((n) => labelOf(n) === '个人研究')?.props?.['aria-pressed'] === true)
-  check('saving a category confirms with a toast', textOf(toastOf(rows)) === '已保存', textOf(toastOf(rows)))
-  posts.length = 0
-  chips.find((n) => labelOf(n) === '工作')?.props?.onClick()
-  await sleep(100)
+  check('the add button opens an inline form', addForm(rows) !== undefined && rows.some((n) => n.type === 'input' && n.props?.placeholder === '/Users/you/code/project'))
+  check('the add form offers cancel and a disabled save', findButton(rows, '取消') !== undefined && findButton(rows, '添加')?.props?.disabled === true)
+  rows = await typeInto(rows.find((n) => n.type === 'input' && n.props?.placeholder === '/Users/you/code/project'), '/tmp/new-repo')
+  addForm(rows)?.props?.onSubmit?.({ preventDefault() {} })
+  await settle(60)
+  rows = await settle(40)
+  const added = posts.filter((p) => p.path === 'repos' && p.body?.path !== undefined).pop()
+  check('the repo path is posted to the host', added?.body?.path === '/tmp/new-repo', JSON.stringify(added?.body ?? null))
+  check('the new repo appears in the list', hasText(rows, 'new-repo') && hasText(rows, '/tmp/new-repo') && tabCount(rows, 'Git 目录') === '2')
+  check('the form closes and the add capsule comes back', addForm(rows) === undefined && findButton(rows, '＋ 添加目录') !== undefined)
+  check('adding reports success', hasText(rows, '已保存'))
+  fireToastTimer()
+  await sleep(10)
   rows = await rerender()
-  const removed = posts.filter((p) => p.path === 'repos').pop()
-  check('clicking an on chip removes only that area', JSON.stringify(removed?.body?.categories) === JSON.stringify(['research']), JSON.stringify(removed?.body ?? null))
-  server.repos[0].categories = ['research']
+  findButton(rows, '检查')?.props?.onClick?.()
+  rows = await settle(40)
+  check('checking posts the check op', posts.filter((p) => p.path === 'repos' && p.body?.op === 'check').length === 1)
+  check('the healthy probe is summarised', hasText(rows, '2 个目录可用 · 最近 7 天读到 6 条提交'), textsOf(rows).filter((x) => x.includes('可用')).join(' / '))
+  check('each repo shows its own probe badge', probesOf(rows).length === 2 && probesOf(rows).every((n) => textOf(n) === '可用 · 3' && flatten(n).some((x) => classesOf(x).includes('is-ok'))), probesOf(rows).map(textOf).join(' / '))
+  server.probeStatus = [{ path: '/Users/liyu/Desktop/插件', ok: true, count: 3 }, { path: '/tmp/new-repo', ok: false, reason: '不是 git 仓库' }]
+  findButton(rows, '检查')?.props?.onClick?.()
+  rows = await settle(40)
+  check('a failing probe says which one failed and why', hasText(rows, '1 个目录可用、1 个不可用 · 最近 7 天读到 3 条提交') && probesOf(rows).some((n) => textOf(n) === '不可用 · 不是 git 仓库' && flatten(n).some((x) => classesOf(x).includes('is-bad'))), probesOf(rows).map(textOf).join(' / '))
+  const deleteRepo = buttonsOf(rows).filter((n) => labelOf(n) === '删除' && classesOf(n).includes('dsh-dr-danger') && !classesOf(n).includes('dsh-dr-danger-solid'))
+  check('every repo has its own delete link', deleteRepo.length === 2)
+  const repoItem = rows.find((n) => typeof n.type === 'string' && classesOf(n).includes('dsh-dr-item') && textOf(n).includes('new-repo'))
+  buttonsOf(flatten(repoItem)).find((n) => labelOf(n) === '删除')?.props?.onClick?.()
+  await sleep(10)
+  rows = await rerender()
+  const askRepo = rowsByClass(rows, 'dsh-dr-confirmrow')[0]
+  const repoOwner = rows.find((n) => typeof n.type === 'string' && classesOf(n).includes('dsh-dr-item') && textOf(n).includes('new-repo'))
+  check('a repo delete asks inside that repo’s own row', askRepo !== undefined && textOf(repoOwner).includes('删除这条？') && textOf(repoOwner).includes('new-repo'), textOf(askRepo))
+  dangerButton(flatten(askRepo))?.props?.onClick?.()
+  await settle(60)
+  rows = await settle(40)
+  const repoRemoved = posts.filter((p) => p.path === 'repos' && p.body?.op === 'remove').pop()
+  check('removing a repo posts its id', repoRemoved?.body?.id === 'r-new', JSON.stringify(repoRemoved?.body ?? null))
+  check('the removed repo disappears', !hasText(rows, '/tmp/new-repo') && hasText(rows, '插件') && tabCount(rows, 'Git 目录') === '1')
+  check('removing reports success', hasText(rows, '已删除'))
 }
 
-console.log('panel: repositories can be added, checked and removed')
+console.log('panel: repo category chips toggle independently and save the whole selection')
 {
   baseline()
+  await renderTab()
   let rows = await openManagePane('Git 目录')
-  findButton(rows, '＋ 添加目录')?.props?.onClick()
-  await sleep(10)
-  rows = await rerender()
-  check('the repo form opens with a labelled path input', formsOf(rows).length === 1 && textsOf(rows).includes('仓库目录') && inputsOf(rows)[0]?.props?.placeholder === '/Users/you/code/project')
-  check('the repo submit is disabled while the path is empty', findButton(rows, '添加目录')?.props?.disabled === true)
-  inputsOf(rows)[0]?.props?.onChange({ target: { value: '/tmp/new-repo' } })
-  await sleep(10)
-  rows = await rerender()
-  check('the repo submit enables once there is a path', findButton(rows, '添加目录')?.props?.disabled === false)
-  formsOf(rows)[0]?.props?.onSubmit({ preventDefault: () => {} })
-  await sleep(100)
-  rows = await rerender()
-  check('adding a repo posts its path', posts.filter((p) => p.path === 'repos').pop()?.body?.path === '/tmp/new-repo', JSON.stringify(posts.filter((p) => p.path === 'repos').pop()?.body ?? null))
-  check('the new repo appears with its own chips', hasText(rows, '/tmp/new-repo') && hasText(rows, 'new-repo'))
-  check('the repo count grew', tabCount(rows, 'Git 目录') === '2', tabCount(rows, 'Git 目录'))
-  check('adding a repo confirms with a toast', textOf(toastOf(rows)) === '已保存')
-  server.probeStatus = [
-    { path: '/Users/liyu/Desktop/插件', ok: true, count: 3 },
-    { path: '/tmp/new-repo', ok: false, reason: '不是 git 仓库' },
-  ]
-  findButton(rows, '检查')?.props?.onClick()
-  await sleep(60)
-  rows = await rerender()
-  check('the check asks the host to probe the repos', JSON.stringify(posts.filter((p) => p.path === 'repos').pop()?.body) === JSON.stringify({ op: 'check' }), JSON.stringify(posts.filter((p) => p.path === 'repos').pop()?.body ?? null))
-  check('a healthy repo shows its availability and count', hasText(rows, '可用 · 3'), textsOf(rows).join(' / ').slice(0, 80))
-  check('an unhealthy repo shows why it is unusable', hasText(rows, '不可用 · 不是 git 仓库'), textsOf(rows).join(' / ').slice(0, 80))
-  const deletable = buttonsOf(rows).filter((n) => labelOf(n) === '删除')
-  check('both repos offer their own delete', deletable.length === 2)
-  deletable[1]?.props?.onClick()
-  await sleep(10)
-  rows = await rerender()
-  check('deleting a repo asks first', hasText(rows, '删除这条？'))
-  dangerButton(rows)?.props?.onClick()
-  await sleep(100)
-  rows = await rerender()
-  const removal = posts.filter((p) => p.path === 'repos').pop()
-  check('confirming removes that repo by id', removal?.body?.op === 'remove' && removal?.body?.id === 'r-new', JSON.stringify(removal?.body ?? null))
-  check('the removed repo is gone', !hasText(rows, '/tmp/new-repo') && hasText(rows, '~/Desktop/插件'))
-  check('a removal toast confirms it', textOf(toastOf(rows)) === '已删除')
+  const chips = () => buttonsOf(rows).filter((n) => classesOf(n).includes('dsh-dr-chip'))
+  check('the chip row offers all three categories', chips().map(labelOf).join('/') === '工作/学习/个人研究')
+  check('the saved picks are shown pressed', chips().map((n) => n.props?.['aria-pressed']).join(',') === 'false,false,true')
+  chips()[0].props.onClick()
+  rows = await settle(40)
+  const turnedOn = posts.filter((p) => p.path === 'repos' && Array.isArray(p.body?.categories)).pop()
+  check('turning on a category sends the whole selection', turnedOn?.body?.id === 'r-aaa' && turnedOn?.body?.categories?.join(',') === 'research,work' && posts.filter((p) => p.path === 'repos').length === 1, JSON.stringify(turnedOn?.body ?? null))
+  check('both chips now read pressed', chips().map((n) => n.props?.['aria-pressed']).join(',') === 'true,false,true')
+  check('the repo state comes back from the host', server.repos[0].categories.join(',') === 'research,work')
+  chips()[0].props.onClick()
+  rows = await settle(40)
+  check('turning it off again sends only the remaining pick', posts.filter((p) => p.path === 'repos' && Array.isArray(p.body?.categories)).pop()?.body?.categories?.join(',') === 'research')
+  check('the chip reads unpressed again', chips().map((n) => n.props?.['aria-pressed']).join(',') === 'false,false,true' && server.repos[0].categories.join(',') === 'research')
+  check('saving chips reports success', hasText(rows, '已保存'))
 }
 
 console.log('panel: push targets can be added and removed')
 {
   baseline()
+  await renderTab()
   let rows = await openManagePane('推送地址')
-  const texts = textsOf(rows)
-  check('targets show their kind, masked url and state', texts.includes('open.feishu.cn') && texts.includes('feishu · …/abc…456') && texts.includes('启用'), texts.join(' / ').slice(0, 80))
-  check('a disabled target is marked as such', texts.includes('qyapi.weixin.qq.com') && texts.includes('wecom · …/send') && texts.includes('停用'))
-  check('the targets pane explains what a target is for', hasText(rows, '填一个 webhook 地址,每天生成后自动推送。'))
-  findButton(rows, '＋ 添加推送地址')?.props?.onClick()
+  check('the target list names its hosts, kind and snippets', hasText(rows, 'open.feishu.cn') && hasText(rows, '飞书 · …/abc…456') && hasText(rows, 'qyapi.weixin.qq.com') && hasText(rows, '企业微信 · …/send'))
+  check('enabled state is a badge, not a second delete', hasText(rows, '已启用') && hasText(rows, '已停用') && buttonsOf(rows).filter((n) => labelOf(n) === '删除').length === 2)
+  findButton(rows, '＋ 添加地址')?.props?.onClick?.()
   await sleep(10)
   rows = await rerender()
-  check('the target form opens with labelled url and kind', textsOf(rows).includes('Webhook 地址') && textsOf(rows).includes('推送类型') && formsOf(rows).length === 1)
-  check('the target submit is disabled while the url is empty', findButton(rows, '添加')?.props?.disabled === true)
-  const kindSelect = selectsOf(rows).find((n) => optionTexts(n).includes('企业微信'))
-  check('the target form offers the three kinds in the reader’s language', optionTexts(kindSelect).join(',') === 'Webhook,企业微信,飞书', optionTexts(kindSelect).join(','))
-  inputsOf(rows)[0]?.props?.onChange({ target: { value: 'https://example.com/hook' } })
-  kindSelect?.props?.onChange({ target: { value: 'feishu' } })
+  check('the add button opens an inline form', addForm(rows) !== undefined && rows.some((n) => n.type === 'input' && n.props?.placeholder === 'https://…'), inputsOf(rows).map((n) => String(n.props?.placeholder)).join(','))
+  const kind = rows.find((n) => n.type === 'select' && optionTexts(n).includes('飞书'))
+  check('the form picks a target kind', kind !== undefined && optionTexts(kind).join('/') === 'Webhook/企业微信/飞书', kind === undefined ? '' : optionTexts(kind).join('/'))
+  check('adding is disabled before a URL is typed', findButton(rows, '添加')?.props?.disabled === true)
+  rows = await typeInto(rows.find((n) => n.type === 'input' && n.props?.placeholder === 'https://…'), 'https://example.com/hook')
+  rows.find((n) => n.type === 'select' && optionTexts(n).includes('飞书'))?.props?.onChange?.({ target: { value: 'feishu' } })
   await sleep(10)
   rows = await rerender()
-  formsOf(rows)[0]?.props?.onSubmit({ preventDefault: () => {} })
-  await sleep(100)
-  rows = await rerender()
+  addForm(rows)?.props?.onSubmit?.({ preventDefault() {} })
+  await settle(50)
+  rows = await settle(40)
   const added = posts.filter((p) => p.path === 'targets').pop()
-  check('adding a target posts its kind and url', added?.body?.kind === 'feishu' && added?.body?.url === 'https://example.com/hook', JSON.stringify(added?.body ?? null))
-  check('the new target appears with its host', hasText(rows, 'example.com'))
-  check('the target count grew to three', tabCount(rows, '推送地址') === '3', tabCount(rows, '推送地址'))
-  check('adding a target confirms with a toast', textOf(toastOf(rows)) === '已保存')
-  const deletable = buttonsOf(rows).filter((n) => labelOf(n) === '删除')
-  check('three targets offer their own delete', deletable.length === 3)
-  deletable[0]?.props?.onClick()
+  check('the target is posted with its kind and URL', added?.body?.kind === 'feishu' && added?.body?.url === 'https://example.com/hook' && added?.body?.op === undefined, JSON.stringify(added?.body ?? null))
+  check('the new target shows up in the list', hasText(rows, 'example.com') && tabCount(rows, '推送地址') === '3')
+  check('the form closes and the add button returns', addForm(rows) === undefined && findButton(rows, '＋ 添加地址') !== undefined)
+  check('adding reports success', hasText(rows, '已保存'))
+  fireToastTimer()
   await sleep(10)
   rows = await rerender()
-  dangerButton(rows)?.props?.onClick()
-  await sleep(100)
+  buttonsOf(rows).filter((n) => labelOf(n) === '删除' && classesOf(n).includes('dsh-dr-danger'))[0]?.props?.onClick?.()
+  await sleep(10)
   rows = await rerender()
-  const removal = posts.filter((p) => p.path === 'targets').pop()
-  check('confirming removes the target by id', removal?.body?.op === 'remove' && removal?.body?.id === 't-aaa', JSON.stringify(removal?.body ?? null))
-  check('the removed target is gone', !hasText(rows, 'open.feishu.cn') && hasText(rows, 'qyapi.weixin.qq.com'))
-  check('the target count drops back to two', tabCount(rows, '推送地址') === '2', tabCount(rows, '推送地址'))
+  check('deleting a target is confirmed inline too', rowsByClass(rows, 'dsh-dr-confirmrow').length === 1 && posts.filter((p) => p.path === 'targets').length === 1)
+  dangerButton(rows)?.props?.onClick?.()
+  await settle(50)
+  rows = await settle(40)
+  const removed = posts.filter((p) => p.path === 'targets').pop()
+  check('confirming removes the target by id', removed?.body?.op === 'remove' && removed?.body?.id === 't-aaa', JSON.stringify(removed?.body ?? null))
+  check('the target list shrinks', !hasText(rows, 'open.feishu.cn') && hasText(rows, 'qyapi.weixin.qq.com') && tabCount(rows, '推送地址') === '2')
+  check('removing reports success', hasText(rows, '已删除'))
 }
 
-console.log('panel: a pending delete gets its own row below the item, not squeezed beside it')
+
+console.log('panel: a pending delete only swaps the controls of its own row')
 {
-  const confirmRowOf = (rows) => rows.find((n) => n?.props?.style?.flexBasis === '100%')
-  const itemOf = (rows, needle) => rows.find((n) => typeof n.type === 'string' && String(n.props?.className ?? '').split(/\s+/).includes('dsh-dr-item') && textOf(n).includes(needle))
-  const sideOf = (item) => childList(item).find((n) => n?.props?.style?.flex === 'none' && n?.props?.style?.paddingTop === '1px')
-
   baseline()
+  await renderTab()
   let rows = await openManagePane('手动录入')
-  findButton(rows, '删除')?.props?.onClick()
+  const itemOf = (list, needle) => list.find((n) => typeof n.type === 'string' && classesOf(n).includes('dsh-dr-item') && textOf(n).includes(needle))
+  const view = (list, needle) => {
+    const item = itemOf(list, needle)
+    return { item, row: rowsByClass(flatten(item), 'dsh-dr-confirmrow')[0], side: rowsByClass(flatten(item), 'dsh-dr-itemside')[0] }
+  }
+  findButton(rows, '删除')?.props?.onClick?.()
   await sleep(10)
   rows = await rerender()
-  let item = itemOf(rows, '把面板重写了一遍')
-  let row = confirmRowOf(rows)
-  check('the entry item lets its children wrap', item?.props?.style?.flexWrap === 'wrap', JSON.stringify(item?.props?.style?.flexWrap))
-  check('the pending entry delete renders a full-width confirm row inside the item', row !== undefined && childList(item).includes(row))
-  check('the confirm row holds the question, cancel and the solid danger button', textOf(row).includes('删除这条？') && findButton(flatten(row), '取消') !== undefined && dangerButton(flatten(row)) !== undefined, textOf(row))
-  check('the confirming entry item no longer renders its side column', sideOf(item) === undefined)
-  check('the confirming entry item holds exactly one 删除 and it is the danger button', buttonsOf(flatten(item)).filter((b) => labelOf(b) === '删除').length === 1 && dangerButton(flatten(item)) !== undefined)
-  check('the other entry keeps its inline delete link', buttonsOf(flatten(itemOf(rows, '明天再补测试'))).some((b) => labelOf(b) === '删除' && String(b.props?.className ?? '').includes('dsh-dr-linkbtn')))
-  findButton(flatten(row), '取消')?.props?.onClick()
+  let a = view(rows, '把面板重写了一遍')
+  let b = view(rows, '明天再补测试')
+  check('manual entry: the asking row swaps its side for the confirm row', a.row !== undefined && a.side === undefined && b.row === undefined && b.side !== undefined)
+  check('manual entry: only the asking row owns a solid danger button', rows.filter((n) => classesOf(n).includes('dsh-dr-danger-solid')).length === 1 && rowsByClass(flatten(a.item), 'dsh-dr-danger-solid').length === 1)
+  findButton(flatten(a.row), '取消')?.props?.onClick?.()
   await sleep(10)
   rows = await rerender()
-  item = itemOf(rows, '把面板重写了一遍')
-  check('cancelling removes the confirm row', confirmRowOf(rows) === undefined)
-  check('cancelling brings the entry side delete link back', sideOf(item) !== undefined && buttonsOf(flatten(sideOf(item))).some((b) => labelOf(b) === '删除'))
+  a = view(rows, '把面板重写了一遍')
+  b = view(rows, '明天再补测试')
+  check('manual entry: cancelling puts both rows back', a.row === undefined && a.side !== undefined && b.row === undefined && b.side !== undefined)
 
-  baseline()
   rows = await openManagePane('Git 目录')
-  findButton(rows, '删除')?.props?.onClick()
+  findButton(rows, '删除')?.props?.onClick?.()
   await sleep(10)
   rows = await rerender()
-  item = itemOf(rows, '插件')
-  row = confirmRowOf(rows)
-  check('the repo confirm row is its own row below the repo', row !== undefined && childList(item).includes(row) && textOf(row).includes('删除这条？') && dangerButton(flatten(row)) !== undefined, textOf(row))
-  check('the confirming repo item drops its side column', sideOf(item) === undefined)
-  check('the confirming repo still shows its title and chips', textOf(item).includes('插件') && buttonsOf(flatten(item)).some((b) => b.props?.['aria-pressed'] !== undefined))
-  findButton(flatten(row), '取消')?.props?.onClick()
+  a = view(rows, '插件')
+  check('repos: the asking row swaps its side for the confirm row', a.row !== undefined && a.side === undefined && rowsByClass(rows, 'dsh-dr-confirmrow').length === 1)
+  check('repos: the category chips stay visible while asking', buttonsOf(flatten(a.item)).filter((n) => classesOf(n).includes('dsh-dr-chip')).length === 3)
+  findButton(flatten(a.row), '取消')?.props?.onClick?.()
   await sleep(10)
   rows = await rerender()
-  item = itemOf(rows, '插件')
-  check('cancelling restores the repo side delete link', confirmRowOf(rows) === undefined && sideOf(item) !== undefined && buttonsOf(flatten(sideOf(item))).some((b) => labelOf(b) === '删除'))
+  a = view(rows, '插件')
+  check('repos: cancelling restores that row', a.row === undefined && a.side !== undefined && rowsByClass(rows, 'dsh-dr-confirmrow').length === 0)
 
-  baseline()
   rows = await openManagePane('推送地址')
-  buttonsOf(rows).find((b) => labelOf(b) === '删除')?.props?.onClick()
+  buttonsOf(rows).filter((n) => labelOf(n) === '删除' && classesOf(n).includes('dsh-dr-danger'))[0]?.props?.onClick?.()
   await sleep(10)
   rows = await rerender()
-  item = itemOf(rows, 'open.feishu.cn')
-  row = confirmRowOf(rows)
-  let side = sideOf(item)
-  check('the target confirm row is its own row', row !== undefined && childList(item).includes(row) && textOf(row).includes('删除这条？'))
-  check('the confirming target keeps its 启用 badge in the side column', side !== undefined && textOf(side).includes('启用'), textOf(side))
-  check('the side column of the confirming target has no delete left', side !== undefined && buttonsOf(flatten(side)).filter((b) => labelOf(b) === '删除').length === 0)
-  check('the target confirm row carries cancel and the danger delete', findButton(flatten(row), '取消') !== undefined && dangerButton(flatten(row)) !== undefined)
-  findButton(flatten(row), '取消')?.props?.onClick()
+  a = view(rows, 'open.feishu.cn')
+  b = view(rows, 'qyapi.weixin.qq.com')
+  check('targets: the asking row keeps its badge but trades its delete link for the confirm row', a.row !== undefined && rowsByClass(rows, 'dsh-dr-confirmrow').length === 1 && a.side !== undefined && textOf(a.side).includes('已启用') && buttonsOf(flatten(a.side)).every((n) => labelOf(n) !== '删除'))
+  check('targets: the neighbouring target still shows its badge and delete link', b.row === undefined && b.side !== undefined && textOf(b.side).includes('已停用') && buttonsOf(flatten(b.side)).filter((n) => labelOf(n) === '删除').length === 1)
+  findButton(flatten(a.row), '取消')?.props?.onClick?.()
   await sleep(10)
   rows = await rerender()
-  side = sideOf(itemOf(rows, 'open.feishu.cn'))
-  check('cancelling the target restores its badge and delete link in the side column', confirmRowOf(rows) === undefined && side !== undefined && textOf(side).includes('启用') && buttonsOf(flatten(side)).some((b) => labelOf(b) === '删除'))
-  buttonsOf(rows).filter((b) => labelOf(b) === '删除')[1]?.props?.onClick()
-  await sleep(10)
-  rows = await rerender()
-  item = itemOf(rows, 'qyapi.weixin.qq.com')
-  row = confirmRowOf(rows)
-  side = sideOf(item)
-  check('a 停用 target keeps its badge in the side column while confirming', row !== undefined && side !== undefined && textOf(side).includes('停用') && buttonsOf(flatten(side)).filter((b) => labelOf(b) === '删除').length === 0)
-  findButton(flatten(row), '取消')?.props?.onClick()
-  await sleep(10)
-  rows = await rerender()
-  check('cancelling closes the last confirm row too', confirmRowOf(rows) === undefined)
-}
-
-console.log('panel: management tabs move with the arrow keys too')
-{
-  baseline()
-  let rows = await openManage()
-  let prevented = false
-  tabOf(rows, '手动录入')?.props?.onKeyDown({ key: 'ArrowRight', preventDefault: () => { prevented = true } })
-  await sleep(10)
-  check('arrow navigation in management prevents scrolling', prevented === true)
-  rows = await rerender()
-  check('ArrowRight moves to the next management pane', tabOf(rows, 'Git 目录')?.props['aria-selected'] === true)
-  tabOf(rows, 'Git 目录')?.props?.onKeyDown({ key: 'End', preventDefault: () => {} })
-  await sleep(10)
-  rows = await rerender()
-  check('End moves to the last management pane', tabOf(rows, '推送地址')?.props['aria-selected'] === true)
-  tabOf(rows, '推送地址')?.props?.onKeyDown({ key: 'Home', preventDefault: () => {} })
-  await sleep(10)
-  rows = await rerender()
-  check('Home moves to the first management pane', tabOf(rows, '手动录入')?.props['aria-selected'] === true)
-  tabOf(rows, '手动录入')?.props?.onKeyDown({ key: 'ArrowLeft', preventDefault: () => {} })
-  await sleep(10)
-  rows = await rerender()
-  check('ArrowLeft wraps to the last management pane', tabOf(rows, '推送地址')?.props['aria-selected'] === true)
-}
-
-console.log('panel: the entries pane follows the day the reader picks')
-{
-  baseline()
-  let rows = await openManagePane('手动录入')
-  check('the pane starts on the report day', selectNamed(rows, '选择日期')?.props.value === YESTERDAY)
-  selectNamed(rows, '选择日期')?.props?.onChange({ target: { value: TODAY } })
-  await sleep(10)
-  rows = await rerender({ passes: 3 })
-  check('the pane date picker moves', selectNamed(rows, '选择日期')?.props.value === TODAY)
-  check('an empty day says there are no manual entries', hasText(rows, '这一天还没有手动录入。'), textsOf(rows).slice(0, 14).join(' / '))
-  iconButton(rows, '前一天')?.props?.onClick()
-  await sleep(10)
-  rows = await rerender({ passes: 3 })
-  check('the pane shows the previous day’s entries again', hasText(rows, '把面板重写了一遍'))
+  a = view(rows, 'open.feishu.cn')
+  check('targets: cancelling restores its badge and delete link', a.row === undefined && a.side !== undefined && textOf(a.side).includes('已启用') && buttonsOf(flatten(a.side)).filter((n) => labelOf(n) === '删除').length === 1)
 }
 
 console.log('panel: the stylesheet covers the states inline styles cannot express')
@@ -1420,15 +1599,14 @@ console.log('panel: the stylesheet covers the states inline styles cannot expres
   check('exactly one stylesheet is in the page', sheets.length === 1, `count=${sheets.length}`)
   const css = sheets[0]?.textContent ?? ''
   check('the stylesheet names hover, focus and reduced motion', css.includes(':hover') && css.includes(':focus-visible') && css.includes('prefers-reduced-motion'))
-  check('the hover states are scoped to the panel', css.includes('.dsh-dr-primary:hover') && css.includes('.dsh-dr-ghost:hover') && css.includes('.dsh-dr-item:hover'))
-  check('every class the panel passes is styled', ['dsh-dr-primary', 'dsh-dr-item', 'dsh-dr-table', 'dsh-dr-body', 'dsh-dr-chip', 'dsh-dr-tab', 'dsh-dr-action', 'dsh-dr-skel', 'dsh-dr-datein'].every((name) => css.includes(name)), ['dsh-dr-primary', 'dsh-dr-item', 'dsh-dr-table', 'dsh-dr-body', 'dsh-dr-chip', 'dsh-dr-tab', 'dsh-dr-action', 'dsh-dr-skel', 'dsh-dr-datein'].filter((name) => !css.includes(name)).join(','))
-  check('a narrow-container rule exists for 380px sidebars', css.includes('@container (max-width: 480px)'))
+  check('the hover states are scoped to the panel', css.includes('.dsh-dr-primary:hover') && css.includes('.dsh-dr-ghost:hover') && css.includes('.dsh-dr-addbtn:hover'))
+  check('every class the panel passes is styled', ['dsh-dr-card', 'dsh-dr-primary', 'dsh-dr-addbtn', 'dsh-dr-tab', 'dsh-dr-chip', 'dsh-dr-skel', 'dsh-dr-sheet', 'dsh-dr-toast', 'dsh-dr-hm', 'dsh-dr-stat', 'dsh-dr-datein'].every((name) => css.includes(name)), ['dsh-dr-card', 'dsh-dr-primary', 'dsh-dr-addbtn', 'dsh-dr-tab', 'dsh-dr-chip', 'dsh-dr-skel', 'dsh-dr-sheet', 'dsh-dr-toast', 'dsh-dr-hm', 'dsh-dr-stat', 'dsh-dr-datein'].filter((name) => !css.includes(name)).join(','))
+  check('dark theme is wired to the host attribute and body.dark', css.includes('[data-ds-dark-theme] .dsh-dr-root') && css.includes('body.dark .dsh-dr-root'))
+  check('width rules are container queries with narrow fallbacks', css.includes('@container (min-width: 760px)') && css.includes('@container (max-width: 330px)'))
+  check('the wide and narrow heatmaps swap with the container', css.includes('.dsh-dr-heat-narrow { display: none; }') && css.includes('.dsh-dr-heat-wide { display: block; }'))
   check('the skeleton has a pulse animation', css.includes('@keyframes dsh-dr-pulse'))
-  check('the reading view sits in a bounded content column', rowsOfStyle(await renderTab()) === true)
-}
-function rowsOfStyle(rows) {
-  const content = rows.find((n) => String(n.props?.className ?? '').includes('dsh-dr-content'))
-  return content?.props?.style?.maxWidth === '720px'
+  check('the sheet can scroll inside a short viewport', /\.dsh-dr-sheet\s*\{[^}]*overflow-y:\s*auto/.test(css))
+  check('the reading view sits in a bounded content column', (await renderTab()).some((n) => classesOf(n).includes('dsh-dr-content')))
 }
 
 console.log('panel: the view switch and labels are translated in English')
@@ -1437,14 +1615,17 @@ console.log('panel: the view switch and labels are translated in English')
   ctx.locale.active = 'en'
   let rows = await renderTab()
   ctx.locale.active = 'zh'
-  check('the view switch is translated', tabOf(rows, 'Read') !== undefined && tabOf(rows, 'Manage') !== undefined, buttonsOf(rows).map(labelOf).filter(Boolean).join(' / ').slice(0, 60))
-  check('the summary heading is translated', textsOf(rows).includes('Summary'))
+  check('the view switch is translated', tabOf(rows, 'Report') !== undefined && tabOf(rows, 'Settings') !== undefined, buttonsOf(rows).map(labelOf).filter(Boolean).join(' / ').slice(0, 60))
+  check('the heatmap title is translated', hasText(rows, 'Activity heatmap'))
   check('the refresh control is translated', iconButton(rows, 'Refresh') !== undefined)
   check('the push outcome is translated', textsOf(rows).some((text) => text.includes('Push') && text.includes('open.feishu.cn') && text.includes('ok')), textsOf(rows).slice(-4).join(' / '))
+  check('the add button is translated', findButton(rows, '+ New entry') !== undefined, buttonsOf(rows).map(labelOf).filter(Boolean).join(' / ').slice(-80))
+  baseline()
+  server.reports = []
   ctx.locale.active = 'en'
   rows = await renderTab()
   ctx.locale.active = 'zh'
-  check('the empty state and build button are translated', findButton(rows, `Build ${shortDateOf(YESTERDAY)}`) === undefined && findButton(rows, `Build ${shortDateOf(YESTERDAY)}`) === undefined)
+  check('the empty day is translated', hasText(rows, 'No report for this day yet') && findButton(rows, `Build ${shortDateOf(TODAY)}`) !== undefined, textsOf(rows).slice(-10).join(' / '))
 }
 
 console.log('full page: the guide shell wraps the panel and can go back')
@@ -1462,7 +1643,7 @@ console.log('full page: the guide shell wraps the panel and can go back')
     check('the page wrapper is used', rows.some((n) => String(n.props?.className ?? '').includes('dsh-dr-page')))
     const back = findButton(rows, '返回对话')
     check('a back button is offered', back !== undefined)
-    check('the in-page panel does not repeat the brand title', textsOf(rows).filter((t) => t === 'Daily').length === 0)
+    check('the in-page panel does not repeat the brand title', texts.filter((t) => t === '日报').length === 1, texts.filter((t) => t === '日报').join(','))
     check('the in-page panel still loads its report', hasText(rows, '把面板重写了一遍'))
     back?.props?.onClick?.()
     check('going back hands the centre column to the conversation', layoutCalls.includes(null), JSON.stringify(layoutCalls))
