@@ -9,6 +9,9 @@
  * The stub below mirrors the real record so the mistake cannot come back.
  */
 import { commitsOf, collectCommitsDetailed } from '../lib/git.js'
+import { mkdtemp, realpath, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 let failures = 0
 function check(label, actual, expected) {
@@ -114,6 +117,32 @@ const noGit = await collectCommitsDetailed(
   window,
 )
 check('reports missing git instead of throwing', noGit.repos[0].reason, 'git-unavailable')
+
+// ------------------------------------------------------------------- casing ---
+// On a case-insensitive file system a configured repo path and a session cwd
+// that differ only in case are the same repository. Reading both doubled every
+// commit and made the report (and the calendar entry) repeat itself line for
+// line.
+const scratch = await mkdtemp(join(tmpdir(), 'dsh-git-case-'))
+let caseInsensitive = false
+try {
+  caseInsensitive = (await realpath(scratch)) === (await realpath(scratch.toUpperCase()))
+} catch {
+  caseInsensitive = false
+}
+if (caseInsensitive) {
+  const twice = await collectCommitsDetailed(
+    { subprocess: fakeSubprocess({ stdout: logLine('abc', '2026-12-01T10:00:00+08:00', 'one') }) },
+    undefined,
+    [scratch, scratch.toUpperCase()],
+    window,
+  )
+  check('dedupes the same repo spelled with a different case', twice.repos.length, 1)
+  check('counts its commits once', twice.commits.length, 1)
+} else {
+  console.log('skip case-insensitive repo dedupe: this file system is case-sensitive')
+}
+await rm(scratch, { recursive: true, force: true })
 
 console.log(failures === 0 ? '\ngit: all checks passed' : `\ngit: ${failures} FAILED`)
 process.exitCode = failures === 0 ? 0 : 1
