@@ -66,6 +66,11 @@ window.__ModuleLoader__.load({
       kindDone: '完成',
       kindDoing: '进行中',
       kindNote: '备注',
+      categoryAuto: '自动',
+      categoryWork: '工作',
+      categoryStudy: '学习',
+      categoryResearch: '个人研究',
+      categoryPick: '类别',
       calendar: '写入日历并导出 .ics',
       exportIcs: '同步日历',
       icsTo: '日历已写入,文件在',
@@ -165,6 +170,11 @@ window.__ModuleLoader__.load({
       kindDone: 'Done',
       kindDoing: 'Doing',
       kindNote: 'Note',
+      categoryAuto: 'Auto',
+      categoryWork: 'Work',
+      categoryStudy: 'Study',
+      categoryResearch: 'Research',
+      categoryPick: 'Category',
       calendar: 'Write to Calendar and export .ics',
       exportIcs: 'To Calendar',
       icsTo: 'Calendar updated, file at',
@@ -408,6 +418,13 @@ window.__ModuleLoader__.load({
       // is a server-side failure rather than anything the reader did wrong.
       if (lower.startsWith('http ')) return t('errServer')
       return raw
+    }
+
+    /** The display name of a stored category; '' when the record has none. */
+    const CATEGORY_KEYS = { work: 'categoryWork', study: 'categoryStudy', research: 'categoryResearch' }
+    function categoryText(value, t) {
+      const key = CATEGORY_KEYS[value]
+      return key === undefined ? '' : t(key)
     }
 
     // ------------------------------------------------------------- markdown ---
@@ -720,12 +737,18 @@ window.__ModuleLoader__.load({
     const inkOf = (colour) => `color-mix(in srgb, ${colour} 74%, var(--dsw-alias-label-primary))`
     /** Colour is spent by meaning first, and by position only when it is left over. */
     const SECTION_TONES = [
+      ['总结', 'brand'],
+      ['工作', 'sky'],
+      ['学习', 'amber'],
+      ['个人研究', 'violet'],
       ['今日完成', 'green'],
+      ['完成', 'green'],
       ['进行中', 'amber'],
-      ['在做的事', 'sky'],
+      ['在做', 'sky'],
       ['改动文件', 'violet'],
       ['遇到的错误', 'red'],
       ['会话明细', 'brand'],
+      ['备注', 'brand'],
     ]
     function toneOf(title, index) {
       const hit = SECTION_TONES.find((entry) => title.startsWith(entry[0]))
@@ -876,6 +899,19 @@ window.__ModuleLoader__.load({
         color: 'var(--dsw-alias-label-primary)',
         fontSize: 'var(--dsw-font-xxs-12)',
         padding: '0 5px',
+        cursor: 'pointer',
+      },
+      // A category control that lives inside one row of a list instead of a
+      // toolbar: one step smaller, same colours.
+      categorySelect: {
+        flex: '0 0 auto',
+        height: '22px',
+        padding: '0 4px',
+        borderRadius: RADIUS.sm,
+        border: '1px solid var(--dsw-alias-border-l1)',
+        background: 'var(--dsw-alias-bg-base)',
+        color: 'var(--dsw-alias-label-secondary)',
+        fontSize: 'var(--dsw-font-xxxs-11)',
         cursor: 'pointer',
       },
       // The day picker is the one control every action below depends on, and
@@ -1373,6 +1409,7 @@ window.__ModuleLoader__.load({
             : h('div', { key: 'meta', style: styles.itemMeta, title: props.meta }, props.meta),
         ),
       ]
+      if (props.extra !== undefined && props.extra !== null) children.push(props.extra)
       if (props.badge !== undefined && String(props.badge).length > 0) {
         const tone = props.badgeOk === true ? styles.badgeOk : props.badgeOk === false ? styles.badgeBad : undefined
         children.push(h('span', { key: 'badge', style: { ...styles.badge, ...(tone ?? {}) } }, String(props.badge)))
@@ -1472,6 +1509,8 @@ window.__ModuleLoader__.load({
       const [newPath, setNewPath] = useState('')
       const [newText, setNewText] = useState('')
       const [newEntryKind, setNewEntryKind] = useState('done')
+      const [newEntryCategory, setNewEntryCategory] = useState('work')
+      const [newRepoCategory, setNewRepoCategory] = useState('')
       /** The host-side settings, so the panel can say when a report is due. */
       const [settings, setSettings] = useState(undefined)
 
@@ -1645,8 +1684,9 @@ window.__ModuleLoader__.load({
       const addRepo = () =>
         act(t('workingSave'), async () => {
           if (newPath.trim().length === 0) return ''
-          await call('repos', { path: newPath.trim() })
+          await call('repos', { path: newPath.trim(), category: newRepoCategory })
           setNewPath('')
+          setNewRepoCategory('')
           await loadRepos()
           return t('saved')
         })
@@ -1656,6 +1696,18 @@ window.__ModuleLoader__.load({
           await call('repos', { op: 'remove', id })
           await loadRepos()
           return t('removed')
+        })
+
+      /**
+       * Move one directory into another life area. The server re-renders every
+       * stored report it appears in, so the panel reloads the day it is showing
+       * instead of leaving the old wording on screen.
+       */
+      const setRepoCategory = (repo, category) =>
+        act(t('workingSave'), async () => {
+          await call('repos', { id: repo.id, path: repo.path, category })
+          await Promise.all([loadRepos(), load(date)])
+          return t('saved')
         })
 
       const checkRepos = () =>
@@ -1670,7 +1722,7 @@ window.__ModuleLoader__.load({
       const addEntry = () =>
         act(t('workingSave'), async () => {
           if (newText.trim().length === 0 || date.length === 0) return ''
-          await call('entries', { date, kind: newEntryKind, text: newText.trim() })
+          await call('entries', { date, kind: newEntryKind, text: newText.trim(), category: newEntryCategory })
           setNewText('')
           await Promise.all([loadEntries(date), load(date), refresh()])
           return t('saved')
@@ -2001,6 +2053,20 @@ window.__ModuleLoader__.load({
                   h('option', { value: 'note' }, t('kindNote')),
                 ),
                 h(
+                  'select',
+                  {
+                    key: 'category',
+                    style: styles.select,
+                    value: newEntryCategory,
+                    disabled,
+                    title: t('categoryPick'),
+                    onChange: (event) => setNewEntryCategory(event.target.value),
+                  },
+                  h('option', { value: 'work' }, t('categoryWork')),
+                  h('option', { value: 'study' }, t('categoryStudy')),
+                  h('option', { value: 'research' }, t('categoryResearch')),
+                ),
+                h(
                   'button',
                   { key: 'add', type: 'button', style: styles.button, disabled: disabled || noDate, onClick: () => void addEntry() },
                   t('addEntry'),
@@ -2011,7 +2077,7 @@ window.__ModuleLoader__.load({
               h(ItemRow, {
                 key: entry.id,
                 title: entry.text,
-                meta: entry.date,
+                meta: `${entry.date} · ${categoryText(entry.category, t)}`,
                 badge: t(`kind${entry.kind[0].toUpperCase()}${entry.kind.slice(1)}`),
                 onRemove: () => void removeEntry(entry.id),
                 removeLabel: t('remove'),
@@ -2044,6 +2110,21 @@ window.__ModuleLoader__.load({
               h(
                 'div',
                 { key: 'actions', style: styles.formActions },
+                h(
+                  'select',
+                  {
+                    key: 'category',
+                    style: styles.select,
+                    value: newRepoCategory,
+                    disabled,
+                    title: t('categoryPick'),
+                    onChange: (event) => setNewRepoCategory(event.target.value),
+                  },
+                  h('option', { value: '' }, t('categoryAuto')),
+                  h('option', { value: 'work' }, t('categoryWork')),
+                  h('option', { value: 'study' }, t('categoryStudy')),
+                  h('option', { value: 'research' }, t('categoryResearch')),
+                ),
                 h('button', { key: 'add', type: 'button', style: styles.button, disabled, onClick: () => void addRepo() }, t('addRepo')),
                 h(
                   'button',
@@ -2059,6 +2140,21 @@ window.__ModuleLoader__.load({
                 key: repo.id,
                 title: repo.label.length > 0 ? repo.label : repo.path,
                 meta: probe === undefined ? repo.display : `${repo.display}${probe.ok ? '' : ` · ${probe.reason}`}`,
+                extra: h(
+                  'select',
+                  {
+                    key: 'extra',
+                    style: styles.categorySelect,
+                    value: repo.category ?? '',
+                    disabled,
+                    title: t('categoryPick'),
+                    onChange: (event) => void setRepoCategory(repo, event.target.value),
+                  },
+                  h('option', { value: '' }, t('categoryAuto')),
+                  h('option', { value: 'work' }, t('categoryWork')),
+                  h('option', { value: 'study' }, t('categoryStudy')),
+                  h('option', { value: 'research' }, t('categoryResearch')),
+                ),
                 badge,
                 badgeOk: probe === undefined ? undefined : probe.ok,
                 onRemove: () => void removeRepo(repo.id),

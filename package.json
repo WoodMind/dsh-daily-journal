@@ -21,7 +21,7 @@
     "cordis.patch.yml"
   ],
   "scripts": {
-    "test": "node test/host.mjs && node test/client.mjs && node test/build.mjs && node test/empty.mjs && node test/git.mjs && node test/calendar.mjs && node test/locale.mjs && node test/ics.mjs"
+    "test": "node test/host.mjs && node test/client.mjs && node test/build.mjs && node test/empty.mjs && node test/git.mjs && node test/calendar.mjs && node test/locale.mjs && node test/ics.mjs && node test/report.mjs"
   },
   "keywords": [
     "deepseek-harness",

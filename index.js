@@ -24,7 +24,7 @@ import { renderMarkdown } from './lib/render.js'
 import { pushTo } from './lib/push.js'
 import { renderDocx } from './lib/docx.js'
 import { PUSH_KINDS, labelOf, normaliseTarget, redactTarget } from './lib/targets.js'
-import { enabledRepos, normaliseRepo, repoLabel } from './lib/repos.js'
+import { enabledRepos, expandPath, normaliseRepo, repoLabel } from './lib/repos.js'
 import { entriesOf, hasEntries, normaliseEntry, entryKey } from './lib/entries.js'
 import { descriptionOf, renderIcs, summaryOf } from './lib/ics.js'
 import { writeCalendarEvent } from './lib/calendar.js'
@@ -116,6 +116,12 @@ export async function apply(ctx, config) {
 
   const logger = ctx.logger ?? console
 
+  /**
+   * The configured directories as the renderer wants them: the path plus the
+   * category chosen for it (an empty category means "decide from the path").
+   */
+  const categoryRules = () => [...store.repos.entries()].map(([, record]) => ({ path: record.path, category: record.category ?? '' }))
+
   /** Build (and store) one day's report. */
   async function build(date, options = {}) {
     const window = dayWindow(date)
@@ -132,7 +138,7 @@ export async function apply(ctx, config) {
     // Hand-written lines are read fresh on every build: they are the person's
     // own words about the day, and re-building must never drop them.
     const entries = entriesOf(store.entries, date)
-    const markdown = options.markdown ?? renderMarkdown(snapshot, { includeStats: true, entries })
+    const markdown = options.markdown ?? renderMarkdown(snapshot, { entries, repos: categoryRules() })
     const previous = store.table.get(date)
     const now = Date.now()
     const record = {
@@ -284,6 +290,12 @@ export async function apply(ctx, config) {
     const previous = typeof input?.id === 'string' ? store.repos.get(input.id) : undefined
     const record = normaliseRepo(input, previous)
     await store.repos.put(record.id, record)
+    // Which life area a directory belongs to decides where every item from it
+    // is listed, so a change re-renders the stored snapshots it appears in.
+    // Re-rendering is pure string work — no collection, no calendar write.
+    if ((previous?.category ?? '') !== (record.category ?? '')) {
+      for (const [date] of [...store.table.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1))) await reweave(date)
+    }
     return { ...record, display: repoLabel(record) }
   }
 
@@ -327,7 +339,9 @@ export async function apply(ctx, config) {
    */
   function listEntries(date) {
     const groups = entriesOf(store.entries, date)
-    return [...groups.done, ...groups.doing, ...groups.note]
+    // Records written before categories existed have no field at all; the
+    // renderer already counts them as work, so say so here too.
+    return [...groups.done, ...groups.doing, ...groups.note].map((entry) => ({ ...entry, category: entry.category ?? 'work' }))
   }
 
   /**
@@ -374,7 +388,7 @@ export async function apply(ctx, config) {
   async function reweave(date) {
     const record = read(date)
     if (record === undefined) return
-    const markdown = renderMarkdown(record.snapshot ?? {}, { includeStats: true, entries: entriesOf(store.entries, date) })
+    const markdown = renderMarkdown(record.snapshot ?? {}, { entries: entriesOf(store.entries, date), repos: categoryRules() })
     await store.table.put(date, { ...record, markdown, updatedAt: Date.now() })
   }
 
@@ -563,6 +577,11 @@ export async function apply(ctx, config) {
                 type: 'string',
                 description: 'For "remove-entry": the id of the line to delete.',
               },
+              category: {
+                type: 'string',
+                enum: ['work', 'study', 'research', 'auto'],
+                description: 'For "add-repo" and "add-entry": which life area the item belongs to (work, study, research). "auto" puts a repo back on guessing from its path.',
+              },
             },
             output: {
               schema: {
@@ -626,6 +645,7 @@ export async function apply(ctx, config) {
                         path: { type: 'string' },
                         label: { type: 'string' },
                         display: { type: 'string' },
+                        category: { type: 'string' },
                         enabled: { type: 'boolean' },
                         createdAt: { type: 'number' },
                         updatedAt: { type: 'number' },
@@ -641,6 +661,7 @@ export async function apply(ctx, config) {
                         id: { type: 'string' },
                         date: { type: 'string' },
                         kind: { type: 'string' },
+                        category: { type: 'string' },
                         text: { type: 'string' },
                         done: { type: 'boolean' },
                         createdAt: { type: 'number' },
@@ -708,12 +729,22 @@ export async function apply(ctx, config) {
                     message:
                       rows.length === 0
                         ? '还没有配置 git 目录。用 add-repo 指定一个目录。'
-                        : rows.map((row) => `${row.enabled ? '' : '(停用) '}${row.display} · ${row.path}`).join('\n'),
+                        : rows.map((row) => `${row.enabled ? '' : '(停用) '}${row.display}${row.category ? ` · ${row.category}` : ''} · ${row.path}`).join('\n'),
                   }
                 }
                 if (action === 'add-repo') {
-                  const saved = await saveRepo({ path: args.path })
-                  return { ok: true, action, repos: listRepos(), message: `已添加 git 目录:${saved.display}(${saved.path})` }
+                  // A path already on the list is edited rather than duplicated:
+                  // calling add-repo with a category is how an existing
+                  // directory moves from one life area to another.
+                  const wanted = expandPath(args.path)
+                  const existing = listRepos().find((repo) => repo.path === wanted)
+                  const saved = await saveRepo({ id: existing?.id, path: args.path, category: args.category })
+                  return {
+                    ok: true,
+                    action,
+                    repos: listRepos(),
+                    message: `${existing === undefined ? '已添加 git 目录' : '已更新 git 目录'}:${saved.display}${saved.category ? ` · ${saved.category}` : ''}`,
+                  }
                 }
                 if (action === 'remove-repo') {
                   const removed = await removeRepo(String(args.target ?? ''))
@@ -731,13 +762,13 @@ export async function apply(ctx, config) {
                     action,
                     date,
                     entries: rows,
-                    message: rows.length === 0 ? `${date} 还没有手动录入的内容。` : rows.map((row) => `[${row.kind}] ${row.text}`).join('\n'),
+                    message: rows.length === 0 ? `${date} 还没有手动录入的内容。` : rows.map((row) => `[${row.kind} · ${row.category ?? 'work'}] ${row.text}`).join('\n'),
                   }
                 }
                 if (action === 'add-entry') {
                   const text = String(args.text ?? '').trim()
                   if (text.length === 0) return { ok: false, action, date, error: 'text is empty', message: '手动录入的内容不能为空。' }
-                  const saved = await saveEntry({ date, kind: args.entryKind, text })
+                  const saved = await saveEntry({ date, kind: args.entryKind, text, category: args.category })
                   return { ok: true, action, date, entries: listEntries(date), message: `已录入到 ${date} 的日报:${saved.text}` }
                 }
                 if (action === 'remove-entry') {
@@ -1037,6 +1068,7 @@ export async function apply(ctx, config) {
                   path: body.path,
                   label: body.label,
                   enabled: body.enabled,
+                  category: body.category,
                 })
                 sendJson(res, 200, { ok: true, repo: saved, repos: listRepos() })
                 return
@@ -1047,7 +1079,7 @@ export async function apply(ctx, config) {
                   sendJson(res, removed ? 200 : 404, removed ? { ok: true, entries: listEntries(String(body.date ?? '')) } : { ok: false, error: 'not found' })
                   return
                 }
-                const saved = await saveEntry({ date: body.date, kind: body.kind, text: body.text })
+                const saved = await saveEntry({ date: body.date, kind: body.kind, text: body.text, category: body.category })
                 sendJson(res, 200, { ok: true, entry: saved, entries: listEntries(saved.date) })
                 return
               }

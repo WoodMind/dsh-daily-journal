@@ -264,6 +264,29 @@ console.log('repos ->', repoRows.map((row) => `${row.display}=${row.path}`).join
 console.log('remove-repo ->', (await runTool({ action: 'remove-repo', target: repoRows[1].id })).message)
 console.log('GET repos ->', (await get('repos')).status)
 
+// A directory carries a life area: guessed when nothing is set, and changed
+// again by naming the same path (or over HTTP with its id).
+const repoSaved = (await runTool({ action: 'add-repo', path: PLUGIN_DIR, category: 'study' })).repos?.find((row) => row.path === PLUGIN_DIR)
+console.log('add-repo category ->', repoSaved?.category)
+if (repoSaved?.category !== 'study') {
+  console.log('FAIL: add-repo should store the category it was given')
+  process.exitCode = 1
+}
+const categoryReply = await post('repos', { id: repoSaved.id, path: repoSaved.path, category: 'work' })
+console.log('POST repos category ->', categoryReply.status, JSON.parse(categoryReply.body)?.repo?.category)
+if (JSON.parse(categoryReply.body)?.repo?.category !== 'work') {
+  console.log('FAIL: POST repos should change the category')
+  process.exitCode = 1
+}
+const badCategoryReply = await post('repos', { id: repoSaved.id, path: repoSaved.path, category: 'life' })
+console.log('POST repos bad category ->', badCategoryReply.status, badCategoryReply.body.slice(0, 120))
+if (badCategoryReply.status !== 500) {
+  console.log('FAIL: an unknown category should be refused')
+  process.exitCode = 1
+}
+await post('repos', { id: repoSaved.id, path: repoSaved.path, category: 'auto' })
+console.log('repos category back to auto ->', (await runTool({ action: 'repos' })).repos?.find((row) => row.id === repoSaved.id)?.category === '')
+
 // ------------------------------------------------------------------ config ---
 console.log('--- config ---')
 const configReply = await get('config')
@@ -283,6 +306,7 @@ console.log('entries (empty) ->', (await runTool({ action: 'entries', date: day 
 console.log('add-entry done ->', (await runTool({ action: 'add-entry', date: day, text: '手写一条完成' })).message)
 console.log('add-entry doing ->', (await runTool({ action: 'add-entry', date: day, text: '还在做的', entryKind: 'doing' })).message)
 console.log('add-entry note ->', (await runTool({ action: 'add-entry', date: day, text: '备注一句', entryKind: 'note' })).message)
+console.log('add-entry study ->', (await runTool({ action: 'add-entry', date: day, text: '读了一章书', entryKind: 'done', category: 'study' })).message)
 const blankEntry = await runTool({ action: 'add-entry', date: day, text: '  ' })
 console.log('add-entry (empty) ->', blankEntry.ok, blankEntry.message)
 const entryRows = (await runTool({ action: 'entries', date: day })).entries
@@ -290,6 +314,8 @@ console.log('entries ->', entryRows.map((row) => `${row.kind}:${row.text}`).join
 const rebuilt = await runTool({ action: 'build', date: day })
 console.log('markdown 手写 ->', rebuilt.markdown.includes('手写一条完成'))
 console.log('markdown 进行中 ->', rebuilt.markdown.includes('还在做的'))
+console.log('markdown 学习 ->', rebuilt.markdown.includes('## 学习') && rebuilt.markdown.includes('读了一章书'))
+console.log('markdown 总结 ->', rebuilt.markdown.includes('## 总结') && rebuilt.markdown.includes('**学习**'))
 console.log('markdown 备注 ->', rebuilt.markdown.includes('备注一句') && rebuilt.markdown.includes('## 备注'))
 console.log('remove-entry ->', (await runTool({ action: 'remove-entry', date: day, entry: entryRows[2].id })).message)
 console.log('after remove, 备注一句 gone ->', !(await runTool({ action: 'read', date: day })).markdown.includes('备注一句'))
