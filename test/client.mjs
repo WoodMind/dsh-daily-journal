@@ -455,7 +455,8 @@ const labelOf = (node) => textOf(node)
 const textsOf = (rows) => rows.filter((n) => n.text !== undefined).map((n) => n.text)
 const hasText = (rows, needle) => textsOf(rows).some((text) => text.includes(needle))
 const findButton = (rows, label) => buttonsOf(rows).find((n) => labelOf(n) === label)
-const iconButton = (rows, ariaLabel) => buttonsOf(rows).find((n) => n.props?.['aria-label'] === ariaLabel)
+/** Date arrows append the target day to their accessible name ("前一天 · 12-14"); base names still find them. */
+const iconButton = (rows, ariaLabel) => buttonsOf(rows).find((n) => n.props?.['aria-label'] === ariaLabel || String(n.props?.['aria-label'] ?? '').startsWith(`${ariaLabel} · `))
 /** The flattened children of a node, whichever shape createElement stored them in. */
 const childList = (node) => {
   const children = node?.props?.children
@@ -616,7 +617,7 @@ console.log('panel: the overview card carries the date, stats, actions and summa
   check('the stats are labelled 会话/轮次/文件/提交 in tone order', texts.includes('会话') && texts.includes('轮次') && texts.includes('文件') && texts.includes('提交') && classesOf(tiles[0]).includes('dsh-dr-stat-blue') && classesOf(tiles[1]).includes('dsh-dr-stat-purple') && classesOf(tiles[2]).includes('dsh-dr-stat-teal') && classesOf(tiles[3]).includes('dsh-dr-stat-amber'))
   check('the primary export button is offered', findButton(rows, '导出') !== undefined && iconButton(rows, '格式') !== undefined)
   check('calendar sync and push are offered as text actions', findButton(rows, '同步日历') !== undefined && findButton(rows, '推送') !== undefined)
-  check('the more menu is hidden on a past day when it has nothing to offer', iconButton(rows, '更多操作') === undefined)
+  check('a day with a report draws no more button and no moreMenu', iconButton(rows, '更多操作') === undefined && !rows.some((n) => n.props?.role === 'menu' && n.props?.['aria-label'] === '更多操作'))
   check('the push outcome is stated in the footer', texts.some((text) => text.includes('推送') && text.includes('open.feishu.cn') && text.includes('成功')))
   check('the schedule is stated in the footer', texts.some((text) => text.includes('每天 09:00 自动生成昨天的日报')))
   check('the summary has no heading of its own', !rows.some((n) => /^h[1-6]$/.test(n.type) && ['摘要', '总结'].includes(textOf(n))))
@@ -859,6 +860,58 @@ console.log('panel: date navigation moves the whole panel')
   check('the today shortcut comes back', selectNamed(rows, '选择日期')?.props?.value === TODAY)
   const fresh = await renderTab()
   check('a fresh mount opens on yesterday again', selectNamed(fresh, '选择日期')?.props.value === YESTERDAY)
+}
+
+console.log('panel: day controls and the picker say which day they mean')
+{
+  const earlier = localDate(Date.now() - 2 * 86400000)
+  const tomorrow = localDate(Date.now() + 86400000)
+  /** Exact accessible name only; the tolerant iconButton helper is deliberately not used here. */
+  const labelled = (rows, name) => buttonsOf(rows).find((n) => n.props?.['aria-label'] === name)
+  const withTitle = (node, name) => node !== undefined && node.props?.title === name && node.props?.['aria-label'] === name
+
+  baseline()
+  let rows = await renderTab()
+  const prevName = `前一天 · ${shortDateOf(earlier)}`
+  const nextName = `后一天 · ${shortDateOf(TODAY)}`
+  check('the reading header back control names the earlier day in label and title', withTitle(labelled(rows, prevName), prevName), JSON.stringify(buttonsOf(rows).filter((n) => classesOf(n).includes('dsh-dr-iconbtn')).map((n) => n.props?.['aria-label'])))
+  check('the reading header forward control names today in label and title', withTitle(labelled(rows, nextName), nextName))
+  check('the date arrows no longer use the bare day words', labelled(rows, '前一天') === undefined && labelled(rows, '后一天') === undefined)
+
+  const picker = selectNamed(rows, '选择日期')
+  const texts = optionTexts(picker)
+  check('today is the only option prefixed 今天', texts.filter((text) => text.startsWith('今天 · ')).length === 1 && texts.some((text) => text.startsWith(`今天 · ${shortDateOf(TODAY)} `)), texts.join(' / '))
+  check('yesterday is the only option prefixed 昨天', texts.filter((text) => text.startsWith('昨天 · ')).length === 1 && texts.some((text) => text.startsWith(`昨天 · ${shortDateOf(YESTERDAY)} `)), texts.join(' / '))
+  check('other days carry no today or yesterday prefix', texts.some((text) => text.startsWith(`${shortDateOf(earlier)} `)) && !texts.some((text) => text.startsWith(`今天 · ${shortDateOf(earlier)}`) || text.startsWith(`昨天 · ${shortDateOf(TODAY)}`)), texts.join(' / '))
+
+  labelled(rows, nextName)?.props?.onClick()
+  await sleep(30); rows = await rerender({ passes: 3 })
+  const todayPrev = `前一天 · ${shortDateOf(YESTERDAY)}`
+  const todayNext = `后一天 · ${shortDateOf(tomorrow)}`
+  check('on today the header arrows name yesterday and tomorrow', selectNamed(rows, '选择日期')?.props.value === TODAY && withTitle(labelled(rows, todayPrev), todayPrev) && withTitle(labelled(rows, todayNext), todayNext))
+  check('the tomorrow arrow still says it targets tomorrow when disabled on today', labelled(rows, todayNext)?.props?.disabled === true && labelled(rows, todayPrev)?.props?.disabled === false)
+
+  labelled(rows, todayPrev)?.props?.onClick()
+  await sleep(30); rows = await rerender({ passes: 3 })
+  check('the header back arrow from today lands on yesterday', selectNamed(rows, '选择日期')?.props.value === YESTERDAY)
+
+  baseline()
+  rows = await openManagePane('手动录入')
+  check('the entry pane back control names the earlier day in label and title', withTitle(labelled(rows, prevName), prevName), JSON.stringify(buttonsOf(rows).filter((n) => classesOf(n).includes('dsh-dr-iconbtn')).map((n) => n.props?.['aria-label'])))
+  check('the entry pane forward control names today in label and title', withTitle(labelled(rows, nextName), nextName))
+  labelled(rows, nextName)?.props?.onClick()
+  await sleep(24); rows = await rerender()
+  check('the entry pane arrows follow the newly shown day', hasText(rows, longDateOf(TODAY)) && withTitle(labelled(rows, todayPrev), todayPrev) && withTitle(labelled(rows, todayNext), todayNext), JSON.stringify(buttonsOf(rows).filter((n) => classesOf(n).includes('dsh-dr-iconbtn')).map((n) => n.props?.['aria-label'])))
+
+  baseline()
+  ctx.locale.active = 'en'
+  rows = await renderTab()
+  ctx.locale.active = 'zh'
+  const enTexts = optionTexts(selectNamed(rows, 'Pick a date'))
+  const enPrev = `Previous day · ${shortDateOf(earlier)}`
+  const enNext = `Next day · ${shortDateOf(TODAY)}`
+  check('the English picker prefixes only today and yesterday', enTexts.filter((text) => text.startsWith('Today · ')).length === 1 && enTexts.filter((text) => text.startsWith('Yesterday · ')).length === 1 && enTexts.some((text) => text.startsWith(`${shortDateOf(earlier)} `)), enTexts.join(' / '))
+  check('the English arrows name their target day', withTitle(labelled(rows, enPrev), enPrev) && withTitle(labelled(rows, enNext), enNext))
 }
 
 // --- entries race and error paths -----------------------------------------
@@ -1117,11 +1170,24 @@ console.log('panel: push is disabled with a reason when no target is enabled, an
   check('the shortcut opens settings on the targets pane', tabOf(rows, '设置')?.props['aria-selected'] === true && tabOf(rows, '推送地址')?.props['aria-selected'] === true && findButton(rows, '＋ 添加地址') !== undefined, textsOf(rows).slice(0, 16).join(' / '))
 }
 
-console.log('panel: the more menu only carries the yesterday shortcut on today')
+console.log('panel: the action row carries only the permanent actions on every day')
 {
+  const actionRow = (rows) => rows.find((n) => classesOf(n).includes('dsh-dr-actions'))
+  const actionButtons = (rows) => buttonsOf(flatten(actionRow(rows)))
+  const actionLabels = (rows) => actionButtons(rows).map(labelOf)
+  const rowShape = (rows) => actionLabels(rows).join(' / ')
+  /** No ⋯ button, no moreMenu and no leftover menu-only item anywhere in the tree. */
+  const noMore = (rows) => !buttonsOf(rows).some((n) => n.props?.['aria-label'] === '更多操作' || n.props?.title === '更多操作')
+    && !rows.some((n) => n.props?.role === 'menu')
+    && !rows.some((n) => n.props?.role === 'menuitem')
+    && !rows.some((n) => classesOf(n).includes('dsh-dr-menuitem'))
+  const yesterdayShortcutInRow = (rows) => actionLabels(rows).some((label) => label.startsWith('生成昨天') || label.startsWith('查看昨天'))
+
   baseline()
   let rows = await renderTab()
-  check('a past day without extra actions has no more button', iconButton(rows, '更多操作') === undefined)
+  check('a past day with a report has no more button or moreMenu', noMore(rows) && iconButton(rows, '更多操作') === undefined, rowShape(rows))
+  check('the action row keeps the permanent actions on a past day with a report', ['重新生成', '导出', '同步日历', '推送'].every((label) => actionLabels(rows).includes(label)), rowShape(rows))
+  check('no menu-only label remains in the action row', !actionLabels(rows).includes('重新生成此日日报') && !actionLabels(rows).includes('更多操作') && !yesterdayShortcutInRow(rows), rowShape(rows))
 
   baseline({ reports: [
     { date: TODAY, status: 'ready', updatedAt: Date.now(), stats: { sessions: 2, filesChanged: 3 } },
@@ -1129,29 +1195,41 @@ console.log('panel: the more menu only carries the yesterday shortcut on today')
   ] })
   rows = await renderTab()
   check('a ready today wins the opening date', selectNamed(rows, '选择日期')?.props.value === TODAY)
-  iconButton(rows, '更多操作')?.props?.onClick()
-  await sleep(10)
-  rows = await rerender()
-  check('the more menu opens on today', rows.find((n) => n.props?.role === 'menu' && n.props?.['aria-label'] === '更多操作') !== undefined)
-  check('the more menu no longer duplicates regenerate', findButton(rows, '重新生成此日日报') === undefined && findButton(rows, '重新生成') !== undefined)
-  check('on today the more menu offers yesterday as a view when it is already built', findButton(rows, `查看昨天 ${shortDateOf(YESTERDAY)}`) !== undefined)
-  check('the more menu has exactly the yesterday shortcut', rows.filter((n) => n.props?.role === 'menuitem').length === 1)
-  findButton(rows, `查看昨天 ${shortDateOf(YESTERDAY)}`)?.props?.onClick()
-  await sleep(30); rows = await rerender()
-  check('the yesterday shortcut opens yesterday', selectNamed(rows, '选择日期')?.props.value === YESTERDAY)
+  check('today with a report has no more button or moreMenu', noMore(rows) && iconButton(rows, '更多操作') === undefined, rowShape(rows))
+  check('today keeps regenerate in the permanent action row', ['重新生成', '导出', '同步日历', '推送'].every((label) => actionLabels(rows).includes(label)), rowShape(rows))
+  check('no yesterday shortcut is rendered in the action row on today', !yesterdayShortcutInRow(rows), rowShape(rows))
+  const regen = actionButtons(rows).find((n) => labelOf(n) === '重新生成')
+  check('the permanent regenerate control is enabled and names today', regen?.props?.disabled === false && regen?.props?.title === `重新生成 ${shortDateOf(TODAY)} 的日报`, `${regen?.props?.title} / ${regen?.props?.disabled}`)
+  regen?.props?.onClick()
+  await sleep(80); rows = await rerender({ passes: 3 })
+  check('the permanent regenerate button rebuilds today', posts.filter((p) => p.path === 'build').pop()?.body?.date === TODAY, JSON.stringify(posts.filter((p) => p.path === 'build').map((p) => p.body)))
+
+  iconButton(rows, '前一天')?.props?.onClick()
+  await sleep(30); rows = await rerender({ passes: 3 })
+  check('previous-day still moves today to yesterday', selectNamed(rows, '选择日期')?.props.value === YESTERDAY)
+  check('the permanent row follows the shown day without a more button', actionLabels(rows).includes('重新生成') && !yesterdayShortcutInRow(rows) && noMore(rows), rowShape(rows))
+  findButton(rows, '今天')?.props?.onClick()
+  await sleep(30); rows = await rerender({ passes: 3 })
+  check('the top-bar today control still returns to today', selectNamed(rows, '选择日期')?.props?.value === TODAY)
 
   baseline({ reports: [
     { date: TODAY, status: 'ready', updatedAt: Date.now(), stats: { sessions: 2, filesChanged: 3 } },
   ] })
   rows = await renderTab()
-  iconButton(rows, '更多操作')?.props?.onClick()
-  await sleep(10)
-  rows = await rerender()
-  const buildYesterday = findButton(rows, `生成昨天 ${shortDateOf(YESTERDAY)}`)
-  check('on today without a yesterday report the more menu offers to build it', buildYesterday !== undefined)
-  buildYesterday?.props?.onClick()
-  await sleep(60); rows = await rerender()
-  check('the yesterday shortcut builds yesterday when it has no report', posts.filter((p) => p.path === 'build').pop()?.body?.date === YESTERDAY, JSON.stringify(posts.filter((p) => p.path === 'build').map((p) => p.body)))
+  check('today without a yesterday report has no more button or moreMenu', selectNamed(rows, '选择日期')?.props?.value === TODAY && noMore(rows) && iconButton(rows, '更多操作') === undefined, rowShape(rows))
+  check('today without yesterday still offers only permanent actions in the row', actionLabels(rows).includes('重新生成') && !yesterdayShortcutInRow(rows), rowShape(rows))
+
+  baseline({ reports: [] })
+  rows = await renderTab()
+  check('an empty day opens on today', selectNamed(rows, '选择日期')?.props.value === TODAY)
+  check('an empty today has no more button or moreMenu', noMore(rows) && iconButton(rows, '更多操作') === undefined, rowShape(rows))
+  const buildBtn = actionButtons(rows).find((n) => labelOf(n) === '生成日报')
+  check('the permanent action row offers 生成日报 on an empty today', buildBtn !== undefined && ['导出', '同步日历', '推送'].every((label) => actionLabels(rows).includes(label)), rowShape(rows))
+  check('the permanent 生成日报 on an empty today is enabled and names today in its title', buildBtn?.props?.disabled === false && buildBtn?.props?.title === `生成 ${shortDateOf(TODAY)} 的日报`, `${buildBtn?.props?.title} / ${buildBtn?.props?.disabled}`)
+  iconButton(rows, '前一天')?.props?.onClick()
+  await sleep(30); rows = await rerender({ passes: 3 })
+  check('a non-today empty day has no more button or moreMenu', selectNamed(rows, '选择日期')?.props?.value === YESTERDAY && noMore(rows) && iconButton(rows, '更多操作') === undefined, rowShape(rows))
+  check('the non-today empty action row still offers 生成日报', actionLabels(rows).includes('生成日报') && !yesterdayShortcutInRow(rows), rowShape(rows))
 }
 
 console.log('panel: a slow action disables the controls and labels its progress')
@@ -1653,6 +1731,62 @@ console.log('panel: the stylesheet covers the states inline styles cannot expres
   check('the skeleton has a pulse animation', css.includes('@keyframes dsh-dr-pulse'))
   check('the sheet can scroll inside a short viewport', /\.dsh-dr-sheet\s*\{[^}]*overflow-y:\s*auto/.test(css))
   check('the reading view sits in a bounded content column', (await renderTab()).some((n) => classesOf(n).includes('dsh-dr-content')))
+
+  // 0.3.3 Daylight: the action row keeps its buttons on one line and wraps to
+  // the start as a narrow fallback instead of centring a drifted last line.
+  /** Remove whole at-rule blocks (with nested braces) so only top-level rules remain. */
+  const withoutAtRules = (source, atRule) => {
+    let out = ''
+    let i = 0
+    while (i < source.length) {
+      const at = source.indexOf(atRule, i)
+      if (at < 0) { out += source.slice(i); break }
+      out += source.slice(i, at)
+      let j = source.indexOf('{', at)
+      if (j < 0) break
+      let depth = 0
+      for (; j < source.length; j += 1) {
+        if (source[j] === '{') depth += 1
+        else if (source[j] === '}') { depth -= 1; if (depth === 0) { j += 1; break } }
+      }
+      i = j
+    }
+    return out
+  }
+  /** The inside of the first `@container (max-width: <px>px) { … }` block. */
+  const containerBlock = (source, px) => {
+    const header = new RegExp(`@container\\s*\\(\\s*max-width\\s*:\\s*${px}px\\s*\\)`).exec(source)
+    if (header === null) return ''
+    const open = source.indexOf('{', header.index + header[0].length)
+    if (open < 0) return ''
+    let depth = 0
+    for (let i = open; i < source.length; i += 1) {
+      if (source[i] === '{') depth += 1
+      else if (source[i] === '}') { depth -= 1; if (depth === 0) return source.slice(open + 1, i) }
+    }
+    return ''
+  }
+  /** Normalised `property: value` declarations for every rule whose selector ends in `selector`. */
+  const declarationsOf = (block, selector) => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    return [...block.matchAll(new RegExp(`${escaped}\\s*\\{([^{}]*)\\}`, 'g'))]
+      .flatMap((match) => match[1].split(';'))
+      .map((part) => part.trim().replace(/\s+/g, ' ').replace(/\s*:\s*/, ': '))
+      .filter(Boolean)
+  }
+  const cssBase = withoutAtRules(withoutAtRules(css, '@container'), '@media')
+  const baseActions = declarationsOf(cssBase, '.dsh-dr-actions')
+  const narrow420 = containerBlock(css, 420)
+  const actions420 = declarationsOf(narrow420, '.dsh-dr-actions')
+  const narrow350 = containerBlock(css, 350)
+  const actions350 = declarationsOf(narrow350, '.dsh-dr-actions')
+  check('the base action row is nowrap and pinned to flex-end', baseActions.includes('flex-wrap: nowrap') && baseActions.includes('justify-content: flex-end'), baseActions.join('; '))
+  check('the base action row never centres its buttons', !baseActions.includes('justify-content: center'), baseActions.join('; '))
+  check('the ≤420 fallback wraps the action row to flex-start and never centres it', actions420.includes('flex-wrap: wrap') && actions420.includes('justify-content: flex-start') && !actions420.includes('justify-content: center'), actions420.join('; '))
+  check('≤420 keeps the 2px column gap and the 9px / 7px button paddings', actions420.includes('column-gap: 2px') && declarationsOf(narrow420, '.dsh-dr-buildbtn').includes('padding: 0 9px') && declarationsOf(narrow420, '.dsh-dr-action').includes('padding: 0 7px'), `${actions420.join('; ')} || ${declarationsOf(narrow420, '.dsh-dr-buildbtn').join('; ')} || ${declarationsOf(narrow420, '.dsh-dr-action').join('; ')}`)
+  check('a ≤350 container fallback exists', narrow350.length > 0)
+  check('≤350 removes the action row column gap', actions350.includes('column-gap: 0'), actions350.join('; '))
+  check('≤350 tightens the action padding to 0 6px', declarationsOf(narrow350, '.dsh-dr-action').includes('padding: 0 6px'), declarationsOf(narrow350, '.dsh-dr-action').join('; '))
 }
 
 console.log('panel: the view switch and labels are translated in English')

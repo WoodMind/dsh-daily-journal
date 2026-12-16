@@ -124,8 +124,9 @@ window.__ModuleLoader__.load({
       read: '看日报',
       manage: '设置',
       other: '其他',
-      prevDay: '前一天',
-      nextDay: '后一天',
+      prevDayOn: '前一天 · {date}',
+      nextDayOn: '后一天 · {date}',
+      yesterdayShort: '昨天',
       entryTextLabel: '做了什么',
       cancel: '取消',
       repoPathLabel: '仓库目录',
@@ -145,7 +146,6 @@ window.__ModuleLoader__.load({
       buildYesterdayFor: '生成昨天 {date}',
       viewYesterdayFor: '查看昨天 {date}',
       viewYesterdayHint: '昨天已有日报，直接打开昨天的日报',
-      moreActions: '更多操作',
       noEnabledTargets: '未配置启用的推送地址',
       goAddTarget: '去设置添加',
       retry: '重试',
@@ -296,8 +296,9 @@ window.__ModuleLoader__.load({
       read: 'Report',
       manage: 'Settings',
       other: 'Other',
-      prevDay: 'Previous day',
-      nextDay: 'Next day',
+      prevDayOn: 'Previous day · {date}',
+      nextDayOn: 'Next day · {date}',
+      yesterdayShort: 'Yesterday',
       entryTextLabel: 'What did you do?',
       cancel: 'Cancel',
       repoPathLabel: 'Repository directory',
@@ -317,7 +318,6 @@ window.__ModuleLoader__.load({
       buildYesterdayFor: 'Build yesterday ({date})',
       viewYesterdayFor: 'View yesterday ({date})',
       viewYesterdayHint: 'Yesterday’s report is ready — open it',
-      moreActions: 'More actions',
       noEnabledTargets: 'No enabled push target',
       goAddTarget: 'Add in Settings',
       retry: 'Retry',
@@ -644,13 +644,6 @@ window.__ModuleLoader__.load({
         width: size, height: size, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
         strokeWidth: 1.7, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true',
         focusable: 'false', style: { display: 'block', flex: 'none' },
-      }
-      if (name === 'more') {
-        return h('svg', common, [
-          h('circle', { key: 0, cx: 5, cy: 12, r: 1.4, fill: 'currentColor', stroke: 'none' }),
-          h('circle', { key: 1, cx: 12, cy: 12, r: 1.4, fill: 'currentColor', stroke: 'none' }),
-          h('circle', { key: 2, cx: 19, cy: 12, r: 1.4, fill: 'currentColor', stroke: 'none' }),
-        ])
       }
       if (name === 'checkCircle') {
         return h('svg', common, [
@@ -1393,6 +1386,9 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
 .dsh-dr-buildbtn { min-height: 36px; padding: 0 12px; border-radius: 10px; gap: 5px; font-size: 12.5px; }
 .dsh-dr-buildbtn:hover:not(:disabled) { background: var(--drj-blue-soft); }
 .dsh-dr-buildbtn:disabled { opacity: .45; cursor: default; }
+/* .dsh-dr-addbtn carries a 9px bottom margin for the list/tabs "+" buttons;
+   the build button shares that class but sits centred in the action row. */
+.dsh-dr-actions .dsh-dr-buildbtn { margin-bottom: 0; }
 .dsh-dr-danger-solid {
   appearance: none; display: inline-flex; align-items: center; justify-content: center;
   min-height: 32px; padding: 0 12px; border: 1px solid transparent; border-radius: 9px;
@@ -1446,7 +1442,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
 .dsh-dr-datelead { display: flex; align-items: center; gap: 2px; min-width: 0; }
 .dsh-dr-daytitle { margin: 0 2px; font-size: 28px; font-weight: 700; line-height: 1.2; letter-spacing: -.02em; color: var(--drj-text); white-space: nowrap; }
 .dsh-dr-weekday { font-size: 13px; color: var(--drj-second); white-space: nowrap; }
-.dsh-dr-datelead .dsh-dr-iconbtn { width: 24px; height: 28px; }
+.dsh-dr-datelead .dsh-dr-iconbtn { width: 32px; height: 32px; }
 .dsh-dr-datetools { display: flex; align-items: center; gap: 4px; flex: none; }
 .dsh-dr-todaybtn {
   appearance: none; border: 0; background: transparent; cursor: pointer; padding: 4px 6px; border-radius: 8px;
@@ -1469,7 +1465,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
 .dsh-dr-stat-purple .dsh-dr-statv { color: var(--drj-stat2); }
 .dsh-dr-stat-teal .dsh-dr-statv { color: var(--drj-stat3); }
 .dsh-dr-stat-amber .dsh-dr-statv { color: var(--drj-stat4); }
-.dsh-dr-actions { position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 2px 4px; margin-top: 12px; }
+.dsh-dr-actions { position: relative; display: flex; flex-wrap: nowrap; align-items: center; justify-content: flex-end; gap: 2px 4px; margin-top: 12px; }
 .dsh-dr-exportbtn { min-height: 36px; padding: 0 14px; margin-right: 2px; }
 .dsh-dr-action {
   appearance: none; border: 0; background: transparent; cursor: pointer; min-height: 32px; padding: 0 8px;
@@ -1653,7 +1649,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
 .dsh-dr-datebandcur { font-size: 13px; font-weight: 600; color: var(--drj-text); white-space: nowrap; padding: 0 2px; }
 .dsh-dr-datebandsp { flex: 1 1 auto; min-width: 2px; }
 .dsh-dr-dateband .dsh-dr-todaybtn { padding: 3px 5px; }
-.dsh-dr-dateband .dsh-dr-iconbtn { width: 26px; height: 28px; }
+.dsh-dr-dateband .dsh-dr-iconbtn { width: 32px; height: 32px; }
 
 /* ------------------------------------------------------------------ sheet --- */
 .dsh-dr-sheetlayer { position: absolute; inset: 0; z-index: 40; display: flex; justify-content: center; align-items: flex-end; }
@@ -1728,9 +1724,13 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
   .dsh-dr-heatmonths { column-gap: 3px; }
 }
 @container (max-width: 420px) {
-  .dsh-dr-actions { column-gap: 2px; }
+  .dsh-dr-actions { flex-wrap: wrap; justify-content: flex-start; column-gap: 2px; row-gap: 2px; }
   .dsh-dr-buildbtn { padding: 0 9px; }
   .dsh-dr-action { padding: 0 7px; }
+}
+@container (max-width: 350px) {
+  .dsh-dr-actions { column-gap: 0; }
+  .dsh-dr-action { padding: 0 6px; }
 }
 @container (max-width: 330px) {
   .dsh-dr-content { padding-left: 11px; padding-right: 11px; }
@@ -1803,7 +1803,6 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
 }
 .dsh-dr-exportcaret:hover:not(:disabled) { background: var(--drj-primary-hover); }
 .dsh-dr-exportcaret:disabled { opacity: .5; cursor: default; }
-.dsh-dr-actions { justify-content: center; }
 .dsh-dr-detailbody, .dsh-dr-addform { min-width: 0; }
 .dsh-dr-addrow .dsh-dr-primary, .dsh-dr-addrow .dsh-dr-ghost { min-height: 38px; }
 .dsh-dr-formactions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
@@ -2100,10 +2099,15 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
             : option.sessions === null
               ? t('reportReadyShort')
               : t('noReportShort')
-          map[option.value] = `${shortDate(option.value)} ${info.weekday} · ${state}`
+          const prefix = option.value === today
+            ? `${t('today')} · `
+            : option.value === yesterday
+              ? `${t('yesterdayShort')} · `
+              : ''
+          map[option.value] = `${prefix}${shortDate(option.value)} ${info.weekday} · ${state}`
         }
         return map
-      }, [options, t])
+      }, [options, t, today, yesterday])
 
       const reportLoading = loaded && date.length > 0 && loadedDate !== date && !(bodyError && bodyError.date === date)
 
@@ -2477,23 +2481,6 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         onClick: () => { setFormat(value); setMenu(''); void exportIt(value) },
       }, label))) : null
 
-      // Regenerating now lives in the always-visible build button, so the
-      // more menu only carries the yesterday shortcut and disappears on days
-      // where it would be empty.
-      const moreItems = []
-      if (date === today) {
-        moreItems.push(yesterdayReady
-          ? h('button', {
-              key: 'yesterday', type: 'button', role: 'menuitem', className: 'dsh-dr-menuitem',
-              disabled: actionsDisabled, onClick: () => { setMenu(''); chooseDate(yesterday) },
-            }, fill(t('viewYesterdayFor'), { date: shortDate(yesterday) }))
-          : h('button', {
-              key: 'yesterday', type: 'button', role: 'menuitem', className: 'dsh-dr-menuitem',
-              disabled: actionsDisabled, onClick: () => { setMenu(''); void build(yesterday) },
-            }, fill(t('buildYesterdayFor'), { date: shortDate(yesterday) })))
-      }
-      const moreMenu = menu === 'more' && moreItems.length > 0 ? h('div', { key: 'more', className: 'dsh-dr-menu', role: 'menu', 'aria-label': t('moreActions') }, moreItems) : null
-
       const actionsEl = h('div', { key: 'actions', className: 'dsh-dr-actions' }, [
         h('button', {
           key: 'build', id: `${uid}-build`, type: 'button', className: 'dsh-dr-addbtn dsh-dr-buildbtn',
@@ -2529,16 +2516,10 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
           title: !hasEnabledTarget ? t('noEnabledTargets') : (hasReport ? undefined : t('errNoReport')),
           onClick: () => { setMenu(''); void pushIt() },
         }, busy === 'push' ? t('workingPush') : t('push')),
-        moreItems.length > 0 ? h('button', {
-          key: 'more', type: 'button', className: 'dsh-dr-iconbtn', 'aria-label': t('moreActions'), title: t('moreActions'),
-          'aria-haspopup': 'menu', 'aria-expanded': menu === 'more', disabled: busy !== '',
-          onClick: () => setMenu(menu === 'more' ? '' : 'more'),
-        }, h(Icon, { name: 'more', size: 17 })) : null,
         !hasEnabledTarget && loaded ? h('div', { key: 'note', className: 'dsh-dr-actionnote' }, [
           h('span', { key: 't' }, t('noEnabledTargets')),
           h('button', { key: 'go', type: 'button', className: 'dsh-dr-linkbtn', disabled: busy !== '', onClick: () => { setPane('targets'); switchView('manage') } }, t('goAddTarget')),
         ]) : null,
-        moreMenu,
       ])
 
       const summaryEl = hasReport
@@ -2583,13 +2564,17 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         h('div', { key: 'head', className: 'dsh-dr-datehead' }, [
           h('div', { key: 'lead', className: 'dsh-dr-datelead' }, [
             h('button', {
-              key: 'prev', type: 'button', className: 'dsh-dr-iconbtn', 'aria-label': t('prevDay'), title: t('prevDay'),
+              key: 'prev', type: 'button', className: 'dsh-dr-iconbtn',
+              'aria-label': fill(t('prevDayOn'), { date: shortDate(addDays(date, -1)) }),
+              title: fill(t('prevDayOn'), { date: shortDate(addDays(date, -1)) }),
               disabled: busy !== '' || !date, onClick: () => chooseDate(addDays(date, -1)),
             }, h(Icon, { name: 'left', size: 17 })),
             h('h1', { key: 'title', className: 'dsh-dr-daytitle' }, longDate),
             h('span', { key: 'wd', className: 'dsh-dr-weekday' }, info.weekday),
             h('button', {
-              key: 'next', type: 'button', className: 'dsh-dr-iconbtn', 'aria-label': t('nextDay'), title: t('nextDay'),
+              key: 'next', type: 'button', className: 'dsh-dr-iconbtn',
+              'aria-label': fill(t('nextDayOn'), { date: shortDate(addDays(date, 1)) }),
+              title: fill(t('nextDayOn'), { date: shortDate(addDays(date, 1)) }),
               disabled: busy !== '' || !date || date >= today, onClick: () => chooseDate(addDays(date, 1)),
             }, h(Icon, { name: 'right', size: 17 })),
           ]),
@@ -2844,12 +2829,16 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         h('div', { key: 'date', className: 'dsh-dr-dateband' }, [
           h('span', { key: 'l', className: 'dsh-dr-datebandlabel' }, t('entryDateLabel')),
           h('button', {
-            key: 'prev', type: 'button', className: 'dsh-dr-iconbtn', 'aria-label': t('prevDay'), title: t('prevDay'),
+            key: 'prev', type: 'button', className: 'dsh-dr-iconbtn',
+            'aria-label': fill(t('prevDayOn'), { date: shortDate(addDays(date, -1)) }),
+            title: fill(t('prevDayOn'), { date: shortDate(addDays(date, -1)) }),
             disabled: busy !== '' || !date, onClick: () => chooseDate(addDays(date, -1)),
           }, h(Icon, { name: 'left', size: 16 })),
           h('span', { key: 'cur', className: 'dsh-dr-datebandcur' }, date ? `${longDate} ${info.weekday}` : '…'),
           h('button', {
-            key: 'next', type: 'button', className: 'dsh-dr-iconbtn', 'aria-label': t('nextDay'), title: t('nextDay'),
+            key: 'next', type: 'button', className: 'dsh-dr-iconbtn',
+            'aria-label': fill(t('nextDayOn'), { date: shortDate(addDays(date, 1)) }),
+            title: fill(t('nextDayOn'), { date: shortDate(addDays(date, 1)) }),
             disabled: busy !== '' || !date || date >= today, onClick: () => chooseDate(addDays(date, 1)),
           }, h(Icon, { name: 'right', size: 16 })),
           h('span', { key: 'sp', className: 'dsh-dr-datebandsp' }),
