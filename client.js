@@ -50,8 +50,6 @@ window.__ModuleLoader__.load({
       saved: '已保存',
       removed: '已删除',
       back: '返回对话',
-      actions: '操作',
-      deliver: '投递',
       repos: 'Git 目录',
       reposEmpty: '还没有配置 git 目录。',
       reposHint: '填一个仓库目录,日报会读它的提交记录。目录下面的标签可以多选:点一下加进这一类,再点一下去掉;都不选就按路径自动判断。支持 ~。',
@@ -154,8 +152,6 @@ window.__ModuleLoader__.load({
       saved: 'Saved',
       removed: 'Removed',
       back: 'Back to chat',
-      actions: 'Actions',
-      deliver: 'Deliver',
       repos: 'Git directories',
       reposEmpty: 'No git directory yet.',
       reposHint: 'Add a repository directory; the report reads its commits. Pick as many tags as you like under a directory — click again to remove one. With none picked, the path decides. "~" is allowed.',
@@ -864,14 +860,15 @@ window.__ModuleLoader__.load({
       },
 
       // -- toolbar -------------------------------------------------------
-      // The actions are grouped by what they act on (this day / the report /
-      // delivery), not laid out as one flat row: seven identical buttons in a
-      // line make the reader parse all seven before acting.
+      // Two rows, each with one job: the top row chooses the day and builds
+      // it, the second row holds the lists and the ways out of the panel.
+      // Buttons are bare text (a hover tint is enough); the pill boxes that
+      // used to group them just added borders without adding meaning.
       header: {
         display: 'flex',
         flexDirection: 'column',
-        gap: '10px',
-        padding: `${SPACE.md} ${SPACE.lg} ${SPACE.sm}`,
+        gap: '6px',
+        padding: `${SPACE.sm} ${SPACE.lg} ${SPACE.sm}`,
         borderBottom: '1px solid var(--dsw-alias-border-l1)',
         background: 'var(--dsw-alias-bg-base)',
       },
@@ -882,15 +879,6 @@ window.__ModuleLoader__.load({
         gap: '6px',
       },
       headerSpacer: { flex: '1 1 auto' },
-      group: {
-        display: 'flex',
-        alignItems: 'center',
-        gap: '2px',
-        padding: '3px',
-        borderRadius: RADIUS.md,
-        background: 'var(--dsw-alias-bg-layer-1)',
-        boxShadow: 'inset 0 0 0 1px var(--dsw-alias-border-l1)',
-      },
       select: {
         height: '26px',
         borderRadius: RADIUS.sm,
@@ -926,7 +914,8 @@ window.__ModuleLoader__.load({
       // its labels carry the day's size ("2 会话 · 24 文件"). It gets a line of
       // its own: sharing that line with the buttons clipped the label at 380px.
       dateSelect: {
-        flex: '1 1 100%',
+        flex: '1 1 300px',
+        maxWidth: '340px',
         height: '30px',
         padding: '0 8px',
         fontWeight: 500,
@@ -1009,55 +998,67 @@ window.__ModuleLoader__.load({
         overflow: 'auto',
         display: 'flex',
         flexDirection: 'column',
-        gap: '14px',
         padding: `${SPACE.lg} ${SPACE.lg} ${SPACE.xl}`,
         // A hair of tone under the cards: without it white cards on white page
         // read as one flat sheet, and the shadows have nothing to sit on.
         background: 'var(--dsw-alias-bg-layer-1)',
       },
-      // An empty day is the panel's first impression every morning, so it gets
-      // a frame and the date's own number instead of one grey sentence.
-      hint: {
+      // The column every block lives in. It is what keeps the report a document
+      // when the sidebar is dragged wide instead of letting lines run edge to
+      // edge, and it leaves one place to change the rhythm between blocks.
+      content: {
         display: 'flex',
         flexDirection: 'column',
+        gap: '12px',
+        width: '100%',
+        maxWidth: '820px',
+        margin: '0 auto',
+      },
+      // An empty day is one calm row: the date, what is missing and what to do
+      // next. It is a state of the report, not a second page.
+      hint: {
+        display: 'flex',
         alignItems: 'center',
-        gap: '7px',
-        padding: `26px ${SPACE.lg} 24px`,
+        gap: '12px',
+        padding: '14px 16px',
         borderRadius: RADIUS.lg,
-        // Not dashed and not grey: an empty day is the panel's first impression
-        // most mornings, and a dashed placeholder reads as "broken".
-        border: `1px solid ${tintOf(TONE.brand, 16)}`,
+        border: '1px solid var(--dsw-alias-border-l1)',
         background: 'var(--dsw-alias-bg-layer-2)',
-        boxShadow: '0 1px 2px rgba(15,17,21,.05), 0 10px 24px -18px rgba(15,17,21,.35)',
-        backgroundImage: `linear-gradient(180deg, ${tintOf(TONE.brand, 4)} 0%, transparent 68%)`,
-        textAlign: 'center',
+      },
+      emptyBody: {
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '2px',
+        minWidth: 0,
       },
       emptyDay: {
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
+        flex: '0 0 auto',
         // `12-14`, not `14`: a bare day number in a panel that can sit on any
         // month is a riddle.
-        width: '58px',
-        height: '48px',
-        marginBottom: SPACE.xs,
+        width: '44px',
+        height: '44px',
         borderRadius: RADIUS.md,
-        border: `1px solid ${tintOf(TONE.brand, 26)}`,
-        background: `linear-gradient(180deg, ${tintOf(TONE.brand, 12)} 0%, ${tintOf(TONE.brand, 3)} 100%)`,
-        fontSize: '15px',
+        border: `1px solid ${tintOf(TONE.brand, 14)}`,
+        background: tintOf(TONE.brand, 6),
+        fontSize: '14px',
         fontWeight: 700,
         fontVariantNumeric: 'tabular-nums',
         letterSpacing: '-.02em',
         color: inkOf(TONE.brand),
       },
       emptyText: {
-        fontSize: '12.5px',
+        fontSize: '13px',
+        fontWeight: 600,
         color: 'var(--dsw-alias-label-primary)',
-        lineHeight: 1.6,
+        lineHeight: 1.5,
       },
       emptySub: {
         fontSize: 'var(--dsw-font-xxxs-11)',
         color: 'var(--dsw-alias-label-tertiary)',
+        lineHeight: 1.5,
       },
 
       // -- day banner ----------------------------------------------------
@@ -1068,10 +1069,10 @@ window.__ModuleLoader__.load({
       // one piece of context that has to survive scrolling.
       dayBar: {
         display: 'flex',
-        alignItems: 'center',
-        gap: SPACE.sm,
-        flexWrap: 'wrap',
-        padding: `13px ${SPACE.lg}`,
+        flexDirection: 'column',
+        alignItems: 'stretch',
+        gap: '8px',
+        padding: `12px ${SPACE.lg} 13px`,
         borderRadius: RADIUS.lg,
         // The day is what the whole report is about, so it is the one block
         // painted in the brand colour instead of a tint of it: on a page of
@@ -1084,6 +1085,12 @@ window.__ModuleLoader__.load({
         border: '1px solid transparent',
         color: 'var(--dsw-alias-label-primary-inverted, #fff)',
         boxShadow: '0 2px 4px rgba(15,17,21,.12), 0 12px 26px -16px rgba(15,17,21,.55)',
+      },
+      dayTop: {
+        display: 'flex',
+        alignItems: 'baseline',
+        flexWrap: 'wrap',
+        gap: '4px 8px',
       },
       dayValue: {
         fontSize: '18px',
@@ -1106,33 +1113,29 @@ window.__ModuleLoader__.load({
       },
 
       // -- stats ---------------------------------------------------------
+      // The four numbers are a line of text inside the day band, not four more
+      // cards: they qualify the date, they are not a dashboard of their own.
       stats: {
-        display: 'grid',
-        gridTemplateColumns: 'repeat(auto-fit, minmax(76px, 1fr))',
-        gap: SPACE.sm,
+        display: 'flex',
+        flexWrap: 'wrap',
+        alignItems: 'baseline',
+        gap: '2px 16px',
       },
       stat: {
         display: 'flex',
-        flexDirection: 'column',
-        alignItems: 'center',
-        gap: '1px',
-        padding: `10px ${SPACE.sm} 8px`,
-        borderRadius: RADIUS.lg,
-        // The tint and the frame come from the caller, one colour per number.
-        background: 'var(--dsw-alias-bg-layer-2)',
-        border: '1px solid var(--dsw-alias-border-l1)',
-        boxShadow: '0 1px 2px rgba(15,17,21,.05)',
+        alignItems: 'baseline',
+        gap: '4px',
       },
       statValue: {
-        fontSize: '20px',
+        fontSize: '15px',
         fontWeight: 700,
-        lineHeight: 1.2,
-        letterSpacing: '-.03em',
+        lineHeight: 1.3,
+        letterSpacing: '-.02em',
         fontVariantNumeric: 'tabular-nums',
       },
       statLabel: {
         fontSize: 'var(--dsw-font-xxxs-11)',
-        color: 'var(--dsw-alias-label-secondary)',
+        opacity: 0.68,
       },
 
       // -- section cards -------------------------------------------------
@@ -1346,25 +1349,18 @@ window.__ModuleLoader__.load({
       },
       formActions: { display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: SPACE.xs },
 
-      // -- hints ---------------------------------------------------------
-      notice: {
+      // Small print under the report: when it is built next and what the last
+      // push said. Muted text, no box — a notice strip for a footnote was one
+      // more border between the reader and the document.
+      footer: {
         display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        gap: SPACE.sm,
-        flexWrap: 'wrap',
-        padding: `6px 10px`,
-        borderRadius: RADIUS.md,
+        flexDirection: 'column',
+        gap: '2px',
+        padding: `2px ${SPACE.xs}`,
         fontSize: 'var(--dsw-font-xxxs-11)',
-        color: 'var(--dsw-alias-label-secondary)',
-        background: tintOf(TONE.brand, 5),
-        border: `1px solid ${tintOf(TONE.brand, 10)}`,
-        // The accent has to come after `border` — the shorthand would otherwise
-        // reset the left edge — and it is a whole step darker than the frame,
-        // because a rule the same weight as the border is invisible.
-        borderLeft: `3px solid ${tintOf(TONE.brand, 45)}`,
+        color: 'var(--dsw-alias-label-tertiary)',
+        lineHeight: 1.6,
       },
-      noticeText: { flex: '1 1 auto', minWidth: 0, lineHeight: 1.55 },
 
       // -- full page -----------------------------------------------------
       page: {
@@ -1492,40 +1488,30 @@ window.__ModuleLoader__.load({
       )
     }
 
-    /** The four headline numbers, in a grid that reflows on a narrow panel. */
+    /** The four headline numbers, as one line of text inside the day band. */
     function Stats(props) {
       const t = props.t
       const stats = props.stats ?? {}
       const cells = [
-        { key: 'sessions', value: stats.sessions, label: t('statsSessions'), tone: TONE.sky },
-        { key: 'turns', value: stats.turns, label: t('statsTurns'), tone: TONE.violet },
-        { key: 'files', value: stats.filesChanged, label: t('statsFiles'), tone: TONE.amber },
-        { key: 'commits', value: stats.commits, label: t('statsCommits'), tone: TONE.green },
+        { key: 'sessions', value: stats.sessions, label: t('statsSessions') },
+        { key: 'turns', value: stats.turns, label: t('statsTurns') },
+        { key: 'files', value: stats.filesChanged, label: t('statsFiles') },
+        { key: 'commits', value: stats.commits, label: t('statsCommits') },
       ]
       return h(
         'div',
-        { style: styles.stats },
+        { key: 'stats', style: styles.stats },
         cells.map((cell) =>
           h(
-            'div',
-            {
-              key: cell.key,
-              style: {
-                ...styles.stat,
-                background: `linear-gradient(180deg, ${tintOf(cell.tone, 14)} 0%, ${tintOf(cell.tone, 3)} 100%)`,
-                borderColor: tintOf(cell.tone, 28),
-              },
-            },
-            h(
-              'span',
-              { key: 'v', style: { ...styles.statValue, color: inkOf(cell.tone) } },
-              String(Number.isFinite(cell.value) ? cell.value : 0),
-            ),
+            'span',
+            { key: cell.key, style: styles.stat },
+            h('span', { key: 'v', style: styles.statValue }, String(Number.isFinite(cell.value) ? cell.value : 0)),
             h('span', { key: 'l', style: styles.statLabel }, cell.label),
           ),
         ),
       )
     }
+
     /**
      * The panel body.
      *
@@ -1896,15 +1882,6 @@ window.__ModuleLoader__.load({
         return fill(t('scheduleLine'), { time })
       })()
 
-      /**
-       * One toolbar group: a tinted pill of buttons that act on the same thing.
-       *
-       * The label is a tooltip rather than visible text. Three spelled-out group
-       * labels cost about 120px of width, and at the width of the right sidebar
-       * that was the difference between one toolbar row and four.
-       */
-      const group = (key, label, children) => h('div', { key, style: styles.group, title: label }, ...children)
-
       const toggle = (key, paneId, label, count) => {
         const open = pane === paneId
         return h(
@@ -1945,105 +1922,108 @@ window.__ModuleLoader__.load({
               ? h('option', { value: '' }, t('empty'))
               : options.map((value) => h('option', { key: value, value }, dayLabels.get(value) ?? value)),
           ),
+          h(
+            'button',
+            {
+              key: 'build',
+              type: 'button',
+              className: CLASS.primary,
+              style: { ...styles.button, ...styles.primary },
+              disabled: disabled || noDate,
+              // The button builds the day the picker is on, so it says so.
+              // "生成" alone reads like "generate today's report", which is
+              // a different day from the one the picker is showing.
+              title: noDate ? t('build') : fill(t('buildForHint'), { date }),
+              onClick: () => void build(),
+            },
+            noDate ? t('build') : fill(t('buildFor'), { date: shortDate(date) }),
+          ),
+          h(
+            'button',
+            {
+              key: 'buildY',
+              type: 'button',
+              style: styles.button,
+              disabled,
+              title: t('buildYesterdayHint'),
+              onClick: () => void build(dateKey(Date.now() - 86400000)),
+            },
+            t('buildYesterday'),
+          ),
+          h('div', { key: 'spacer', style: styles.headerSpacer }),
+          h(
+            'button',
+            {
+              key: 'refresh',
+              type: 'button',
+              style: styles.button,
+              disabled,
+              title: t('workingRefresh'),
+              onClick: () =>
+                void act(t('workingRefresh'), async () => {
+                  await refresh()
+                  return t('refreshed')
+                }),
+            },
+            t('refresh'),
+          ),
         ),
         h(
           'div',
           { key: 'row1', style: styles.headerRow },
-          group('day', t('actions'), [
-            h(
-              'button',
-              {
-                key: 'build',
-                type: 'button',
-                className: CLASS.primary,
-                style: { ...styles.button, ...styles.primary },
-                disabled: disabled || noDate,
-                // The button builds the day the picker is on, so it says so.
-                // "生成" alone reads like "generate today's report", which is
-                // a different day from the one the picker is showing.
-                title: noDate ? t('build') : fill(t('buildForHint'), { date }),
-                onClick: () => void build(),
-              },
-              noDate ? t('build') : fill(t('buildFor'), { date: shortDate(date) }),
-            ),
-            h(
-              'button',
-              {
-                key: 'buildY',
-                type: 'button',
-                style: styles.button,
-                disabled,
-                title: t('buildYesterdayHint'),
-                onClick: () => void build(dateKey(Date.now() - 86400000)),
-              },
-              t('buildYesterday'),
-            ),
-          ]),
-          h('div', { key: 'spacer', style: styles.headerSpacer }),
-          group('refresh', t('refresh'), [
-            h(
-              'button',
-              {
-                key: 'refresh',
-                type: 'button',
-                style: styles.button,
-                disabled,
-                title: t('workingRefresh'),
-                onClick: () =>
-                  void act(t('workingRefresh'), async () => {
-                    await refresh()
-                    return t('refreshed')
-                  }),
-              },
-              t('refresh'),
-            ),
-          ]),
-          group('export', t('format'), [
-            h(
-              'select',
-              {
-                key: 'format',
-                style: styles.select,
-                value: format,
-                disabled,
-                onChange: (event) => setFormat(event.target.value),
-                title: t('format'),
-              },
-              h('option', { value: 'md' }, 'Markdown'),
-              h('option', { value: 'docx' }, 'Word'),
-            ),
-            h(
-              'button',
-              { key: 'export', type: 'button', style: styles.button, disabled: disabled || noDate || noReport, title: noReport ? t('noReportHint') : t('export'), onClick: () => void exportIt() },
-              t('export'),
-            ),
-            h(
-              'button',
-              {
-                key: 'ics',
-                type: 'button',
-                style: styles.button,
-                disabled: disabled || noDate || noReport,
-                title: noReport ? t('noReportHint') : t('calendar'),
-                onClick: () => void exportIcs(),
-              },
-              t('exportIcs'),
-            ),
-          ]),
-          group('deliver', t('deliver'), [
-            h(
-              'button',
-              { key: 'push', type: 'button', style: styles.button, disabled: disabled || noDate || noReport, title: noReport ? t('noReportHint') : t('push'), onClick: () => void pushIt() },
-              t('push'),
-            ),
-          ]),
-        ),
-        h(
-          'div',
-          { key: 'row2', style: styles.headerRow },
           toggle('entries', 'entries', t('entries'), entries.length),
           toggle('repos', 'repos', t('repos'), repos.length),
           toggle('targets', 'targets', t('targets'), targets.length),
+          h('div', { key: 'spacer', style: styles.headerSpacer }),
+          h(
+            'select',
+            {
+              key: 'format',
+              style: styles.select,
+              value: format,
+              disabled,
+              onChange: (event) => setFormat(event.target.value),
+              title: t('format'),
+            },
+            h('option', { value: 'md' }, 'Markdown'),
+            h('option', { value: 'docx' }, 'Word'),
+          ),
+          h(
+            'button',
+            {
+              key: 'export',
+              type: 'button',
+              style: styles.button,
+              disabled: disabled || noDate || noReport,
+              title: noReport ? t('noReportHint') : t('export'),
+              onClick: () => void exportIt(),
+            },
+            t('export'),
+          ),
+          h(
+            'button',
+            {
+              key: 'ics',
+              type: 'button',
+              style: styles.button,
+              disabled: disabled || noDate || noReport,
+              title: noReport ? t('noReportHint') : t('calendar'),
+              onClick: () => void exportIcs(),
+            },
+            t('exportIcs'),
+          ),
+          h(
+            'button',
+            {
+              key: 'push',
+              type: 'button',
+              style: styles.button,
+              disabled: disabled || noDate || noReport,
+              title: noReport ? t('noReportHint') : t('push'),
+              onClick: () => void pushIt(),
+            },
+            t('push'),
+          ),
         ),
       )
 
@@ -2257,34 +2237,30 @@ window.__ModuleLoader__.load({
           h(
             'div',
             { key: 'empty', style: styles.hint },
-            // A big day number turns "there is nothing here" into "this is the
-            // day you are looking at, and it is empty" — the picker above is
-            // far away and easy to misread as today's date.
             // No date means the list itself never arrived — the error banner is
             // the story then, and a blank chip would only add a third voice.
             loaded && dayBanner.date.length > 0
               ? h('div', { key: 'day', style: styles.emptyDay }, dayBanner.date.slice(5))
               : null,
-            h('div', { key: 'text', style: styles.emptyText }, loaded ? t('emptyReport') : t('loading')),
-            loaded && dayBanner.date.length > 0
-              ? h(
-                  'div',
-                  { key: 'sub', style: styles.emptySub },
-                  dayBanner.weekday.length === 0 ? dayBanner.date : `${dayBanner.date} · ${dayBanner.weekday}`,
-                )
-              : null,
+            h(
+              'div',
+              { key: 'text', style: styles.emptyBody },
+              h('div', { key: 'title', style: styles.emptyText }, loaded ? t('noReportHint') : t('loading')),
+              loaded && dayBanner.date.length > 0
+                ? h(
+                    'div',
+                    { key: 'sub', style: styles.emptySub },
+                    dayBanner.weekday.length === 0 ? dayBanner.date : `${dayBanner.date} · ${dayBanner.weekday}`,
+                  )
+                : null,
+              loaded ? h('div', { key: 'note', style: styles.emptySub }, t('emptyReport')) : null,
+            ),
           ),
         )
         // An empty day is exactly where "when does it come?" is asked, so the
         // schedule sits right under the empty notice.
         if (scheduleLine.length > 0) {
-          body.push(
-            h(
-              'div',
-              { key: 'schedule', style: styles.notice },
-              h('span', { key: 'text', style: styles.noticeText }, scheduleLine),
-            ),
-          )
+          body.push(h('div', { key: 'schedule', style: styles.footer }, scheduleLine))
         }
       } else {
         // The day is stated above the numbers, not left to the toolbar's date
@@ -2294,45 +2270,47 @@ window.__ModuleLoader__.load({
           h(
             'div',
             { key: 'day', style: styles.dayBar },
-            h('span', { key: 'v', style: styles.dayValue }, dayBanner.date),
-            dayBanner.weekday.length === 0
-              ? null
-              : h('span', { key: 'w', style: styles.dayMeta }, dayBanner.weekday),
-            dayBanner.relative.length === 0
-              ? null
-              : h('span', { key: 'r', style: styles.dayToday }, dayBanner.relative),
-            h('span', { key: 'spacer', style: styles.headerSpacer }),
-            dayBanner.range.length === 0
-              ? null
-              : h('span', { key: 'g', style: styles.dayMeta }, dayBanner.range),
-            dayBanner.updated.length === 0
-              ? null
-              : h('span', { key: 'u', style: styles.dayMeta }, dayBanner.updated),
+            h(
+              'div',
+              { key: 'top', style: styles.dayTop },
+              h('span', { key: 'v', style: styles.dayValue }, dayBanner.date),
+              dayBanner.weekday.length === 0
+                ? null
+                : h('span', { key: 'w', style: styles.dayMeta }, dayBanner.weekday),
+              dayBanner.relative.length === 0
+                ? null
+                : h('span', { key: 'r', style: styles.dayToday }, dayBanner.relative),
+              h('span', { key: 'spacer', style: styles.headerSpacer }),
+              dayBanner.range.length === 0
+                ? null
+                : h('span', { key: 'g', style: styles.dayMeta }, dayBanner.range),
+              dayBanner.updated.length === 0
+                ? null
+                : h('span', { key: 'u', style: styles.dayMeta }, dayBanner.updated),
+            ),
+            h(Stats, { key: 'stats', stats: record.stats, t }),
           ),
         )
-        body.push(h(Stats, { key: 'stats', stats: record.stats, t }))
-        if (scheduleLine.length > 0) {
-          body.push(
-            h(
-              'div',
-              { key: 'schedule', style: styles.notice },
-              h('span', { key: 'text', style: styles.noticeText }, scheduleLine),
-            ),
-          )
-        }
-        if (pushLine.length > 0) {
-          body.push(
-            h(
-              'div',
-              { key: 'push', style: styles.notice },
-              h('span', { key: 'text', style: styles.noticeText }, pushLine),
-            ),
-          )
-        }
         body.push(h('div', { key: 'report', style: styles.md }, renderReport(record.markdown)))
+        if (scheduleLine.length > 0 || pushLine.length > 0) {
+          body.push(
+            h(
+              'div',
+              { key: 'footer', style: styles.footer },
+              scheduleLine.length === 0 ? null : h('div', { key: 'schedule' }, scheduleLine),
+              pushLine.length === 0 ? null : h('div', { key: 'push' }, pushLine),
+            ),
+          )
+        }
       }
 
-      children.push(h('div', { key: 'body', className: CLASS.body, style: styles.body }, body))
+      children.push(
+        h(
+          'div',
+          { key: 'body', className: CLASS.body, style: styles.body },
+          h('div', { key: 'content', style: styles.content }, body),
+        ),
+      )
       return h('div', { key: 'root', className: CLASS.root, style: styles.root }, children)
     }
 
