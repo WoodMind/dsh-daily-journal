@@ -615,7 +615,8 @@ console.log('panel: the overview card carries the date, stats, actions and summa
   check('the tiles carry the stat values', ['4', '5', '12', '1'].every((value) => tiles.some((tile) => textOf(tile).includes(value))), tiles.map(textOf).join(' / '))
   check('the stats are labelled 会话/轮次/文件/提交 in tone order', texts.includes('会话') && texts.includes('轮次') && texts.includes('文件') && texts.includes('提交') && classesOf(tiles[0]).includes('dsh-dr-stat-blue') && classesOf(tiles[1]).includes('dsh-dr-stat-purple') && classesOf(tiles[2]).includes('dsh-dr-stat-teal') && classesOf(tiles[3]).includes('dsh-dr-stat-amber'))
   check('the primary export button is offered', findButton(rows, '导出') !== undefined && iconButton(rows, '格式') !== undefined)
-  check('calendar sync and push are offered as text actions', findButton(rows, '同步日历') !== undefined && findButton(rows, '推送') !== undefined && iconButton(rows, '更多操作') !== undefined)
+  check('calendar sync and push are offered as text actions', findButton(rows, '同步日历') !== undefined && findButton(rows, '推送') !== undefined)
+  check('the more menu is hidden on a past day when it has nothing to offer', iconButton(rows, '更多操作') === undefined)
   check('the push outcome is stated in the footer', texts.some((text) => text.includes('推送') && text.includes('open.feishu.cn') && text.includes('成功')))
   check('the schedule is stated in the footer', texts.some((text) => text.includes('每天 09:00 自动生成昨天的日报')))
   check('the summary has no heading of its own', !rows.some((n) => /^h[1-6]$/.test(n.type) && ['摘要', '总结'].includes(textOf(n))))
@@ -626,6 +627,44 @@ console.log('panel: the overview card carries the date, stats, actions and summa
   check('the summary strips the generated **category** markup', !textOf(summaryRows[0]).includes('**') && textOf(summaryRows[1]) === '学习2 条笔记')
   check('a summary without highlights still reads as a plain line', textOf(summaryRows[2]).includes('个人研究') && textOf(summaryRows[2]).includes('1 个提交'))
   check('no time window is invented when the record has none', !texts.some((text) => text.includes(' – ')))
+}
+
+console.log('panel: a visible generate button is offered whether or not the day already has a report')
+{
+  baseline()
+  let rows = await renderTab()
+  const again = findButton(rows, '重新生成')
+  check('an existing report still shows the generate button', again !== undefined)
+  check('the button explains that it rebuilds the shown day', again?.props.title === `重新生成 ${shortDateOf(YESTERDAY)} 的日报`, again?.props.title)
+  check('the button is enabled', again?.props.disabled === false)
+  check('the button is a visible button, not a menu item', again?.props.role === undefined && classesOf(again).includes('dsh-dr-buildbtn'))
+  again?.props?.onClick()
+  await sleep(80); rows = await rerender()
+  check('the visible button rebuilds the shown day', posts.filter((p) => p.path === 'build').pop()?.body?.date === YESTERDAY, JSON.stringify(posts.filter((p) => p.path === 'build').map((p) => p.body)))
+
+  baseline({ reports: [] })
+  server.buildAddsReport = true
+  rows = await renderTab()
+  const fresh = findButton(rows, '生成日报')
+  check('an empty day shows the same visible generate button', fresh !== undefined)
+  check('it names the shown day in its title', fresh?.props.title === `生成 ${shortDateOf(TODAY)} 的日报`, fresh?.props.title)
+  check('it is enabled on an empty day', fresh?.props.disabled === false)
+  fresh?.props?.onClick()
+  await sleep(80); rows = await rerender({ passes: 3 })
+  check('the visible button generates the shown day', posts.filter((p) => p.path === 'build').pop()?.body?.date === TODAY, JSON.stringify(posts.filter((p) => p.path === 'build').map((p) => p.body)))
+
+  baseline()
+  rows = await renderTab()
+  server.holdPost = true
+  findButton(rows, '重新生成')?.props?.onClick()
+  await sleep(20); rows = await rerender()
+  check('the generate button shows its progress while building', findButton(rows, '正在生成……') !== undefined)
+  check('the generate button is disabled while building', findButton(rows, '正在生成……')?.props?.disabled === true)
+  check('the other actions are disabled while building', findButton(rows, '导出')?.props?.disabled === true)
+  server.holdPost = false
+  server.releasePost?.()
+  await sleep(60); rows = await rerender()
+  check('the generate button returns after building', findButton(rows, '重新生成') !== undefined && findButton(rows, '正在生成……') === undefined)
 }
 
 console.log('panel: the time window accepts epoch milliseconds and midnight reads as 24:00')
@@ -875,7 +914,7 @@ console.log('panel: a report-load failure is an error with a retry, not an empty
   check('the failure reads as a sentence', hasText(rows, 'boom'), textsOf(rows).filter((t) => t.includes('boom')).join(' / '))
   check('the loading skeleton is gone', !rows.some((n) => classesOf(n).includes('dsh-dr-skel')) && !hasText(rows, '加载中'))
   check('the failed load is not painted as an empty day', !hasText(rows, '这一天还没有日报'))
-  check('no report actions are enabled for a failed load', ['导出', '同步日历', '推送'].every((label) => findButton(rows, label)?.props?.disabled === true))
+  check('no report actions are enabled for a failed load', ['生成日报', '导出', '同步日历', '推送'].every((label) => findButton(rows, label)?.props?.disabled === true))
   check('no group cards or detail tabs are drawn', groupCards(rows).length === 0 && tabOf(rows, '工作') === undefined)
   server.getFails = false
   findButton(rows, '重试')?.props?.onClick()
@@ -1078,21 +1117,11 @@ console.log('panel: push is disabled with a reason when no target is enabled, an
   check('the shortcut opens settings on the targets pane', tabOf(rows, '设置')?.props['aria-selected'] === true && tabOf(rows, '推送地址')?.props['aria-selected'] === true && findButton(rows, '＋ 添加地址') !== undefined, textsOf(rows).slice(0, 16).join(' / '))
 }
 
-console.log('panel: the more menu re-generates the day and only offers yesterday on today')
+console.log('panel: the more menu only carries the yesterday shortcut on today')
 {
   baseline()
   let rows = await renderTab()
-  iconButton(rows, '更多操作')?.props?.onClick()
-  await sleep(10)
-  rows = await rerender()
-  check('the more menu opens', rows.find((n) => n.props?.role === 'menu' && n.props?.['aria-label'] === '更多操作') !== undefined)
-  check('the more menu offers regenerate', findButton(rows, '重新生成此日日报') !== undefined)
-  check('the more menu does not offer yesterday on a past report', rows.filter((n) => n.props?.role === 'menuitem').length === 1)
-  findButton(rows, '重新生成此日日报')?.props?.onClick()
-  await sleep(60)
-  rows = await rerender()
-  check('regenerate builds the shown day', posts.filter((p) => p.path === 'build').pop()?.body?.date === YESTERDAY, JSON.stringify(posts.filter((p) => p.path === 'build').pop()?.body ?? null))
-  check('regenerate closes the menu', rows.find((n) => n.props?.role === 'menu') === undefined)
+  check('a past day without extra actions has no more button', iconButton(rows, '更多操作') === undefined)
 
   baseline({ reports: [
     { date: TODAY, status: 'ready', updatedAt: Date.now(), stats: { sessions: 2, filesChanged: 3 } },
@@ -1103,7 +1132,14 @@ console.log('panel: the more menu re-generates the day and only offers yesterday
   iconButton(rows, '更多操作')?.props?.onClick()
   await sleep(10)
   rows = await rerender()
+  check('the more menu opens on today', rows.find((n) => n.props?.role === 'menu' && n.props?.['aria-label'] === '更多操作') !== undefined)
+  check('the more menu no longer duplicates regenerate', findButton(rows, '重新生成此日日报') === undefined && findButton(rows, '重新生成') !== undefined)
   check('on today the more menu offers yesterday as a view when it is already built', findButton(rows, `查看昨天 ${shortDateOf(YESTERDAY)}`) !== undefined)
+  check('the more menu has exactly the yesterday shortcut', rows.filter((n) => n.props?.role === 'menuitem').length === 1)
+  findButton(rows, `查看昨天 ${shortDateOf(YESTERDAY)}`)?.props?.onClick()
+  await sleep(30); rows = await rerender()
+  check('the yesterday shortcut opens yesterday', selectNamed(rows, '选择日期')?.props.value === YESTERDAY)
+
   baseline({ reports: [
     { date: TODAY, status: 'ready', updatedAt: Date.now(), stats: { sessions: 2, filesChanged: 3 } },
   ] })
@@ -1111,7 +1147,11 @@ console.log('panel: the more menu re-generates the day and only offers yesterday
   iconButton(rows, '更多操作')?.props?.onClick()
   await sleep(10)
   rows = await rerender()
-  check('on today without a yesterday report the more menu offers to build it', findButton(rows, `生成昨天 ${shortDateOf(YESTERDAY)}`) !== undefined)
+  const buildYesterday = findButton(rows, `生成昨天 ${shortDateOf(YESTERDAY)}`)
+  check('on today without a yesterday report the more menu offers to build it', buildYesterday !== undefined)
+  buildYesterday?.props?.onClick()
+  await sleep(60); rows = await rerender()
+  check('the yesterday shortcut builds yesterday when it has no report', posts.filter((p) => p.path === 'build').pop()?.body?.date === YESTERDAY, JSON.stringify(posts.filter((p) => p.path === 'build').map((p) => p.body)))
 }
 
 console.log('panel: a slow action disables the controls and labels its progress')

@@ -107,6 +107,9 @@ window.__ModuleLoader__.load({
       scheduleUnknown: '自动生成时间未知。',
       buildFor: '生成 {date}',
       buildForHint: '生成 {date} 的日报',
+      buildNow: '生成日报',
+      rebuildNow: '重新生成',
+      rebuildNowHint: '重新生成 {date} 的日报',
       errTooLarge: '提交的内容太大了。',
       errMethod: '这个操作不被支持。',
       errBadDate: '日期格式不对,应该是 YYYY-MM-DD。',
@@ -139,7 +142,6 @@ window.__ModuleLoader__.load({
       available: '可用',
       addTargetOpen: '＋ 添加地址',
       dateTitle: '{m}月{d}日',
-      regenerate: '重新生成此日日报',
       buildYesterdayFor: '生成昨天 {date}',
       viewYesterdayFor: '查看昨天 {date}',
       viewYesterdayHint: '昨天已有日报，直接打开昨天的日报',
@@ -277,6 +279,9 @@ window.__ModuleLoader__.load({
       scheduleUnknown: 'Automatic build time is unknown.',
       buildFor: 'Build {date}',
       buildForHint: 'Build the report for {date}',
+      buildNow: 'Build report',
+      rebuildNow: 'Rebuild',
+      rebuildNowHint: 'Rebuild the report for {date}',
       errTooLarge: 'That request was too large.',
       errMethod: 'That action is not supported here.',
       errBadDate: 'The date must look like YYYY-MM-DD.',
@@ -309,7 +314,6 @@ window.__ModuleLoader__.load({
       available: 'Available',
       addTargetOpen: '+ Add address',
       dateTitle: '{m}/{d}',
-      regenerate: 'Regenerate this day’s report',
       buildYesterdayFor: 'Build yesterday ({date})',
       viewYesterdayFor: 'View yesterday ({date})',
       viewYesterdayHint: 'Yesterday’s report is ready — open it',
@@ -1386,6 +1390,9 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
 }
 .dsh-dr-addbtn:hover:not(:disabled) { background: var(--drj-blue-soft); }
 .dsh-dr-addbtn:disabled { opacity: .45; cursor: default; }
+.dsh-dr-buildbtn { min-height: 36px; padding: 0 12px; border-radius: 10px; gap: 5px; font-size: 12.5px; }
+.dsh-dr-buildbtn:hover:not(:disabled) { background: var(--drj-blue-soft); }
+.dsh-dr-buildbtn:disabled { opacity: .45; cursor: default; }
 .dsh-dr-danger-solid {
   appearance: none; display: inline-flex; align-items: center; justify-content: center;
   min-height: 32px; padding: 0 12px; border: 1px solid transparent; border-radius: 9px;
@@ -1720,6 +1727,11 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
   .dsh-dr-heatgrid { gap: 3px; }
   .dsh-dr-heatmonths { column-gap: 3px; }
 }
+@container (max-width: 420px) {
+  .dsh-dr-actions { column-gap: 2px; }
+  .dsh-dr-buildbtn { padding: 0 9px; }
+  .dsh-dr-action { padding: 0 7px; }
+}
 @container (max-width: 330px) {
   .dsh-dr-content { padding-left: 11px; padding-right: 11px; }
   .dsh-dr-top { padding-left: 11px; padding-right: 11px; }
@@ -1876,6 +1888,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
       const [loadedDate, setLoadedDate] = useState('')
       const [bodyError, setBodyError] = useState(null)
       const [busy, setBusy] = useState('')
+      const [buildingDay, setBuildingDay] = useState('')
       const [error, setError] = useState('')
       const [toast, setToast] = useState('')
       const [loaded, setLoaded] = useState(false)
@@ -2142,6 +2155,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
       }
 
       const refreshNow = () => act('refresh', async () => {
+        setMenu('')
         await refreshList()
         await loadReport(viewRef.current)
         if (entriesRef.current) await loadEntries(entriesRef.current)
@@ -2171,8 +2185,10 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
       const retryReport = () => { void loadReport(date) }
       const retryEntries = () => { void loadEntries(date).catch((cause) => setError(describeError(cause, t))) }
 
-      const build = (day) => act('build', async () => {
+      const build = (day) => {
         const target = typeof day === 'string' && day.length > 0 ? day : date
+        setBuildingDay(target)
+        const job = act('build', async () => {
         if (!target) return ''
         const origin = viewRef.current || target
         const result = await call('build', { date: target })
@@ -2195,7 +2211,9 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         if (fresh === undefined) return fill(t('built'), { date: target })
         const stats = fresh.stats ?? {}
         return [t('built'), target, `${stats.sessions ?? 0} ${t('statsSessions')}`, `${stats.turns ?? 0} ${t('statsTurns')}`, `${stats.filesChanged ?? 0} ${t('statsFiles')}`, `${stats.commits ?? 0} ${t('statsCommits')}`].join(' · ')
-      })
+        })
+        return job.finally(() => setBuildingDay(''))
+      }
 
       const exportIt = (chosen) => act('export', async () => {
         const result = await call('export', { date, sessionId: props.sessionId, format: chosen ?? format })
@@ -2449,7 +2467,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         h('span', { key: 'l', className: 'dsh-dr-statl' }, t(labelKey)),
       ])))
 
-      const actionsDisabled = busy !== '' || reportLoading
+      const actionsDisabled = busy !== '' || reportLoading || (bodyError !== null && bodyError.date === date)
       const exportMenu = menu === 'export' ? h('div', { key: 'fmt', className: 'dsh-dr-menu', role: 'menu', 'aria-label': t('format') }, [
         ['md', t('menuFormatMd')],
         ['docx', t('menuFormatDocx')],
@@ -2459,11 +2477,10 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         onClick: () => { setFormat(value); setMenu(''); void exportIt(value) },
       }, label))) : null
 
+      // Regenerating now lives in the always-visible build button, so the
+      // more menu only carries the yesterday shortcut and disappears on days
+      // where it would be empty.
       const moreItems = []
-      moreItems.push(h('button', {
-        key: 'regen', type: 'button', role: 'menuitem', className: 'dsh-dr-menuitem',
-        disabled: actionsDisabled || !hasReport, onClick: () => { setMenu(''); void build(date) },
-      }, t('regenerate')))
       if (date === today) {
         moreItems.push(yesterdayReady
           ? h('button', {
@@ -2475,9 +2492,20 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
               disabled: actionsDisabled, onClick: () => { setMenu(''); void build(yesterday) },
             }, fill(t('buildYesterdayFor'), { date: shortDate(yesterday) })))
       }
-      const moreMenu = menu === 'more' ? h('div', { key: 'more', className: 'dsh-dr-menu', role: 'menu', 'aria-label': t('moreActions') }, moreItems) : null
+      const moreMenu = menu === 'more' && moreItems.length > 0 ? h('div', { key: 'more', className: 'dsh-dr-menu', role: 'menu', 'aria-label': t('moreActions') }, moreItems) : null
 
       const actionsEl = h('div', { key: 'actions', className: 'dsh-dr-actions' }, [
+        h('button', {
+          key: 'build', id: `${uid}-build`, type: 'button', className: 'dsh-dr-addbtn dsh-dr-buildbtn',
+          disabled: actionsDisabled || !date,
+          title: hasReport
+            ? fill(t('rebuildNowHint'), { date: shortDate(date) })
+            : fill(t('buildForHint'), { date: shortDate(date) }),
+          onClick: () => { setMenu(''); void build(date) },
+        }, [
+          h(Icon, { key: 'i', name: 'refresh', size: 13 }),
+          busy === 'build' && buildingDay === date ? t('workingBuild') : (hasReport ? t('rebuildNow') : t('buildNow')),
+        ]),
         h('div', { key: 'exp', className: 'dsh-dr-exportwrap' }, [
           h('button', {
             key: 'main', type: 'button', className: 'dsh-dr-primary dsh-dr-exportbtn',
@@ -2501,11 +2529,11 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
           title: !hasEnabledTarget ? t('noEnabledTargets') : (hasReport ? undefined : t('errNoReport')),
           onClick: () => { setMenu(''); void pushIt() },
         }, busy === 'push' ? t('workingPush') : t('push')),
-        h('button', {
+        moreItems.length > 0 ? h('button', {
           key: 'more', type: 'button', className: 'dsh-dr-iconbtn', 'aria-label': t('moreActions'), title: t('moreActions'),
           'aria-haspopup': 'menu', 'aria-expanded': menu === 'more', disabled: busy !== '',
           onClick: () => setMenu(menu === 'more' ? '' : 'more'),
-        }, h(Icon, { name: 'more', size: 17 })),
+        }, h(Icon, { name: 'more', size: 17 })) : null,
         !hasEnabledTarget && loaded ? h('div', { key: 'note', className: 'dsh-dr-actionnote' }, [
           h('span', { key: 't' }, t('noEnabledTargets')),
           h('button', { key: 'go', type: 'button', className: 'dsh-dr-linkbtn', disabled: busy !== '', onClick: () => { setPane('targets'); switchView('manage') } }, t('goAddTarget')),
