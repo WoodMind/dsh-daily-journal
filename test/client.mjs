@@ -17,7 +17,9 @@
  * tabs exist, what is disabled and why, what a confirmation asks, what the
  * toast says, and what the error banner reads when the server refuses.
  */
+import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import vm from 'node:vm'
 
 const code = readFileSync(new URL('../client.js', import.meta.url), 'utf8')
@@ -1232,6 +1234,88 @@ console.log('panel: the action row carries only the permanent actions on every d
   check('the non-today empty action row still offers 生成日报', actionLabels(rows).includes('生成日报') && !yesterdayShortcutInRow(rows), rowShape(rows))
 }
 
+console.log('panel: the no-enabled-target note is its own block below the action row')
+{
+  /**
+   * The host elements among a node's immediate children, with function
+   * components resolved (flatten() returns every descendant, which cannot show
+   * whether a note is a direct child of the overview card).
+   */
+  const directHostChildren = (node) => {
+    const out = []
+    const walk = (item) => {
+      if (item === null || item === undefined || typeof item === 'boolean') return
+      if (Array.isArray(item)) { for (const child of item) walk(child); return }
+      if (typeof item !== 'object') return
+      if (typeof item.type === 'function') { walk(item.type(item.props)); return }
+      out.push(item)
+    }
+    walk(node?.children)
+    return out
+  }
+  const noTargets = [{ id: 't-bbb', kind: 'wecom', label: 'qyapi.weixin.qq.com', enabled: false, url: '…/send' }]
+  const actionsRow = (rows) => rows.find((n) => classesOf(n).includes('dsh-dr-actions'))
+  const overviewCard = (rows) => rows.find((n) => classesOf(n).includes('dsh-dr-overview'))
+  const actionLabels = (rows) => directHostChildren(actionsRow(rows)).map(textOf)
+  const buttonOf = (rows, label) => buttonsOf(rows).find((n) => labelOf(n) === label)
+  const byClass = (rows, cls) => buttonsOf(rows).find((n) => classesOf(n).includes(cls))
+
+  baseline()
+  let rows = await renderTab()
+  check('an enabled push target renders no action note', rowsByClass(rows, 'dsh-dr-actionnote').length === 0)
+  check('the four controls are still the action row children when a target is enabled', actionLabels(rows).join(' / ') === '重新生成 / 导出 / 同步日历 / 推送', actionLabels(rows).join(' / '))
+
+  baseline()
+  server.targets = noTargets
+  rows = await renderTab()
+  let notes = rowsByClass(rows, 'dsh-dr-actionnote')
+  const note = notes[0]
+  const actions = actionsRow(rows)
+  const overview = overviewCard(rows)
+  const kids = directHostChildren(overview)
+  const actionsAt = kids.indexOf(actions)
+  const noteAt = kids.indexOf(note)
+  const summaryAt = kids.findIndex((n) => classesOf(n).includes('dsh-dr-summarysection'))
+  check('one action note appears when every push target is disabled', notes.length === 1, `count=${notes.length}`)
+  check('the note is not a child of the action row', note !== undefined && actions !== undefined && !flatten(actions).includes(note) && !directHostChildren(actions).includes(note))
+  check('the note is a direct child of the overview card, immediately after the action row and before the summary', actionsAt >= 0 && noteAt === actionsAt + 1 && summaryAt > noteAt, kids.map((n) => classesOf(n).join('.')).join(' | '))
+  check('the note keeps its message and the settings shortcut', note !== undefined && hasText(flatten(note), '未配置启用的推送地址') && findButton(flatten(note), '去设置添加') !== undefined, textsOf(flatten(note ?? {})).join(' / '))
+  check('the push button stays disabled with a reason without any enabled target', buttonOf(rows, '推送')?.props?.disabled === true && buttonOf(rows, '推送')?.props?.title === '未配置启用的推送地址', buttonOf(rows, '推送')?.props?.title)
+  check('the four action row children stay in order on a past day with a report', actionLabels(rows).join(' / ') === '重新生成 / 导出 / 同步日历 / 推送', actionLabels(rows).join(' / '))
+  check('the past-day action states are unchanged without an enabled target', buttonOf(rows, '重新生成')?.props?.disabled === false && byClass(rows, 'dsh-dr-exportbtn')?.props?.disabled === false && iconButton(rows, '格式')?.props?.disabled === false && buttonOf(rows, '同步日历')?.props?.disabled === false, ['重新生成', '导出', '格式', '同步日历'].map((name) => `${name}:${name === '格式' ? iconButton(rows, '格式')?.props?.disabled : buttonOf(rows, name)?.props?.disabled}`).join(' / '))
+
+  const mainExport = byClass(rows, 'dsh-dr-exportbtn')
+  mainExport?.props?.onClick()
+  await sleep(60)
+  rows = await rerender()
+  const exported = posts.filter((p) => p.path === 'export').pop()
+  check('the export split button still exports Markdown without an enabled target', exported?.body?.format === 'md' && exported?.body?.date === YESTERDAY && exported?.body?.sessionId === 'session-123', JSON.stringify(exported?.body ?? null))
+  iconButton(rows, '格式')?.props?.onClick()
+  await sleep(10)
+  rows = await rerender()
+  const menu = rows.find((n) => n.props?.role === 'menu' && n.props?.['aria-label'] === '格式')
+  const menuItems = rows.filter((n) => n.props?.role === 'menuitemradio')
+  check('the export format menu still opens with Markdown and Word without an enabled target', menu !== undefined && menuItems.length === 2 && menuItems.map(labelOf).join(' / ') === 'Markdown / Word', menuItems.map(labelOf).join(' / '))
+  check('the note stays outside the action row while the export menu is open', rowsByClass(rows, 'dsh-dr-actionnote').length === 1 && !flatten(actionsRow(rows)).includes(rowsByClass(rows, 'dsh-dr-actionnote')[0]))
+
+  baseline()
+  server.targets = noTargets
+  server.reports = [{ date: TODAY, status: 'ready', updatedAt: Date.now(), stats: { sessions: 2, filesChanged: 3 } }]
+  rows = await renderTab()
+  check('today with a report keeps the same four children and regenerate label', selectNamed(rows, '选择日期')?.props.value === TODAY && actionLabels(rows).join(' / ') === '重新生成 / 导出 / 同步日历 / 推送', actionLabels(rows).join(' / '))
+  check('today with a report keeps its states and still shows the note as a sibling', buttonOf(rows, '重新生成')?.props?.disabled === false && byClass(rows, 'dsh-dr-exportbtn')?.props?.disabled === false && buttonOf(rows, '同步日历')?.props?.disabled === false && buttonOf(rows, '推送')?.props?.disabled === true && rowsByClass(rows, 'dsh-dr-actionnote').length === 1 && !flatten(actionsRow(rows)).includes(rowsByClass(rows, 'dsh-dr-actionnote')[0]))
+
+  baseline()
+  server.targets = noTargets
+  server.reports = []
+  rows = await renderTab()
+  check('an empty today keeps the four children with 生成日报 and the note below them', selectNamed(rows, '选择日期')?.props.value === TODAY && actionLabels(rows).join(' / ') === '生成日报 / 导出 / 同步日历 / 推送' && rowsByClass(rows, 'dsh-dr-actionnote').length === 1 && !flatten(actionsRow(rows)).includes(rowsByClass(rows, 'dsh-dr-actionnote')[0]), actionLabels(rows).join(' / '))
+  check('an empty today keeps generate enabled and disables export, calendar and push', buttonOf(rows, '生成日报')?.props?.disabled === false && byClass(rows, 'dsh-dr-exportbtn')?.props?.disabled === true && iconButton(rows, '格式')?.props?.disabled === true && buttonOf(rows, '同步日历')?.props?.disabled === true && buttonOf(rows, '推送')?.props?.disabled === true)
+  server.targets = []
+  rows = await renderTab()
+  check('an empty target list also shows the note outside the action row', rowsByClass(rows, 'dsh-dr-actionnote').length === 1 && actionLabels(rows).length === 4 && !flatten(actionsRow(rows)).includes(rowsByClass(rows, 'dsh-dr-actionnote')[0]), actionLabels(rows).join(' / '))
+}
+
 console.log('panel: a slow action disables the controls and labels its progress')
 {
   baseline()
@@ -1787,6 +1871,17 @@ console.log('panel: the stylesheet covers the states inline styles cannot expres
   check('a ≤350 container fallback exists', narrow350.length > 0)
   check('≤350 removes the action row column gap', actions350.includes('column-gap: 0'), actions350.join('; '))
   check('≤350 tightens the action padding to 0 6px', declarationsOf(narrow350, '.dsh-dr-action').includes('padding: 0 6px'), declarationsOf(narrow350, '.dsh-dr-action').join('; '))
+
+  // 0.3.4: the no-enabled-target note is its own row below the actions. It
+  // must not carry the old `flex: 1 0 100%` item, which turned it into a fifth
+  // flex item and pushed the four controls out of the nowrap action row.
+  const baseNote = declarationsOf(cssBase, '.dsh-dr-actionnote')
+  const note420 = declarationsOf(narrow420, '.dsh-dr-actionnote')
+  check('the action note has no flex item sizing that could re-enter the action row', !baseNote.some((d) => d.startsWith('flex:') || d.startsWith('flex-basis:')) && !baseNote.includes('flex: 1 0 100%'), baseNote.join('; '))
+  check('the action note is a standalone wrapping flex row', baseNote.includes('display: flex') && baseNote.includes('flex-wrap: wrap') && baseNote.includes('align-items: center'), baseNote.join('; '))
+  check('the action note defaults to right alignment and follows the button row', baseNote.includes('justify-content: flex-end') && baseNote.includes('gap: 2px 6px') && baseNote.includes('margin-top: 2px'), baseNote.join('; '))
+  check('the action note keeps the smaller secondary type scale', baseNote.includes('font-size: 11.5px') && baseNote.includes('line-height: 1.5') && baseNote.some((d) => d.startsWith('color: var(--drj-secondary')), baseNote.join('; '))
+  check('the ≤420 note aligns to flex-start with the button row and never centres', note420.includes('justify-content: flex-start') && !note420.includes('justify-content: center'), note420.join('; '))
 }
 
 console.log('panel: the view switch and labels are translated in English')
@@ -1870,4 +1965,16 @@ if (failures.length > 0) {
   process.exitCode = 1
 } else {
   console.log('all client assertions passed')
+}
+
+// `npm test` also drives the real preview in headless Chrome for the layout
+// contract that the React sandbox above cannot measure (0.3.4: the action row
+// and the no-enabled-target note). Kept in its own file so it can be run alone:
+//   node test/layout.mjs
+if (failures.length === 0) {
+  const layout = spawnSync(process.execPath, [fileURLToPath(new URL('./layout.mjs', import.meta.url))], { stdio: 'inherit' })
+  if (layout.error !== undefined || layout.status !== 0) {
+    console.log(`layout regression failed (${layout.error?.message ?? `exit ${layout.status ?? layout.signal}`})`)
+    process.exitCode = 1
+  }
 }

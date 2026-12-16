@@ -216,6 +216,21 @@ const fakeData = {
   fakeData.get.report.updatedAt = new Date().toISOString()
   fakeData.entries.entries.forEach((e) => { e.date = yday })
   window.__fakeDates = { today, yday, dby }
+
+  // Switches for the 0.3.4 action-row regression (see layout.js):
+  //   targets=off     every push target is disabled, so the no-enabled-target
+  //                   note has to appear (the default has one enabled target)
+  //   targets=empty   no push targets at all
+  //   report=today    today also has a ready report
+  const scenario = new URLSearchParams(location.search)
+  if (scenario.get('targets') === 'off') {
+    fakeData.targets = { ok: true, targets: fakeData.targets.targets.map((t) => ({ ...t, enabled: false })) }
+  } else if (scenario.get('targets') === 'empty') {
+    fakeData.targets = { ok: true, targets: [] }
+  }
+  if (scenario.get('report') === 'today') {
+    fakeData.list = { ok: true, reports: [{ date: today, status: 'ready', stats: demoStats }, ...fakeData.list.reports] }
+  }
 }
 
 let failOnce = new URLSearchParams(location.search).get('fail') === '1'
@@ -520,5 +535,7 @@ if (params.get('audit') === '1') {
   }, 900)
 }
 </script>
+<!-- Real-browser geometry checks for the action row: index.html?audit=layout -->
+<script src="layout.js"></script>
 </body>
 </html>

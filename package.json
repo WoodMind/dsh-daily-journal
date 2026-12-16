@@ -1,6 +1,6 @@
 {
   "name": "dsh-daily-journal",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "Daily report for DeepSeek Harness: collects the day's sessions, file changes, git commits and todos into a readable report, with a right-sidebar tab, exports and webhook push.",
   "type": "module",
   "main": "index.js",

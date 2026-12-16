@@ -1474,7 +1474,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
 .dsh-dr-action:hover:not(:disabled) { background: var(--drj-tile); }
 .dsh-dr-action:disabled { opacity: .4; cursor: default; }
 .dsh-dr-actionmain { font-weight: 600; }
-.dsh-dr-actionnote { flex: 1 0 100%; display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 2px 4px; margin-top: 2px; font-size: 11.5px; color: var(--drj-secondary, var(--drj-second)); }
+.dsh-dr-actionnote { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 2px 6px; margin-top: 2px; font-size: 11.5px; line-height: 1.5; color: var(--drj-secondary, var(--drj-second)); }
 .dsh-dr-menu {
   position: absolute; right: 0; top: calc(100% + 4px); z-index: 30; min-width: 148px; padding: 5px;
   border-radius: 12px; background: var(--drj-card); border: 1px solid var(--drj-border);
@@ -1725,6 +1725,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
 }
 @container (max-width: 420px) {
   .dsh-dr-actions { flex-wrap: wrap; justify-content: flex-start; column-gap: 2px; row-gap: 2px; }
+  .dsh-dr-actionnote { justify-content: flex-start; }
   .dsh-dr-buildbtn { padding: 0 9px; }
   .dsh-dr-action { padding: 0 7px; }
 }
@@ -2516,11 +2517,16 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
           title: !hasEnabledTarget ? t('noEnabledTargets') : (hasReport ? undefined : t('errNoReport')),
           onClick: () => { setMenu(''); void pushIt() },
         }, busy === 'push' ? t('workingPush') : t('push')),
-        !hasEnabledTarget && loaded ? h('div', { key: 'note', className: 'dsh-dr-actionnote' }, [
-          h('span', { key: 't' }, t('noEnabledTargets')),
-          h('button', { key: 'go', type: 'button', className: 'dsh-dr-linkbtn', disabled: busy !== '', onClick: () => { setPane('targets'); switchView('manage') } }, t('goAddTarget')),
-        ]) : null,
       ])
+
+      // The "no enabled push target" hint is a block of its own *below* the
+      // action row, not a child of it: as a flex item with flex-basis 100% it
+      // became a fifth item that shoved the buttons off the left edge of the
+      // nowrap row. It keeps the same content and the same condition.
+      const actionNote = !hasEnabledTarget && loaded ? h('div', { key: 'note', className: 'dsh-dr-actionnote' }, [
+        h('span', { key: 't' }, t('noEnabledTargets')),
+        h('button', { key: 'go', type: 'button', className: 'dsh-dr-linkbtn', disabled: busy !== '', onClick: () => { setPane('targets'); switchView('manage') } }, t('goAddTarget')),
+      ]) : null
 
       const summaryEl = hasReport
         ? (summaryRows.length === 0
@@ -2588,6 +2594,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         ]),
         statsEl,
         actionsEl,
+        actionNote,
         summaryEl,
         overviewMeta,
       ])
