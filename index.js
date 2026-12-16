@@ -118,9 +118,9 @@ export async function apply(ctx, config) {
 
   /**
    * The configured directories as the renderer wants them: the path plus the
-   * category chosen for it (an empty category means "decide from the path").
+   * categories chosen for it (an empty list means "decide from the path").
    */
-  const categoryRules = () => [...store.repos.entries()].map(([, record]) => ({ path: record.path, category: record.category ?? '' }))
+  const categoryRules = () => [...store.repos.entries()].map(([, record]) => ({ path: record.path, categories: record.categories ?? [] }))
 
   /** Build (and store) one day's report. */
   async function build(date, options = {}) {
@@ -293,7 +293,7 @@ export async function apply(ctx, config) {
     // Which life area a directory belongs to decides where every item from it
     // is listed, so a change re-renders the stored snapshots it appears in.
     // Re-rendering is pure string work — no collection, no calendar write.
-    if ((previous?.category ?? '') !== (record.category ?? '')) {
+    if (JSON.stringify(previous?.categories ?? []) !== JSON.stringify(record.categories ?? [])) {
       for (const [date] of [...store.table.entries()].sort((a, b) => (a[0] < b[0] ? -1 : 1))) await reweave(date)
     }
     return { ...record, display: repoLabel(record) }
@@ -577,10 +577,15 @@ export async function apply(ctx, config) {
                 type: 'string',
                 description: 'For "remove-entry": the id of the line to delete.',
               },
+              categories: {
+                type: 'array',
+                items: { type: 'string', enum: ['work', 'study', 'research'] },
+                description: 'For "add-repo": the life areas the directory belongs to (work, study, research). A directory may be in several at once; an empty list goes back to guessing from the path.',
+              },
               category: {
                 type: 'string',
-                enum: ['work', 'study', 'research', 'auto'],
-                description: 'For "add-repo" and "add-entry": which life area the item belongs to (work, study, research). "auto" puts a repo back on guessing from its path.',
+                enum: ['work', 'study', 'research'],
+                description: 'For "add-entry": which life area the hand-written line belongs to. Defaults to "work".',
               },
             },
             output: {
@@ -645,7 +650,7 @@ export async function apply(ctx, config) {
                         path: { type: 'string' },
                         label: { type: 'string' },
                         display: { type: 'string' },
-                        category: { type: 'string' },
+                        categories: { type: 'array', items: { type: 'string' } },
                         enabled: { type: 'boolean' },
                         createdAt: { type: 'number' },
                         updatedAt: { type: 'number' },
@@ -729,21 +734,22 @@ export async function apply(ctx, config) {
                     message:
                       rows.length === 0
                         ? '还没有配置 git 目录。用 add-repo 指定一个目录。'
-                        : rows.map((row) => `${row.enabled ? '' : '(停用) '}${row.display}${row.category ? ` · ${row.category}` : ''} · ${row.path}`).join('\n'),
+                        : rows.map((row) => `${row.enabled ? '' : '(停用) '}${row.display}${row.categories?.length > 0 ? ` · ${row.categories.join('+')}` : ''} · ${row.path}`).join('\n'),
                   }
                 }
                 if (action === 'add-repo') {
                   // A path already on the list is edited rather than duplicated:
-                  // calling add-repo with a category is how an existing
+                  // calling add-repo with categories is how an existing
                   // directory moves from one life area to another.
                   const wanted = expandPath(args.path)
                   const existing = listRepos().find((repo) => repo.path === wanted)
-                  const saved = await saveRepo({ id: existing?.id, path: args.path, category: args.category })
+                  const chosen = args.categories ?? (args.category === undefined ? undefined : [args.category])
+                  const saved = await saveRepo({ id: existing?.id, path: args.path, categories: chosen })
                   return {
                     ok: true,
                     action,
                     repos: listRepos(),
-                    message: `${existing === undefined ? '已添加 git 目录' : '已更新 git 目录'}:${saved.display}${saved.category ? ` · ${saved.category}` : ''}`,
+                    message: `${existing === undefined ? '已添加 git 目录' : '已更新 git 目录'}:${saved.display}${saved.categories?.length > 0 ? ` · ${saved.categories.join('+')}` : ''}`,
                   }
                 }
                 if (action === 'remove-repo') {
@@ -1068,7 +1074,7 @@ export async function apply(ctx, config) {
                   path: body.path,
                   label: body.label,
                   enabled: body.enabled,
-                  category: body.category,
+                  categories: body.categories ?? body.category,
                 })
                 sendJson(res, 200, { ok: true, repo: saved, repos: listRepos() })
                 return

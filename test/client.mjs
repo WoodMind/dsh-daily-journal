@@ -64,9 +64,14 @@ const YESTERDAY = (() => {
 const shortDateOf = (date) => date.slice(5)
 
 const routes = []
+/** Every POST the panel makes, so a test can say what was sent. */
+const posts = []
 /** What the fake server answers with; the tests change it per case. */
 const server = {
   reports: [{ date: YESTERDAY, status: 'ready', updatedAt: Date.now(), stats: { sessions: 4, filesChanged: 12 } }],
+  repos: [
+    { id: 'r-aaa', path: '/Users/liyu/Desktop/插件', label: '插件', display: '~/Desktop/插件', enabled: true, categories: ['research'] },
+  ],
   /** Set to an error message to make the next mutating call fail. */
   failWith: '',
   /** Set to make the day report missing. */
@@ -101,8 +106,19 @@ const sandbox = {
     const u = String(url)
     routes.push(u.slice(u.indexOf('daily-report/api/')))
     if (init?.method === 'POST') {
+      const payload = typeof init.body === 'string' ? JSON.parse(init.body) : undefined
+      const path = u.slice(u.indexOf('daily-report/api/'))
+      posts.push({ path, body: payload })
       if (server.failWith.length > 0) {
         return { ok: false, status: 500, text: async () => JSON.stringify({ ok: false, error: server.failWith }) }
+      }
+      // Saving a directory keeps its new life areas, the way the real host
+      // would, so the reload the panel does afterwards sees them.
+      if (path.endsWith('/repos') && payload?.categories !== undefined) {
+        const target = server.repos.find((row) => row.id === payload.id || row.path === payload.path)
+        if (target !== undefined) {
+          target.categories = Array.isArray(payload.categories) ? payload.categories.slice() : []
+        }
       }
       return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, file: '/tmp/report.md', calendar: { ok: true }, results: [] }) }
     }
@@ -113,9 +129,7 @@ const sandbox = {
         { id: 't-bbb', kind: 'wecom', label: 'qyapi.weixin.qq.com', enabled: false, url: '…/send' },
       ] }
     } else if (u.includes('/repos')) {
-      body = { ok: true, repos: [
-        { id: 'r-aaa', path: '/Users/liyu/Desktop/插件', label: '插件', display: '~/Desktop/插件', enabled: true },
-      ] }
+      body = { ok: true, repos: server.repos }
     } else if (u.includes('/entries')) {
       body = { ok: true, entries: [
         { id: 'e-aaa', date: '2026-11-30', kind: 'done', text: '把面板重写了一遍' },
@@ -344,6 +358,43 @@ console.log('panel: a first load that fails does not sit on 「加载中」 fore
   server.listFails = false
   rows = await renderTab()
   check('the next load recovers', rows.filter((n) => n.text).some((n) => n.text.includes('今日完成')))
+}
+
+console.log('panel: a directory can belong to several life areas at once')
+{
+  const rows = await renderTab()
+  findToggle(rows, 'Git 目录')?.props.onClick()
+  await new Promise((r) => setTimeout(r, 10))
+  let paneRows = await rerender()
+  const chips = buttonsOf(paneRows).filter((n) => ['工作', '学习', '个人研究'].includes(labelOf(n)))
+  check('one directory shows three life-area chips', chips.length === 3, `count=${chips.length}`)
+  const workChip = chips.find((n) => labelOf(n) === '工作')
+  const researchChip = chips.find((n) => labelOf(n) === '个人研究')
+  check('a chip that is off says so', workChip?.props?.['aria-pressed'] === false, `pressed=${workChip?.props?.['aria-pressed']}`)
+  check('a chip that is on says so', researchChip?.props?.['aria-pressed'] === true, `pressed=${researchChip?.props?.['aria-pressed']}`)
+  posts.length = 0
+  workChip?.props?.onClick()
+  await new Promise((r) => setTimeout(r, 80))
+  const saved = posts.filter((entry) => entry.path.endsWith('/repos')).pop()
+  check(
+    'clicking a chip saves the whole list, keeping the other area',
+    JSON.stringify(saved?.body?.categories) === JSON.stringify(['research', 'work']),
+    JSON.stringify(saved?.body ?? null),
+  )
+  paneRows = await rerender()
+  const pressed = buttonsOf(paneRows).filter((n) => n.props?.['aria-pressed'] === true).map((n) => labelOf(n))
+  check('both chips are on after the save', pressed.includes('工作') && pressed.includes('个人研究'), pressed.join(' / '))
+  // Clicking an area again takes it out; the other stays on.
+  posts.length = 0
+  buttonsOf(paneRows).filter((n) => labelOf(n) === '工作' && n.props?.['aria-pressed'] === true)[0]?.props?.onClick()
+  await new Promise((r) => setTimeout(r, 80))
+  const removed = posts.filter((entry) => entry.path.endsWith('/repos')).pop()
+  check(
+    'clicking an on chip removes only that area',
+    JSON.stringify(removed?.body?.categories) === JSON.stringify(['research']),
+    JSON.stringify(removed?.body ?? null),
+  )
+  server.repos[0].categories = ['research']
 }
 
 console.log('panel: the management panes give the input its own row')

@@ -264,28 +264,36 @@ console.log('repos ->', repoRows.map((row) => `${row.display}=${row.path}`).join
 console.log('remove-repo ->', (await runTool({ action: 'remove-repo', target: repoRows[1].id })).message)
 console.log('GET repos ->', (await get('repos')).status)
 
-// A directory carries a life area: guessed when nothing is set, and changed
-// again by naming the same path (or over HTTP with its id).
-const repoSaved = (await runTool({ action: 'add-repo', path: PLUGIN_DIR, category: 'study' })).repos?.find((row) => row.path === PLUGIN_DIR)
-console.log('add-repo category ->', repoSaved?.category)
-if (repoSaved?.category !== 'study') {
-  console.log('FAIL: add-repo should store the category it was given')
+// A directory carries its life areas as a list: a directory can be in several
+// at once (a side project is study AND personal research), and an empty list
+// means "guess from the path".
+const sameList = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+const repoSaved = (await runTool({ action: 'add-repo', path: PLUGIN_DIR, categories: ['study'] })).repos?.find((row) => row.path === PLUGIN_DIR)
+console.log('add-repo categories ->', JSON.stringify(repoSaved?.categories))
+if (!sameList(repoSaved?.categories, ['study'])) {
+  console.log('FAIL: add-repo should store the categories it was given')
   process.exitCode = 1
 }
-const categoryReply = await post('repos', { id: repoSaved.id, path: repoSaved.path, category: 'work' })
-console.log('POST repos category ->', categoryReply.status, JSON.parse(categoryReply.body)?.repo?.category)
-if (JSON.parse(categoryReply.body)?.repo?.category !== 'work') {
-  console.log('FAIL: POST repos should change the category')
+const categoryReply = await post('repos', { id: repoSaved.id, path: repoSaved.path, categories: ['study', 'work'] })
+console.log('POST repos categories ->', categoryReply.status, JSON.stringify(JSON.parse(categoryReply.body)?.repo?.categories))
+if (!sameList(JSON.parse(categoryReply.body)?.repo?.categories, ['work', 'study'])) {
+  console.log('FAIL: POST repos should keep both categories, in report order')
   process.exitCode = 1
 }
-const badCategoryReply = await post('repos', { id: repoSaved.id, path: repoSaved.path, category: 'life' })
+const overlapRows = JSON.parse((await get('repos')).body)?.repos?.find((row) => row.id === repoSaved.id)
+console.log('GET repos categories ->', JSON.stringify(overlapRows?.categories))
+if (!sameList(overlapRows?.categories, ['work', 'study'])) {
+  console.log('FAIL: both life areas should still be on the stored directory')
+  process.exitCode = 1
+}
+const badCategoryReply = await post('repos', { id: repoSaved.id, path: repoSaved.path, categories: ['life'] })
 console.log('POST repos bad category ->', badCategoryReply.status, badCategoryReply.body.slice(0, 120))
 if (badCategoryReply.status !== 500) {
   console.log('FAIL: an unknown category should be refused')
   process.exitCode = 1
 }
-await post('repos', { id: repoSaved.id, path: repoSaved.path, category: 'auto' })
-console.log('repos category back to auto ->', (await runTool({ action: 'repos' })).repos?.find((row) => row.id === repoSaved.id)?.category === '')
+await post('repos', { id: repoSaved.id, path: repoSaved.path, categories: [] })
+console.log('repos categories back to auto ->', sameList((await runTool({ action: 'repos' })).repos?.find((row) => row.id === repoSaved.id)?.categories, []))
 
 // ------------------------------------------------------------------ config ---
 console.log('--- config ---')

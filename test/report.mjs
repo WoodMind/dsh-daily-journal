@@ -8,7 +8,7 @@
  * old detail sections that must stay gone.
  */
 import { categoryGroups, renderMarkdown } from '../lib/render.js'
-import { CATEGORIES, categoryOf, guessCategory, normaliseCategory } from '../lib/categories.js'
+import { CATEGORIES, categoriesOf, guessCategory, normaliseCategories, normaliseCategory } from '../lib/categories.js'
 
 let failures = 0
 function ok(label, condition) {
@@ -47,31 +47,51 @@ try {
 }
 ok('normaliseCategory rejects an unknown name', badCategory.includes('unknown category "life"'))
 
+// A directory may be in several areas at once, and the order is always the
+// report's order (work, study, research) whatever order the caller gave.
+check('normaliseCategories keeps several areas in report order', normaliseCategories(['research', 'work']), ['work', 'research'])
+check('normaliseCategories drops repeats', normaliseCategories(['work', 'work', 'study']), ['work', 'study'])
+check('normaliseCategories reads a comma-separated string', normaliseCategories('study, work'), ['work', 'study'])
+check('normaliseCategories on nothing is empty (auto)', normaliseCategories([]), [])
+check('normaliseCategories on "auto" is empty (auto)', normaliseCategories('auto'), [])
+let badCategories = ''
+try {
+  normaliseCategories(['work', 'life'])
+} catch (error) {
+  badCategories = error.message
+}
+ok('normaliseCategories rejects an unknown name', badCategories.includes('unknown category "life"'))
+
 // ------------------------------------------------------------- overrides ---
 const repos = [
-  { path: '/Users/liyu/person/react19Vite8', category: 'work' },
-  { path: '/Users/liyu/person/react19Vite8/sub', category: 'study' },
-  { path: '/Users/liyu/study', category: '' },
+  { path: '/Users/liyu/person/react19Vite8', categories: ['work'] },
+  { path: '/Users/liyu/person/react19Vite8/sub', categories: ['study', 'work'] },
+  { path: '/Users/liyu/study', categories: [] },
 ]
 check(
   'a configured directory overrides the path guess',
-  categoryOf('/Users/liyu/person/react19Vite8/app', repos),
-  'work',
+  categoriesOf('/Users/liyu/person/react19Vite8/app', repos),
+  ['work'],
 )
 check(
-  'the longest matching directory wins',
-  categoryOf('/Users/liyu/person/react19Vite8/sub/x', repos),
-  'study',
+  'the longest matching directory wins and may list several areas',
+  categoriesOf('/Users/liyu/person/react19Vite8/sub/x', repos),
+  ['work', 'study'],
 )
 check(
   'an empty override falls back to the guess',
-  categoryOf('/Users/liyu/study/course', repos),
-  'study',
+  categoriesOf('/Users/liyu/study/course', repos),
+  ['study'],
 )
 check(
   'the match ignores the case of the path',
-  categoryOf('/Users/liyu/person/react19vite8/app', repos),
-  'work',
+  categoriesOf('/Users/liyu/person/react19vite8/app', repos),
+  ['work'],
+)
+check(
+  'a path nobody configured is guessed',
+  categoriesOf('/Users/liyu/Desktop/插件/dsh-daily-journal', repos),
+  ['research'],
 )
 
 // ------------------------------------------------------------ the snapshot ---
@@ -166,7 +186,7 @@ ok('an empty category does not drop the others', onlyWork.includes('## 工作'))
 // A repo category from the store overrides the path guess.
 const moved = renderMarkdown(snapshot, {
   entries: { done: [], doing: [], note: [] },
-  repos: [{ path: '/Users/liyu/person/react19Vite8', category: 'work' }],
+  repos: [{ path: '/Users/liyu/person/react19Vite8', categories: ['work'] }],
 })
 ok('an override moves the commit into work', moved.includes('- 提交 `bbb2222` 拆分超长页面'))
 ok(
@@ -177,6 +197,33 @@ ok(
   'the work line now counts both sessions',
   moved.includes('- **工作**：2 个会话 · 2 次提交 · 进行中 1 项。'),
 )
+
+// A directory may be in several areas at once: its session, its commit and its
+// open todo are listed under each of them. The areas may add up to more than
+// the day's totals — that is the price of crossing, not a bug.
+const sharedRepos = [{ path: '/Users/liyu/person/react19Vite8', categories: ['work', 'study'] }]
+const shared = categoryGroups(snapshot, {}, sharedRepos)
+check(
+  'an overlapping directory lists its session under both areas',
+  [shared.get('work').sessions.length, shared.get('study').sessions.length],
+  [2, 1],
+)
+check(
+  'its commit is listed under both areas as well',
+  [shared.get('work').commits.length, shared.get('study').commits.length],
+  [2, 1],
+)
+check(
+  'its open todo is listed under both areas too',
+  [shared.get('work').todosOpen.length, shared.get('study').todosOpen.length],
+  [1, 1],
+)
+ok('the third area has nothing left and stays quiet', shared.get('research').sessions.length === 0)
+const sharedReport = renderMarkdown(snapshot, { entries: {}, repos: sharedRepos })
+ok('both overlapping areas get a section', sharedReport.includes('## 工作') && sharedReport.includes('## 学习'))
+ok('an area with nothing in it is not a section', !sharedReport.includes('## 个人研究'))
+ok('the summary counts the shared session twice', sharedReport.includes('- **工作**：2 个会话 · 2 次提交 · 进行中 1 项。'))
+ok('the other area says what it holds too', sharedReport.includes('- **学习**：1 个会话 · 1 次提交 · 完成 1 项 · 进行中 1 项。'))
 
 // Long categories get an overflow line instead of a silent cut.
 const many = Array.from({ length: 25 }, (_, index) => ({

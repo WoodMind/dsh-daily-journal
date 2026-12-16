@@ -54,7 +54,7 @@ window.__ModuleLoader__.load({
       deliver: '投递',
       repos: 'Git 目录',
       reposEmpty: '还没有配置 git 目录。',
-      reposHint: '填一个仓库目录,日报会读它的提交记录。支持 ~。',
+      reposHint: '填一个仓库目录,日报会读它的提交记录。目录下面的标签可以多选:点一下加进这一类,再点一下去掉;都不选就按路径自动判断。支持 ~。',
       pathPlaceholder: '/Users/you/code/project',
       addRepo: '添加目录',
       check: '检查',
@@ -66,11 +66,11 @@ window.__ModuleLoader__.load({
       kindDone: '完成',
       kindDoing: '进行中',
       kindNote: '备注',
-      categoryAuto: '自动',
       categoryWork: '工作',
       categoryStudy: '学习',
       categoryResearch: '个人研究',
       categoryPick: '类别',
+      categoryHint: '一个目录可以同时属于几类,它在日报里会出现几次。',
       calendar: '写入日历并导出 .ics',
       exportIcs: '同步日历',
       icsTo: '日历已写入,文件在',
@@ -158,7 +158,7 @@ window.__ModuleLoader__.load({
       deliver: 'Deliver',
       repos: 'Git directories',
       reposEmpty: 'No git directory yet.',
-      reposHint: 'Add a repository directory; the report reads its commits. "~" is allowed.',
+      reposHint: 'Add a repository directory; the report reads its commits. Pick as many tags as you like under a directory — click again to remove one. With none picked, the path decides. "~" is allowed.',
       pathPlaceholder: '/Users/you/code/project',
       addRepo: 'Add directory',
       check: 'Check',
@@ -170,11 +170,11 @@ window.__ModuleLoader__.load({
       kindDone: 'Done',
       kindDoing: 'Doing',
       kindNote: 'Note',
-      categoryAuto: 'Auto',
       categoryWork: 'Work',
       categoryStudy: 'Study',
       categoryResearch: 'Research',
       categoryPick: 'Category',
+      categoryHint: 'A directory may belong to several areas at once; its items then show up under each of them.',
       calendar: 'Write to Calendar and export .ics',
       exportIcs: 'To Calendar',
       icsTo: 'Calendar updated, file at',
@@ -901,17 +901,25 @@ window.__ModuleLoader__.load({
         padding: '0 5px',
         cursor: 'pointer',
       },
-      // A category control that lives inside one row of a list instead of a
-      // toolbar: one step smaller, same colours.
-      categorySelect: {
-        flex: '0 0 auto',
-        height: '22px',
-        padding: '0 4px',
-        borderRadius: RADIUS.sm,
-        border: '1px solid var(--dsw-alias-border-l1)',
+      // The life-area pills under one directory. They wrap instead of
+      // scrolling: three short words always fit a 380px sidebar on one line.
+      chips: {
+        display: 'flex',
+        flexWrap: 'wrap',
+        gap: '4px',
+        marginTop: '4px',
+      },
+      chip: {
+        display: 'inline-flex',
+        alignItems: 'center',
+        height: '21px',
+        padding: '0 8px',
+        borderRadius: RADIUS.pill,
+        border: '1px solid var(--dsw-alias-border-l2)',
         background: 'var(--dsw-alias-bg-base)',
-        color: 'var(--dsw-alias-label-secondary)',
+        color: 'var(--dsw-alias-label-tertiary)',
         fontSize: 'var(--dsw-font-xxxs-11)',
+        lineHeight: 1,
         cursor: 'pointer',
       },
       // The day picker is the one control every action below depends on, and
@@ -1399,17 +1407,14 @@ window.__ModuleLoader__.load({
      * entries so the three panels cannot drift apart visually.
      */
     function ItemRow(props) {
-      const children = [
-        h(
-          'div',
-          { key: 'main', style: styles.itemMain },
-          h('div', { key: 'title', style: styles.itemTitle, title: props.title }, props.title),
-          props.meta === undefined || props.meta.length === 0
-            ? null
-            : h('div', { key: 'meta', style: styles.itemMeta, title: props.meta }, props.meta),
-        ),
+      const main = [
+        h('div', { key: 'title', style: styles.itemTitle, title: props.title }, props.title),
+        props.meta === undefined || props.meta.length === 0
+          ? null
+          : h('div', { key: 'meta', style: styles.itemMeta, title: props.meta }, props.meta),
       ]
-      if (props.extra !== undefined && props.extra !== null) children.push(props.extra)
+      if (props.chips !== undefined && props.chips !== null) main.push(props.chips)
+      const children = [h('div', { key: 'main', style: styles.itemMain }, main)]
       if (props.badge !== undefined && String(props.badge).length > 0) {
         const tone = props.badgeOk === true ? styles.badgeOk : props.badgeOk === false ? styles.badgeBad : undefined
         children.push(h('span', { key: 'badge', style: { ...styles.badge, ...(tone ?? {}) } }, String(props.badge)))
@@ -1424,6 +1429,50 @@ window.__ModuleLoader__.load({
         )
       }
       return h('div', { key: props.key, className: CLASS.item, style: styles.item }, children)
+    }
+
+    /** Each life area wears the same colour in the report and on its chips. */
+    const CATEGORY_TONES = { work: TONE.sky, study: TONE.amber, research: TONE.violet }
+
+    /**
+     * Three toggleable pills for one directory's life areas.
+     *
+     * None lit means "guess from the path". Several may be lit at once: a side
+     * project can be both study and personal research, and a day that touched
+     * it then lists it under both headings.
+     */
+    function CategoryChips(props) {
+      const t = props.t
+      const chosen = Array.isArray(props.value) ? props.value : []
+      return h(
+        'div',
+        { key: 'chips', role: 'group', title: t('categoryHint'), style: styles.chips },
+        ...Object.entries(CATEGORY_KEYS).map(([key, labelKey]) => {
+          const on = chosen.includes(key)
+          const tone = CATEGORY_TONES[key] ?? TONE.brand
+          const style = on
+            ? {
+                ...styles.chip,
+                color: inkOf(tone),
+                background: tintOf(tone, 14),
+                borderColor: tintOf(tone, 46),
+                boxShadow: `inset 0 0 0 1px ${tintOf(tone, 22)}`,
+              }
+            : styles.chip
+          return h(
+            'button',
+            {
+              key,
+              type: 'button',
+              disabled: props.disabled === true,
+              'aria-pressed': on,
+              style,
+              onClick: () => props.onToggle?.(key),
+            },
+            t(labelKey),
+          )
+        }),
+      )
     }
 
     /** A titled panel with a hint line, wrapping one management list. */
@@ -1510,7 +1559,6 @@ window.__ModuleLoader__.load({
       const [newText, setNewText] = useState('')
       const [newEntryKind, setNewEntryKind] = useState('done')
       const [newEntryCategory, setNewEntryCategory] = useState('work')
-      const [newRepoCategory, setNewRepoCategory] = useState('')
       /** The host-side settings, so the panel can say when a report is due. */
       const [settings, setSettings] = useState(undefined)
 
@@ -1684,9 +1732,8 @@ window.__ModuleLoader__.load({
       const addRepo = () =>
         act(t('workingSave'), async () => {
           if (newPath.trim().length === 0) return ''
-          await call('repos', { path: newPath.trim(), category: newRepoCategory })
+          await call('repos', { path: newPath.trim() })
           setNewPath('')
-          setNewRepoCategory('')
           await loadRepos()
           return t('saved')
         })
@@ -1699,16 +1746,24 @@ window.__ModuleLoader__.load({
         })
 
       /**
-       * Move one directory into another life area. The server re-renders every
-       * stored report it appears in, so the panel reloads the day it is showing
-       * instead of leaving the old wording on screen.
+       * Change which life areas one directory belongs to. A directory may be in
+       * several at once. The server re-renders every stored report it appears
+       * in, so the panel reloads the day it is showing instead of leaving the
+       * old wording on screen.
        */
-      const setRepoCategory = (repo, category) =>
+      const setRepoCategories = (repo, categories) =>
         act(t('workingSave'), async () => {
-          await call('repos', { id: repo.id, path: repo.path, category })
+          await call('repos', { id: repo.id, path: repo.path, categories })
           await Promise.all([loadRepos(), load(date)])
           return t('saved')
         })
+
+      /** Flip one life area on or off for a directory, leaving the others as they are. */
+      const toggleRepoCategory = (repo, key) => {
+        const current = Array.isArray(repo.categories) ? repo.categories : []
+        const next = current.includes(key) ? current.filter((item) => item !== key) : [...current, key]
+        return setRepoCategories(repo, next)
+      }
 
       const checkRepos = () =>
         act(t('checking'), async () => {
@@ -2110,21 +2165,6 @@ window.__ModuleLoader__.load({
               h(
                 'div',
                 { key: 'actions', style: styles.formActions },
-                h(
-                  'select',
-                  {
-                    key: 'category',
-                    style: styles.select,
-                    value: newRepoCategory,
-                    disabled,
-                    title: t('categoryPick'),
-                    onChange: (event) => setNewRepoCategory(event.target.value),
-                  },
-                  h('option', { value: '' }, t('categoryAuto')),
-                  h('option', { value: 'work' }, t('categoryWork')),
-                  h('option', { value: 'study' }, t('categoryStudy')),
-                  h('option', { value: 'research' }, t('categoryResearch')),
-                ),
                 h('button', { key: 'add', type: 'button', style: styles.button, disabled, onClick: () => void addRepo() }, t('addRepo')),
                 h(
                   'button',
@@ -2140,21 +2180,13 @@ window.__ModuleLoader__.load({
                 key: repo.id,
                 title: repo.label.length > 0 ? repo.label : repo.path,
                 meta: probe === undefined ? repo.display : `${repo.display}${probe.ok ? '' : ` · ${probe.reason}`}`,
-                extra: h(
-                  'select',
-                  {
-                    key: 'extra',
-                    style: styles.categorySelect,
-                    value: repo.category ?? '',
-                    disabled,
-                    title: t('categoryPick'),
-                    onChange: (event) => void setRepoCategory(repo, event.target.value),
-                  },
-                  h('option', { value: '' }, t('categoryAuto')),
-                  h('option', { value: 'work' }, t('categoryWork')),
-                  h('option', { value: 'study' }, t('categoryStudy')),
-                  h('option', { value: 'research' }, t('categoryResearch')),
-                ),
+                chips: h(CategoryChips, {
+                  key: 'chips',
+                  t,
+                  value: Array.isArray(repo.categories) ? repo.categories : [],
+                  disabled,
+                  onToggle: (key) => void toggleRepoCategory(repo, key),
+                }),
                 badge,
                 badgeOk: probe === undefined ? undefined : probe.ok,
                 onRemove: () => void removeRepo(repo.id),

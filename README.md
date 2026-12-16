@@ -13,7 +13,7 @@
 - **完成** — 你写下的、你提交的、你勾掉的待办；一个很忙的会话不算成果
 - **在做** — 每个会话一行，取它的第一句提问
 
-会话、提交、待办带路径，按它所在的目录归类；目录归哪一类可以在「Git 目录」面板里改，没改过的目录按路径猜（`work` → 工作，`study`/`learn` → 学习，其余 → 个人研究）。手写的每一行自己选类别。
+会话、提交、待办带路径，按它所在的目录归类；一个目录可以同时属于几类（「Git 目录」面板里每行下面的标签点一下开关，可多选），它的会话和提交会在每个选中的类别里各出现一次。三类都没选时按路径猜（`work` → 工作，`study`/`learn` → 学习，其余 → 个人研究）。手写的每一行自己选类别。
 
 数字全部来自会话日志和 git，不靠模型编。
 
@@ -32,7 +32,7 @@ plugin_manager install_bundle target="dsh-daily-journal"
 | 用法 | 怎么用 |
 | --- | --- |
 | 侧栏页签 | 点右侧栏的「日报」图标 |
-| 智能体工具 | 让智能体调 `daily_report`：`build` `read` `list` `export` `export-ics` `push` `targets` `add-target` `remove-target` `repos` `add-repo` `remove-repo` `entries` `add-entry` `remove-entry`；改类别用 `category`（`work` / `study` / `research`） |
+| 智能体工具 | 让智能体调 `daily_report`：`build` `read` `list` `export` `export-ics` `push` `targets` `add-target` `remove-target` `repos` `add-repo` `remove-repo` `entries` `add-entry` `remove-entry`；目录的类别用 `categories`（数组，可多选），手写条目的类别用 `category`（`work` / `study` / `research`） |
 | 命令 | `/daily`，默认生成昨天的 |
 | 定时 | 每天到点自动生成昨天的日报并推送 |
 
@@ -43,7 +43,7 @@ plugin_manager install_bundle target="dsh-daily-journal"
 - **同步日历** — 在 Calendar.app 里建一条全天事件（默认日历名 `DSH 日报`），同时落一份 `.ics`
 - **推送** — 群机器人 webhook，支持通用 webhook、企业微信、飞书
 - **手动录入** — 会议结论、手工发现的 bug、决定不做的事，先进日报再算；每条可选属于工作 / 学习 / 个人研究
-- **Git 目录** — 指定从哪些目录读提交，可以逐个探测是不是 git 仓库；每个目录右边的小下拉可改它的类别
+- **Git 目录** — 指定从哪些目录读提交，可以逐个探测是不是 git 仓库；每个目录下面三枚标签（工作 / 学习 / 个人研究）点一下开关，可以同时选几类；三类都不选就按路径猜
 - **推送地址** — 多个目标，每个可单独启用/停用
 
 没生成日报的日子，导出、日历、推送三个按钮是灰的，鼠标放上去会说「没有日报,先生成」。
