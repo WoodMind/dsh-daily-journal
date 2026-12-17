@@ -2,6 +2,22 @@
 
 版本号与 `package.json` 的 `version` 保持一致，封版时打 `v<version>` 标签。
 
+## 0.4.4 — 2026-12-17
+
+**修复「本机已没有 `tmeet` 凭证时，点取消授权误报失败」。**
+
+### 修复
+
+- **根因。** 真机复现：当本机 `tmeet` 已没有本地凭证时，`tmeet auth logout` 以退出码 1 结束，stderr 为 `Error: user config is empty, please use 'tmeet auth login'`。旧 `executeLogout` 只把退出码 0 判为成功，Host 于是返回 HTTP 502 `{ ok: false, code: 'logout-failed' }`，面板弹出「取消授权没有成功，请稍后重试。」并停在原登录区。
+- **取消授权的幂等语义。** `lib/tmeet-login.js` 仅在 `tmeet auth logout` **退出码为 1** 时，读取**本次** logout 已收集的 stdout 与 stderr（各最多 8 KiB），经 `stripAnsi` 后保守匹配 `/\buser config is empty\b|\bnot logged in\b/i`（忽略大小写）；两者同时满足才视为“本来没有可清的凭证”的幂等成功，退出码不是 1（包括退出码 2 即使输出相同文案）或退出码 1 但文案不匹配都不算成功。此时与正常取消授权一样：Host 把内存中的最近读取状态记为安全值 `not-logged-in`，登录会话回到 `idle`，响应 HTTP 200 `{ ok: true, login: { state: 'idle', ... } }`；面板提示「已清除本机授权凭证。」并回到未登录的「登录腾讯会议」。客户端无改动。
+- **失败边界不变。** 其他情况——退出码不是 1（包括退出码 2 即使文案相同）、退出码 1 但文案不匹配（例如钥匙串被锁）、超时或未安装——仍分别返回 `logout-failed`、`timeout`、`not-installed`（HTTP 502），保留原登录区与失败 toast；原始 CLI stdout/stderr 不进入响应、页面、toast 或日志。幂等成功同样只改 Host 内存，不写 `daily_report` 存储，不改已有日报、会议快照、设置或备份。
+- **回归。** `test/tmeet-logout.mjs` 与 `test/tmeet-login.mjs` 新增“已无凭证的 CLI 退出 1 仍按成功处理”“无关错误仍失败（含退出码 2 即使文案相同）”、非 0 输出不泄露、存储/报告不变、已无凭证的 UI 清除后回到登录且不重建日报等用例；Host 的 `already logged out CLI` 场景覆盖 200 idle、内存 `last` 安全值、store/report 不变与无 raw 文本。
+
+### 文档与测试
+
+- 更新 `README.md`、`docs/TMEET.md`、`docs/DETAIL.md`、`docs/BACKUP.md` 的取消授权语义、真实根因与存储/备份边界；新增本文件条目并同步 `package.json` 与 `docs/market/index.json` 为 0.4.4。`docs/preview-tmeet*.png` 仍是 0.4.0 的会议读取成功态旧样张，不代表 0.4.4 的取消授权界面，未新增假图。
+- **测试结果：** `npm test` exit 0，18 个子测试脚本全部通过，整套 **2517 条 ok、0 FAIL**；其中 `tmeet 127/127`、`tmeet-login 382/382`、`tmeet-logout 130/130`、`tmeet-qr 82/82`（含 Apple Vision 独立解码 11 张），`client` 全过、`layout 780` 项保持。`test/tmeet-qr.mjs` 等既有分组不变。
+
 ## 0.4.3 — 2026-12-17
 
 **腾讯会议授权改为在「设置 → 会议」卡内显示本地二维码，用手机扫码完成；不再自动打开浏览器或跳转。**

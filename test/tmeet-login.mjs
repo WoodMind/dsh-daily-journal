@@ -1217,6 +1217,93 @@ async function main() {
     }
   })
 
+  // ---------------------------------------- logout when already empty ------
+  await group('logout already empty', async () => {
+    console.log('tmeet-login: exit 1 "nothing to clear" is an idempotent success; other failures stay 502')
+    const backing = new Map()
+    const sub = makeSub()
+    const host = await openHost(backing, sub, { env: fastEnv() })
+    try {
+      const idle = { state: 'idle', url: null, code: null, error: null }
+      const publicTmeet = async () => (await api(host, 'GET', 'tmeet')).json?.tmeet
+      const persisted = () => JSON.stringify([...backing.entries()].map(([name, table]) => [name, [...table.entries()]]))
+      check('empty-logout: idle before anything ran', await getLogin(host), idle)
+
+      // 0.4.4 real-world regression: no stored credential, CLI exits 1 with this stderr.
+      let res = loginPost(host, { action: 'logout' })
+      await waitFor(() => sub.calls.logouts.length === 1, 'logout CLI (real empty-config stderr)')
+      let lh = sub.logoutHandles[0]
+      lh.writeStderr("Error: user config is empty, please use 'tmeet auth login'\n")
+      lh.exit(1)
+      res = await res
+      check('empty-logout: exit 1 + real "user config is empty" stderr is 200 with idle snapshot', [res.status, res.json], [200, { ok: true, login: idle }])
+      checkNoStore('200 idempotent logout', res)
+      check('empty-logout: body never echoes the CLI message and a natural exit is not terminated', [res.body.includes('user config'), res.body.includes('tmeet auth login'), lh.terminateCalls], [false, false, 0])
+      check('empty-logout: snapshot is idle and in-memory last becomes not-logged-in', [await getLogin(host), (await publicTmeet())?.last?.code], [idle, 'not-logged-in'])
+      check('empty-logout: success never persists last', persisted().includes('not-logged-in'), false)
+
+      // stdout variant, wrapped in ANSI color and mixed case.
+      res = loginPost(host, { action: 'logout' })
+      await waitFor(() => sub.calls.logouts.length === 2, 'logout CLI (ANSI stdout)')
+      lh = sub.logoutHandles[1]
+      lh.writeStdout('\u001b[36mNot logged in. Please use \'tmeet auth login\' to authenticate.\u001b[0m\r\n')
+      lh.exit(1)
+      res = await res
+      check('empty-logout: ANSI stdout "Not logged in" on exit 1 is also 200 idle', [res.status, res.json, res.body.includes('Not logged in'), res.body.includes('\u001b')], [200, { ok: true, login: idle }, false, false])
+
+      // Pending login is still cancelled first; the idempotent exit then settles it idle.
+      res = await loginPost(host, { action: 'start' })
+      check('empty-logout: start after idempotent successes opens one pending attempt', [res.status, res.json?.login?.state, sub.calls.logins.length], [200, 'pending', 1])
+      const ph = sub.loginHandles[0]
+      const authUrl = 'https://meeting.tencent.com/dm/already-empty-pending?token=EMPTY_PENDING_SECRET'
+      ph.writeStdout('authorize url: ' + authUrl + '\n')
+      await waitFor(async () => (await getLogin(host))?.url === authUrl, 'pending URL before empty logout')
+      const pendingLogout = loginPost(host, { action: 'logout' })
+      await waitFor(async () => (await getLogin(host))?.state === 'cancelled', 'pending cancelled before empty logout')
+      await waitFor(() => sub.calls.logouts.length === 3, 'logout CLI from pending')
+      lh = sub.logoutHandles[2]
+      lh.writeStderr("\u001b[33mError: user config is empty, please use 'tmeet auth login'\u001b[0m\n")
+      lh.exit(1)
+      res = await pendingLogout
+      check('empty-logout: pending→logout with ANSI stderr exit 1 cancels login and returns 200 idle', [res.status, res.json, ph.terminateCalls >= 1, ph.request.signal.aborted], [200, { ok: true, login: idle }, true, true])
+      check('empty-logout: idempotent response never leaks the pending URL or raw message', [res.body.includes('EMPTY_PENDING_SECRET'), res.body.includes('user config')], [false, false])
+
+      // Unrelated non-zero exits must stay failures.
+      const failStderr = loginPost(host, { action: 'logout' })
+      await waitFor(() => sub.calls.logouts.length === 4, 'logout CLI (unrelated stderr)')
+      lh = sub.logoutHandles[3]
+      const lastBeforeFail = await publicTmeet()
+      lh.writeStderr('Error: request failed with status 500 token=LOGOUT_EMPTY_SECRET path=/private/qa\n')
+      lh.exit(1)
+      res = await failStderr
+      check('empty-logout: unrelated exit 1 stderr stays 502 logout-failed', [res.status, res.json, res.body.includes('LOGOUT_EMPTY_SECRET'), res.body.includes('/private/qa')], [502, { ok: false, code: 'logout-failed' }, false, false])
+      checkNoStore('502 logout-failed (unrelated)', res)
+      check('empty-logout: unrelated failure preserves last and leaves snapshot idle', [await publicTmeet(), await getLogin(host)], [lastBeforeFail, idle])
+      check('empty-logout: raw failure output is never persisted', persisted().includes('LOGOUT_EMPTY_SECRET'), false)
+
+      // Same friendly message, but exit code 2 is not the observed "no credentials" outcome.
+      const failExit2 = loginPost(host, { action: 'logout' })
+      await waitFor(() => sub.calls.logouts.length === 5, 'logout CLI (exit 2 with empty-config stderr)')
+      lh = sub.logoutHandles[4]
+      lh.writeStderr("\u001b[31mError: user config is empty, please use 'tmeet auth login'\u001b[0m\n")
+      lh.exit(2)
+      res = await failExit2
+      check('empty-logout: exit 2 with the same empty-config stderr stays 502 logout-failed', [res.status, res.json, res.body.includes('user config'), res.body.includes('\u001b')], [502, { ok: false, code: 'logout-failed' }, false, false])
+      checkNoStore('502 logout-failed (exit 2)', res)
+      check('empty-logout: exit 2 failure preserves last and leaves snapshot idle', [await publicTmeet(), await getLogin(host)], [lastBeforeFail, idle])
+
+      const failEmpty = loginPost(host, { action: 'logout' })
+      await waitFor(() => sub.calls.logouts.length === 6, 'logout CLI (bare exit 1)')
+      lh = sub.logoutHandles[5]
+      lh.exit(1)
+      res = await failEmpty
+      check('empty-logout: exit 1 with no output is not treated as success', [res.status, res.json], [502, { ok: false, code: 'logout-failed' }])
+      check('empty-logout: bare exit 1 also preserves last', await publicTmeet(), lastBeforeFail)
+    } finally {
+      await host.dispose()
+    }
+  })
+
   // --------------------------------------------------------- client side ------
   await clientTests()
 

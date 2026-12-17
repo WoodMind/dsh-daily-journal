@@ -365,6 +365,58 @@ async function hostScenarios() {
       check('no opener was ever spawned', sub.calls.openers.length, 0)
     } finally { await host.dispose() }
   })
+
+  // 0.4.4: `tmeet auth logout` exits 1 with this exact stderr when the local
+  // credential file is already gone. That condition is success (idempotent),
+  // not a logout failure: the snapshot must become idle and the stale "last
+  // success" marker must be replaced by the safe signed-out value.
+  await scenario('already logged out CLI: logout over HTTP is idempotent', async () => {
+    const backing = new Map(); const sub = makeSub(); const host = await openHost(backing, sub)
+    try {
+      sub.setMeetingReply(() => ({ stdout: JSON.stringify({ meeting_info_list: [MEETING] }) }))
+      const built = await api(host, 'POST', 'build', { body: { date: DAY } })
+      const before = (await tmeetGet(host)).json
+      const beforeMeetings = (await world(host, DAY)).json?.report?.snapshot?.meetings
+      const beforeDump = dump(backing)
+      check('setup: a healthy successful sync is stored before already-clear logout', [built.status, before?.tmeet?.last?.ok], [200, true])
+      const pending = loginPost(host, { action: 'logout' })
+      await waitFor(() => sub.logouts.length === 1, 'already-clear logout spawn')
+      const lh = sub.logouts[0]
+      lh.stderr("Error: user config is empty, please use 'tmeet auth login'\n")
+      lh.exit(1)
+      const result = await pending
+      check('already-clear CLI exit 1 is idempotent success: HTTP 200 idle', [result.status, result.json], [200, { ok: true, login: { state: 'idle', url: null, code: null, error: null } }])
+      check('already-clear response leaks no CLI path/stderr and is no-store', [result.headers?.['cache-control'], result.body.includes('user config is empty'), result.body.includes('/stub/bin/tmeet')], ['no-store', false, false])
+      check('already-clear logout really ran the auth logout argv', lh.request?.argv, ['/stub/bin/tmeet', 'auth', 'logout'])
+      const after = (await tmeetGet(host)).json
+      check('already-clear success rewrites only memory last to the safe signed-out value', [after?.tmeet?.last?.ok, after?.tmeet?.last?.code, after?.tmeet?.last?.error, typeof after?.tmeet?.last?.at], [false, 'not-logged-in', LOGOUT_ERROR, 'number'])
+      check('already-clear logout leaves the store and report snapshot untouched', [dump(backing), (await world(host, DAY)).json?.report?.snapshot?.meetings, beforeMeetings, dump(backing).length > 0], [beforeDump, beforeMeetings, beforeMeetings, true])
+      check('already-clear logout never spawns an opener', sub.calls.openers.length, 0)
+    } finally { await host.dispose() }
+  })
+
+  // The already-clear carve-out must be narrow: any other CLI failure still
+  // maps to the fixed 502 logout-failed response and preserves the healthy
+  // last sync and report/store byte-for-byte.
+  await scenario('logout still fails closed for unrelated CLI errors', async () => {
+    const backing = new Map(); const sub = makeSub(); const host = await openHost(backing, sub)
+    try {
+      sub.setMeetingReply(() => ({ stdout: JSON.stringify({ meeting_info_list: [MEETING] }) }))
+      const built = await api(host, 'POST', 'build', { body: { date: DAY } })
+      const before = (await tmeetGet(host)).json
+      const beforeDump = dump(backing)
+      check('setup: healthy last sync exists before the unrelated logout failure', [built.status, before?.tmeet?.last?.ok], [200, true])
+      const pending = loginPost(host, { action: 'logout' })
+      await waitFor(() => sub.logouts.length === 1, 'unrelated logout failure spawn')
+      const lh = sub.logouts[0]
+      lh.stderr('Error: keychain is locked and the credential file cannot be removed\n')
+      lh.exit(1)
+      const result = await pending
+      check('unrelated CLI error remains 502 logout-failed with a fixed safe body', [result.status, result.json, result.body.includes('keychain'), result.body.includes('/stub/bin/tmeet')], [502, { ok: false, code: 'logout-failed' }, false, false])
+      check('unrelated failure preserves the healthy last sync and writes nothing', [(await tmeetGet(host)).json, dump(backing)], [before, beforeDump])
+      check('unrelated failure leaves the login snapshot idle and never opens anything', [(await loginGet(host)).json, sub.calls.openers.length], [{ ok: true, login: { state: 'idle', url: null, code: null, error: null } }, 0])
+    } finally { await host.dispose() }
+  })
 }
 
 async function clientTests() {
@@ -863,6 +915,51 @@ async function clientTests() {
     // Flip the dictionary via the ctx-owned flag on the same instance would
     // require remount; instead assert the bundled English keys directly.
     check('English copy: bundled client has logout button/hint/done and standard Remove authorization label', ['Remove authorization', 'Clears the local tmeet credentials', 'Cleared the local authorization credentials.'].every((needle) => source.includes(needle)), true)
+    app.unmount()
+  })
+
+  // J. 0.4.4: on startup the CLI can already be locally logged out while the
+  //    last stored sync is still healthy, so the UI offers clear-auth from
+  //    lastOk even though the login snapshot is idle. Clicking it must still
+  //    succeed via the host's idempotent logout, announce the fixed success
+  //    sentence, re-read tmeet once, and return to the signed-out login view.
+  await scenario('UI: stale locally-cleared CLI on idle snapshot clears authorization cleanly', async () => {
+    const app = await boot({ tmeet: { enabled: true, last: { ...LAST_OK } }, login: { ...IDLE } })
+    await app.openMeeting()
+    const tmeetGets = app.getsOf('tmeet')
+    const reportGets = app.getsOf('get')
+    check('UI already-cleared CLI: idle login + healthy last shows clear-auth (no sign-in yet), no auto POST', [app.row('dsh-dr-login')?.props?.['data-login-state'], app.hasText(TXT.lastOk), app.button(TXT.logout) !== undefined, app.button(TXT.signIn), app.logoutPosts().length], ['idle', true, true, undefined, 0])
+    app.button(TXT.logout)?.props?.onClick?.()
+    await app.settle(5)
+    check('UI already-cleared CLI: click sends exactly one action-only logout POST', [app.logoutPosts().length, app.logoutPosts()[0]?.body, app.calls.posts.filter((p) => p.path === 'tmeet-login').length, app.button(TXT.working)?.props?.disabled], [1, { action: 'logout' }, 1, true])
+    app.finishLogout('ok')
+    await app.settle(20)
+    check('UI already-cleared CLI: fixed success toast only, never a failure/raw toast', [app.hasText(TXT.logoutDone), app.hasText(TXT.logoutFailed), app.hasText('RAW')], [true, false, false])
+    check('UI already-cleared CLI: returns to signed-out login with no clear-auth button', [app.row('dsh-dr-login')?.props?.['data-login-state'], app.button(TXT.signIn) !== undefined, app.button(TXT.logout), app.hasText(TXT.hint), app.hasText(TXT.signedOut), app.hasText(TXT.lastOk)], ['idle', true, undefined, false, true, false])
+    check('UI already-cleared CLI: exactly one tmeet re-read and no report/rebuild write', [app.getsOf('tmeet') - tmeetGets, app.calls.posts.filter((p) => p.path === 'build').length, app.getsOf('get') - reportGets], [1, 0, 0])
+    app.unmount()
+  })
+
+  // K. Same stale snapshot, but the host reports a real logout failure: fixed
+  //    failure toast only, healthy last sync and the re-enabled clear-auth
+  //    button remain, and a clean retry can still succeed.
+  await scenario('UI: unrelated logout error on idle snapshot keeps the button and retry succeeds', async () => {
+    const app = await boot({ tmeet: { enabled: true, last: { ...LAST_OK } }, login: { ...IDLE } })
+    await app.openMeeting()
+    const tmeetGets = app.getsOf('tmeet')
+    app.button(TXT.logout)?.props?.onClick?.()
+    await app.settle(5)
+    app.finishLogout('fail')
+    await app.settle(20)
+    check('UI unrelated logout error: fixed failure toast only, no success or raw server text', [app.hasText(TXT.logoutFailed), app.hasText(TXT.logoutDone), app.hasText('RAW'), app.hasText('logout boom')], [true, false, false, false])
+    check('UI unrelated logout error: idle state + healthy last stay, clear-auth re-enabled and visible', [app.row('dsh-dr-login')?.props?.['data-login-state'], app.hasText(TXT.lastOk), app.button(TXT.logout)?.props?.disabled, app.button(TXT.logout) !== undefined, app.hasText(TXT.hint), app.button(TXT.signIn)], ['idle', true, false, true, true, undefined])
+    check('UI unrelated logout error: no tmeet re-read, no report write, one POST only', [app.getsOf('tmeet') - tmeetGets, app.calls.posts.filter((p) => p.path === 'build').length, app.logoutPosts().length], [0, 0, 1])
+    app.button(TXT.logout)?.props?.onClick?.()
+    await app.settle(5)
+    check('UI unrelated logout error: retry click sends one fresh logout POST and disables the button', [app.logoutPosts().length, app.button(TXT.working)?.props?.disabled, app.button(TXT.logout)], [2, true, undefined])
+    app.finishLogout('ok')
+    await app.settle(20)
+    check('UI unrelated logout error: retry succeeds with done toast and idle sign-in', [app.hasText(TXT.logoutDone), app.hasText(TXT.logoutFailed), app.button(TXT.signIn) !== undefined, app.button(TXT.logout), app.row('dsh-dr-login')?.props?.['data-login-state']], [true, false, true, undefined, 'idle'])
     app.unmount()
   })
 }
