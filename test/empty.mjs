@@ -110,7 +110,7 @@ check('the action button names the selected day in its tooltip', build?.props.ti
 check('the build button is enabled', build !== undefined && build.props.disabled !== true, `disabled=${build?.props.disabled}`)
 const buildCard = buttons(rows).find((n) => textOf(n) === `生成 ${today.slice(5)}`)
 check('the empty card keeps its primary action naming the selected day', buildCard !== undefined && String(buildCard.props?.className ?? '').includes('dsh-dr-primary') && buildCard.props.disabled !== true, textOf(buildCard ?? {}))
-check('the empty state says when the next report is due', texts.some((t) => t.includes('每天 09:00 自动生成昨天的日报')), texts.slice(0, 16).join(' / '))
+check('the empty state says when the next report is due (today, not yesterday)', texts.some((t) => t.includes('每天 09:00 自动生成当天的日报')), texts.slice(0, 16).join(' / '))
 check('actions that need a report are shown but disabled on an empty day', ['导出', '同步日历', '推送'].every((label) => buttons(rows).find((n) => textOf(n) === label)?.props?.disabled === true), texts.slice(0, 16).join(' / '))
 check('no detail tabs are drawn for an empty day', !rows.some((n) => n.props?.role === 'tablist' && n.props?.['aria-label'] === '日报内容分类'))
 

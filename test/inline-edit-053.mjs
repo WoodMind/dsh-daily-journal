@@ -759,6 +759,8 @@ const pickButtons = (rows) => buttonsOf(rows).filter((n) => classesOf(n).include
 const groupCards = (rows) => rowsByClass(rows, 'dsh-dr-group')
 const heatGrids = (rows) => rowsByClass(rows, 'dsh-dr-heatgrid')
 const heatCellsOf = (grid) => flatten(grid).filter((n) => classesOf(n).includes('dsh-dr-hm'))
+/** 0.5.4 splits a narrow year into two heat grids; busy/race guards apply to both bands. */
+const allHeatCells = (rows) => heatGrids(rows).flatMap((grid) => heatCellsOf(grid))
 /** Simulate typing: call the controlled input's onChange and re-render. */
 const typeInto = async (node, value, ms = 10) => {
   node?.props?.onChange?.({ target: { value } })
@@ -1134,7 +1136,7 @@ async function busyLockTests() {
     sel?.props?.disabled === true && prev?.props?.disabled === true && next?.props?.disabled === true && todayBtn?.props?.disabled === true,
     `sel=${sel?.props?.disabled} prev=${prev?.props?.disabled} next=${next?.props?.disabled} today=${todayBtn?.props?.disabled}`)
 
-  const narrowCells = flatten(heatGrids(rows)[0] ?? { children: [] }).filter((n) => classesOf(n).includes('dsh-dr-hm'))
+  const narrowCells = allHeatCells(rows)
   const heatButtons = narrowCells.filter((n) => n.type === 'button')
   const viewTabs = rows.filter((n) => n.type === 'button' && n.props?.role === 'tab' && String(n.props?.id ?? '').includes('-view-'))
   check('0.5.3 while saving, every current heat cell button and both top view tabs are disabled',
@@ -1152,11 +1154,11 @@ async function busyLockTests() {
   check('0.5.3 prev/next/today handlers refuse to change day while item save is busy',
     selectNamed(rows, '选择日期')?.props?.value === YESTERDAY && itemEditorOf(rows) !== undefined &&
     itemInputOf(rows)?.props?.value === 'A 日新稿（保存中）')
-  const heatTarget = flatten(heatGrids(rows)[0] ?? { children: [] }).find((n) => n.type === 'button' && n.props?.['data-date'] === DAY_OLDER)
+  const heatTarget = allHeatCells(rows).find((n) => n.type === 'button' && n.props?.['data-date'] === DAY_OLDER)
   heatTarget?.props?.onClick?.()
   await sleep(5); rows = await rerender()
   check('0.5.3 clicking the heat cell for another day cannot switch day or clear the draft during save',
-    selectNamed(rows, '选择日期')?.props?.value === YESTERDAY && itemEditorOf(rows) !== undefined &&
+    heatTarget !== undefined && selectNamed(rows, '选择日期')?.props?.value === YESTERDAY && itemEditorOf(rows) !== undefined &&
     itemInputOf(rows)?.props?.value === 'A 日新稿（保存中）', `target=${!!heatTarget}`)
   rows.find((n) => n.type === 'button' && n.props?.id === `${panelUid(rows)}-view-manage`)?.props?.onClick?.()
   await sleep(5); rows = await rerender()
@@ -1210,7 +1212,7 @@ async function rejectedOldDayTests() {
   // save is in flight. Use the *current* (busy) heat cell, as a real click
   // would; it must be disabled and its handler must be a no-op. No B GET, no
   // second POST, and A's draft/editor must stay exactly where they are.
-  const heatB = flatten(heatGrids(rows)[0] ?? { children: [] }).find((n) => n.type === 'button' && n.props?.['data-date'] === DAY_OLDER)
+  const heatB = allHeatCells(rows).find((n) => n.type === 'button' && n.props?.['data-date'] === DAY_OLDER)
   const routesBefore = routes.length
   const bDate = DAY_OLDER.slice(5)
   check('0.5.3 rejected-day scenario has a disabled current heat cell for the other day',
@@ -1252,7 +1254,7 @@ async function rejectedOldDayTests() {
   check('0.5.3 cancelling the failed editor posts nothing and keeps the failed draft off the server',
     itemEditorOf(rows) === undefined && postBodies('report-edit').length === before + 1 &&
     server.manualByDate[YESTERDAY] === undefined)
-  const heatBCurrent = flatten(heatGrids(rows)[0] ?? { children: [] }).find((n) => n.type === 'button' && n.props?.['data-date'] === DAY_OLDER)
+  const heatBCurrent = allHeatCells(rows).find((n) => n.type === 'button' && n.props?.['data-date'] === DAY_OLDER)
   check('0.5.3 after the failed save the other-day heat cell is enabled again',
     heatBCurrent !== undefined && heatBCurrent.props?.disabled !== true)
   heatBCurrent?.props?.onClick?.()

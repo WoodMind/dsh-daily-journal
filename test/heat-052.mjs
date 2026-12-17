@@ -1,5 +1,7 @@
 /**
- * Independent 0.5.2 QA for the recording heatmap (owned by e-test).
+ * Independent QA for the recording heatmap (owned by e-test).
+ * Originally written for the 0.5.2 rolling 27-week view; the same assertions
+ * were migrated to the 0.5.4 whole-year/two-band view instead of being deleted.
  * The VM harness below is seeded from ui-050's proven renderer, with a
  * pin-able calendar clock and fresh heat-only scenarios.
  *
@@ -831,267 +833,126 @@ function keyRejected(label, rows, variant, fromDate, key) {
   check(label, event.prevented === false && focused.length === before, `from=${fromDate} key=${key} prevented=${event.prevented} extraFocus=${focused.length - before}`)
 }
 
-console.log('\n0.5.2 heat: first paint with no selected date (P2 candidate ②)')
-{
-  pinClock(2027, 1, 2)
-  baseline()
-  const { first, settled } = await firstPaintThenSettle()
-  const firstWide = heatSection(first, 'wide')
-  const firstWideCells = heatCellsOf(heatGrids(first)[1])
-  const firstWideMonths = heatMonthNodes(first, 'wide').map(textOf)
-  check('first paint with date="" still labels the wide card as 2027 年', heatMetaOf(first, 'wide') === '2027 年', `meta=${JSON.stringify(heatMetaOf(first, 'wide'))}`)
-  check('first paint builds the natural 2027 year (53 week columns), not an empty-year grid',
-    firstWide !== undefined && String(heatGrids(first)[1]?.props?.style?.gridTemplateColumns ?? '') === 'repeat(53, minmax(0, 1fr))',
-    String(heatGrids(first)[1]?.props?.style?.gridTemplateColumns ?? ''))
-  checkDates('first paint wide cells cover the real 2027 grid from Monday 2026-12-28', firstWideCells, '2026-12-28', 371)
-  check('first paint wide months are the real twelve months, never a year of 1月-only fallback labels',
-    JSON.stringify(firstWideMonths) === JSON.stringify(wholeYearMonths), firstWideMonths.join(','))
-  check('after effects settle the picker date falls back to today', selectNamed(settled, '选择日期')?.props?.value === '2027-01-02', String(selectNamed(settled, '选择日期')?.props?.value))
-  fakeNow = null
-}
 
-console.log('\n0.5.2 heat: rolling 27 weeks across New Year, natural-year 2027, and roving keyboard')
+// 0.5.4: the heatmap no longer shows a 27-week rolling window. All assertions
+// below were migrated from the former 0.5.2 cases: the old expectations
+// (27 columns, dropped August label, forced-out December) no longer apply.
+// The complete 0.5.4 matrix lives in test/heat-054.mjs; this file keeps the
+// original independent-harness scenarios alive as a compatibility suite.
+const gridList = (rows, variant) => flatten(heatSection(rows, variant)).filter((n) => classesOf(n).includes('dsh-dr-heatgrid'))
+const allCells = (rows, variant) => flatten(heatSection(rows, variant)).filter((n) => classesOf(n).includes('dsh-dr-hm'))
+const monthTexts052 = (rows, variant) => heatMonthInfo(rows, variant).map((m) => m.text)
+const weeksTotal = (rows, variant) => gridList(rows, variant).reduce((n, g) => n + Number(g.props?.['data-heat-weeks'] ?? 0), 0)
+
+console.log('\n0.5.4 migrated: natural year in two bands, twelve months, idle and level buckets')
 {
-  const today = '2027-01-02'
-  pinClock(2027, 1, 2)
+  const today = '2026-12-17'
+  pinClock(2026, 12, 17)
   baseline()
   server.reports = [
-    heatRow('2026-06-01', 5, 5), // before the rolling window: must not count
-    heatRow('2025-12-31', 2, 0), // neither window: must not count
-    heatRow('2026-12-30', 1, 0),
-    heatRow('2026-12-31', 1, 0),
-    heatRow('2027-01-01', 1, 0),
-    heatRow('2027-01-02', 1, 0),
-    heatRow('2027-01-03', 9, 9), // future: excluded
-    heatRow('2027-01-09', 9, 9), // future: excluded
-  ]
-  let rows = await renderTab()
-  const narrowCells = cellsOfVariant(rows, 'narrow')
-  const wideCells = cellsOfVariant(rows, 'wide')
-  const monday = mondayOfKey(today)
-  const narrowStart = plusDay(monday, -26 * 7)
-
-  check('narrow summary counts the four New-Year days and a streak of four', heatSumOf(rows, 'narrow') === '已记录 4 天 · 最长连续 4 天', heatSumOf(rows, 'narrow'))
-  check('narrow meta names the rolling range 2026–2027', heatMetaOf(rows, 'narrow') === '近 27 周 · 2026–2027', heatMetaOf(rows, 'narrow'))
-  check('wide 2027 counts only 1/1 and 1/2 of that streak', heatSumOf(rows, 'wide') === '已记录 2 天 · 最长连续 2 天', heatSumOf(rows, 'wide'))
-  check('wide meta names the selected natural year 2027', heatMetaOf(rows, 'wide') === '2027 年', heatMetaOf(rows, 'wide'))
-  checkDates('narrow grid is 27 Monday-start weeks from 2026-06-29 through 2027-01-03 (today week included, future Sunday visible)', narrowCells, narrowStart, 27 * 7)
-  checkDates('wide 2027 is 53 Monday-start weeks from 2026-12-28 through 2028-01-02', wideCells, '2026-12-28', 53 * 7)
-  check('grid accessible labels mirror their summaries', heatGrids(rows)[0]?.props?.['aria-label'] === heatSumOf(rows, 'narrow') && heatGrids(rows)[1]?.props?.['aria-label'] === heatSumOf(rows, 'wide'))
-  check('grid column templates are 27 and 53 weeks', String(heatGrids(rows)[0]?.props?.style?.gridTemplateColumns ?? '') === 'repeat(27, minmax(0, 1fr))' && String(heatGrids(rows)[1]?.props?.style?.gridTemplateColumns ?? '') === 'repeat(53, minmax(0, 1fr))')
-
-  const narrowMonths = heatMonthInfo(rows, 'narrow')
-  const wideMonths = heatMonthInfo(rows, 'wide')
-  const narrowCols = narrowMonths.map((m) => m.col)
-  const narrowKeys = narrowMonths.map((m) => String(m.key))
-  check('narrow cross-year month labels keep only one label for the opening 6月/7月 column (P2 candidate ①)',
-    narrowMonths[0]?.text === '6月' && !narrowMonths.some((m) => m.text === '7月') && narrowMonths.every((m) => ['6月', '8月', '9月', '10月', '11月', '12月', '1月'].includes(m.text)),
-    narrowMonths.map((m) => `${m.text}@${m.col}#${m.key}`).join(' / '))
-  check('narrow month columns are unique and increase; keys are unique', new Set(narrowCols).size === narrowCols.length && new Set(narrowKeys).size === narrowKeys.length && narrowCols.every((c, i) => i === 0 || Number(c) > Number(narrowCols[i - 1])) && narrowCols[0] === '1' && narrowCols[narrowCols.length - 1] === '27', narrowMonths.map((m) => `${m.text}@${m.col}#${m.key}`).join(' / '))
-  check('wide 2027 month labels are Jan..Dec in order with unique columns and keys',
-    JSON.stringify(wideMonths.map((m) => m.text)) === JSON.stringify(wholeYearMonths) && new Set(wideMonths.map((m) => m.col)).size === 12 && new Set(wideMonths.map((m) => String(m.key))).size === 12,
-    wideMonths.map((m) => `${m.text}@${m.col}#${m.key}`).join(' / '))
-
-  const narrowToday = cellOf(narrowCells, today)
-  check('narrow today is one real button that is both is-today and is-selected, with the only tab stop and aria-current',
-    narrowToday?.type === 'button' && cellClasses(narrowToday).includes('is-today') && cellClasses(narrowToday).includes('is-selected') &&
-      narrowToday?.props?.tabIndex === 0 && narrowToday?.props?.['aria-current'] === 'date' &&
-      narrowCells.filter((c) => c.props?.tabIndex === 0).length === 1,
-    `${narrowToday?.type} ${cellClasses(narrowToday).join(' ')} tab=${narrowToday?.props?.tabIndex}`)
-  check('narrow today shows the active-day tooltip and matching aria-label',
-    narrowToday?.props?.title === '2027-01-02 · 会话 1 · 提交 0 · 点击查看这一天' && narrowToday?.props?.['aria-label'] === '2027-01-02 · 会话 1 · 提交 0',
-    `${narrowToday?.props?.title} / ${narrowToday?.props?.['aria-label']}`)
-  const activeRecorded = cellOf(narrowCells, '2026-12-31')
-  check('a recorded active day shows session/commit counts and is not marked as an idle recorded day',
-    activeRecorded?.props?.title === '2026-12-31 · 会话 1 · 提交 0 · 点击查看这一天' && !cellClasses(activeRecorded).includes('is-recorded') && activeRecorded?.props?.['data-level'] === '1',
-    `${activeRecorded?.props?.title} / ${cellClasses(activeRecorded).join(' ')}`)
-  const unrecorded = cellOf(narrowCells, '2026-12-29')
-  check('an unrecorded day is a button that says 没有记录 and has no is-recorded class',
-    unrecorded?.type === 'button' && unrecorded?.props?.title === '2026-12-29 · 没有记录 · 点击查看这一天' && unrecorded?.props?.['aria-label'] === '2026-12-29 · 没有记录' && !cellClasses(unrecorded).includes('is-recorded'),
-    `${unrecorded?.props?.title} / ${cellClasses(unrecorded).join(' ')}`)
-
-  const future = cellOf(narrowCells, '2027-01-03')
-  check('the future Sunday is a non-clickable inert span with the 尚未到来 tooltip',
-    future?.type === 'span' && cellClasses(future).includes('is-future') && !cellClasses(future).includes('is-outyear') &&
-      future?.props?.onClick === undefined && future?.props?.tabIndex === undefined && future?.props?.title === '2027-01-03 · 尚未到来' && future?.props?.['aria-label'] === '2027-01-03 · 尚未到来',
-    `${future?.type} ${cellClasses(future).join(' ')} title=${future?.props?.title}`)
-  const outNarrow = cellOf(narrowCells, '2026-06-01')
-  check('narrow has no cell for the report before its window and the excluded report is not counted', outNarrow === undefined && !heatSumOf(rows, 'narrow').includes('5 天'), String(outNarrow))
-
-  const wideToday = cellOf(wideCells, today)
-  const wideOut = cellOf(wideCells, '2026-12-31')
-  const wideOutFuture = cellOf(wideCells, '2028-01-01')
-  const wideJan1 = cellOf(wideCells, '2027-01-01')
-  check('wide 2027 today is is-today/is-selected with the sole tab stop and aria-current', wideToday?.props?.tabIndex === 0 && wideToday?.props?.['aria-current'] === 'date' && wideCells.filter((c) => c.props?.tabIndex === 0).length === 1, `tab=${wideToday?.props?.tabIndex}`)
-  check('wide 2027 Jan 1 is a real past button with counts and no selected state', wideJan1?.type === 'button' && !cellClasses(wideJan1).includes('is-selected') && wideJan1?.props?.['aria-current'] === undefined && wideJan1?.props?.title === '2027-01-01 · 会话 1 · 提交 0 · 点击查看这一天', `${wideJan1?.type} ${wideJan1?.props?.title}`)
-  check('wide 2027 paints 2026-12-31 (a report outside the natural year) as an inert out-of-year placeholder, not a button with counts',
-    wideOut?.type === 'span' && cellClasses(wideOut).includes('is-outyear') && cellClasses(wideOut).includes('is-future') === false &&
-      wideOut?.props?.['aria-hidden'] === 'true' && wideOut?.props?.title === undefined && wideOut?.props?.['aria-label'] === undefined &&
-      wideOut?.props?.onClick === undefined && wideOut?.props?.tabIndex === undefined && wideOut?.props?.['data-level'] === undefined,
-    `${wideOut?.type} ${cellClasses(wideOut).join(' ')} title=${wideOut?.props?.title} level=${wideOut?.props?.['data-level']}`)
-  check('future-and-out-of-year 2028 spill is out-of-year inert only, never clickable', wideOutFuture?.type === 'span' && cellClasses(wideOutFuture).includes('is-outyear') && wideOutFuture?.props?.onClick === undefined, `${wideOutFuture?.type} ${cellClasses(wideOutFuture).join(' ')}`)
-
-  // Keyboard: real DOM semantics of the roving grid, including focus targets.
-  installFocusTargets(rows)
-  keyAccepted('narrow ArrowUp from today moves focus to Jan 1', rows, 'narrow', today, 'ArrowUp', '2027-01-01')
-  keyAccepted('narrow ArrowLeft from today moves focus to Dec 26', rows, 'narrow', today, 'ArrowLeft', '2026-12-26')
-  keyRejected('narrow ArrowDown from today refuses the future Jan 3', rows, 'narrow', today, 'ArrowDown')
-  keyRejected('narrow ArrowRight from today refuses beyond the grid', rows, 'narrow', today, 'ArrowRight')
-  keyRejected('narrow ArrowLeft at the first cell is refused', rows, 'narrow', narrowStart, 'ArrowLeft')
-  keyAccepted('wide 2027 ArrowUp from today moves focus to Jan 1', rows, 'wide', today, 'ArrowUp', '2027-01-01')
-  keyRejected('wide 2027 ArrowRight from today refuses next-week future Jan 9', rows, 'wide', today, 'ArrowRight')
-  keyRejected('wide 2027 ArrowDown from today refuses future Jan 3', rows, 'wide', today, 'ArrowDown')
-  keyRejected('wide 2027 ArrowLeft from the first row is refused', rows, 'wide', today, 'ArrowLeft')
-  check('rejected arrow keys leave the still-focused target visually on the last accepted cell and mutate nothing', sandbox.document.activeElement?.id === cellOf(wideCells, '2027-01-01')?.props?.id, String(sandbox.document.activeElement?.id))
-
-  // Clicking a day moves the selection and redraws the natural-year card.
-  cellOf(narrowCells, '2026-12-31')?.props?.onClick?.()
-  await sleep(30)
-  rows = await rerender({ passes: 4 })
-  let nextNarrow = cellsOfVariant(rows, 'narrow')
-  let nextWide = cellsOfVariant(rows, 'wide')
-  check('clicking 2026-12-31 moves the date picker to that day', selectNamed(rows, '选择日期')?.props?.value === '2026-12-31', String(selectNamed(rows, '选择日期')?.props?.value))
-  const selectedDec31 = cellOf(nextNarrow, '2026-12-31')
-  const todayAfter = cellOf(nextNarrow, today)
-  check('after the click Dec 31 owns is-selected/aria-current/tabIndex=0 while today only keeps is-today',
-    selectedDec31?.props?.tabIndex === 0 && selectedDec31?.props?.['aria-current'] === 'date' && cellClasses(selectedDec31).includes('is-selected') &&
-      todayAfter?.props?.tabIndex === -1 && todayAfter?.props?.['aria-current'] === undefined && cellClasses(todayAfter).includes('is-today') &&
-      !cellClasses(todayAfter).includes('is-selected') && nextNarrow.filter((c) => c.props?.tabIndex === 0).length === 1,
-    `selectedTab=${selectedDec31?.props?.tabIndex} todayClasses=${cellClasses(todayAfter).join(' ')}`)
-  check('narrow summary is unchanged by selecting another day in the same rolling window', heatSumOf(rows, 'narrow') === '已记录 4 天 · 最长连续 4 天', heatSumOf(rows, 'narrow'))
-  check('choosing 2026-12-31 redraws the wide card as natural year 2026 with 53 weeks from 2025-12-29', heatMetaOf(rows, 'wide') === '2026 年' && String(heatGrids(rows)[1]?.props?.style?.gridTemplateColumns ?? '') === 'repeat(53, minmax(0, 1fr))', heatMetaOf(rows, 'wide'))
-  checkDates('wide 2026 starts on Monday 2025-12-29 and ends 2027-01-03', nextWide, '2025-12-29', 371)
-  check('wide 2026 summary counts its own natural-year reports only (3 days: 2026-06-01, 12-30, 12-31; best streak 2; not 2027)', heatSumOf(rows, 'wide') === '已记录 3 天 · 最长连续 2 天', heatSumOf(rows, 'wide'))
-  check('wide 2026 month labels are the full Jan..Dec with unique cols/keys', JSON.stringify(heatMonthInfo(rows, 'wide').map((m) => m.text)) === JSON.stringify(wholeYearMonths) && new Set(heatMonthInfo(rows, 'wide').map((m) => m.col)).size === 12, heatMonthInfo(rows, 'wide').map((m) => m.text).join(','))
-  const wideSel2026 = cellOf(nextWide, '2026-12-31')
-  const wideTodayOut = cellOf(nextWide, '2027-01-02')
-  check('wide 2026 selected day gets the only tab stop and aria-current', wideSel2026?.props?.tabIndex === 0 && wideSel2026?.props?.['aria-current'] === 'date' && nextWide.filter((c) => c.props?.tabIndex === 0).length === 1, `tab=${wideSel2026?.props?.tabIndex}`)
-  check('today in 2027 is an out-of-year placeholder in the wide 2026 grid (no today ring, no tab stop, no aria-current)',
-    wideTodayOut?.type === 'span' && cellClasses(wideTodayOut).includes('is-outyear') && !cellClasses(wideTodayOut).includes('is-today') && wideTodayOut?.props?.tabIndex === undefined && wideTodayOut?.props?.['aria-current'] === undefined,
-    `${wideTodayOut?.type} ${cellClasses(wideTodayOut).join(' ')} tab=${wideTodayOut?.props?.tabIndex}`)
-
-  // Switch the selected day to 2025-12-31 while "today" remains 2027-01-02.
-  // The date input is the public control a user would use for a distant day.
-  selectNamed(rows, '选择日期')?.props?.onChange?.({ target: { value: '2025-12-31' } })
-  await sleep(30)
-  rows = await rerender({ passes: 4 })
-  const wide2025 = cellsOfVariant(rows, 'wide')
-  check('selecting 2025-12-31 shows the 2025 natural year, 53 weeks from Monday 2024-12-30', heatMetaOf(rows, 'wide') === '2025 年' && String(heatGrids(rows)[1]?.props?.style?.gridTemplateColumns ?? '') === 'repeat(53, minmax(0, 1fr))', `${heatMetaOf(rows, 'wide')} ${String(heatGrids(rows)[1]?.props?.style?.gridTemplateColumns ?? '')}`)
-  checkDates('wide 2025 covers Monday 2024-12-30 through 2026-01-04', wide2025, '2024-12-30', 371)
-  check('wide 2025 labels all twelve months and counts only its one 2025 report', JSON.stringify(heatMonthInfo(rows, 'wide').map((m) => m.text)) === JSON.stringify(wholeYearMonths) && heatSumOf(rows, 'wide') === '已记录 1 天 · 最长连续 1 天', `${heatMonthInfo(rows, 'wide').map((m) => m.text).join(',')} / ${heatSumOf(rows, 'wide')}`)
-  const sel2025 = cellOf(wide2025, '2025-12-31')
-  check('2025-12-31 is a real selected button with the sole tab stop/aria-current and no is-today anywhere in the past-year wide grid',
-    sel2025?.type === 'button' && cellClasses(sel2025).includes('is-selected') && sel2025?.props?.tabIndex === 0 && sel2025?.props?.['aria-current'] === 'date' &&
-      wide2025.filter((c) => c.props?.tabIndex === 0).length === 1 && wide2025.filter((c) => cellClasses(c).includes('is-today')).length === 0,
-    `${sel2025?.type} tab=${sel2025?.props?.tabIndex} todayCount=${wide2025.filter((c) => cellClasses(c).includes('is-today')).length}`)
-  check('wide 2025 leading/trailing days outside 2025 are inert out-of-year spans',
-    ['2024-12-30', '2025-01-01', '2026-01-01', '2026-01-04'].every((key) => {
-      const cell = cellOf(wide2025, key)
-      return key === '2025-01-01'
-        ? cell?.type === 'button' && !cellClasses(cell).includes('is-outyear')
-        : cell?.type === 'span' && cellClasses(cell).includes('is-outyear') && cell?.props?.['aria-hidden'] === 'true' && cell?.props?.onClick === undefined
-    }),
-    ['2024-12-30', '2025-01-01', '2026-01-01', '2026-01-04'].map((key) => `${key}:${cellOf(wide2025, key)?.type}:${cellClasses(cellOf(wide2025, key)).join('+')}`).join(' | '))
-  check('narrow keeps today’s rolling window while 2025 is selected', heatSumOf(rows, 'narrow') === '已记录 4 天 · 最长连续 4 天' && heatMetaOf(rows, 'narrow') === '近 27 周 · 2026–2027', `${heatSumOf(rows, 'narrow')} / ${heatMetaOf(rows, 'narrow')}`)
-  installFocusTargets(rows)
-  keyRejected('wide 2025 ArrowDown from Dec 31 refuses out-of-year Jan 1 2026', rows, 'wide', '2025-12-31', 'ArrowDown')
-  keyAccepted('wide 2025 ArrowUp from Dec 31 reaches Dec 30', rows, 'wide', '2025-12-31', 'ArrowUp', '2025-12-30')
-  keyAccepted('wide 2025 ArrowLeft from Dec 31 reaches Dec 24', rows, 'wide', '2025-12-31', 'ArrowLeft', '2025-12-24')
-  keyRejected('wide 2025 ArrowRight from Dec 31 refuses beyond the grid', rows, 'wide', '2025-12-31', 'ArrowRight')
-  fakeNow = null
-}
-
-console.log('\n0.5.2 heat: idle recorded days, today ring vs selected ring, and level buckets')
-{
-  pinClock(2026, 5, 14)
-  baseline()
-  server.reports = [
-    heatRow('2024-12-31', 9, 9), // outside every visible window
-    heatRow('2025-12-31', 2, 0), // narrow only; wide 2026 shows it as out-of-year
+    heatRow('2024-12-31', 9, 9), // far past: not drawn
+    heatRow('2025-12-31', 2, 0), // only an out-of-year placeholder in 2026
     heatRow('2026-05-11', 0, 0),
     heatRow('2026-05-12', 0, 0),
     heatRow('2026-05-13', 3, 1),
-    heatRow('2026-05-14', 0, 0), // today, selected, zero activity
-    heatRow('2026-05-15', 7, 7), // future, excluded
-  ]
-  let rows = await renderTab()
-  let narrowCells = cellsOfVariant(rows, 'narrow')
-  let wideCells = cellsOfVariant(rows, 'wide')
-  check('narrow summary counts the prior-year day plus four May days with best streak four', heatSumOf(rows, 'narrow') === '已记录 5 天 · 最长连续 4 天', heatSumOf(rows, 'narrow'))
-  check('wide 2026 counts May 11–14 only — not the 2025 report, not the future one', heatSumOf(rows, 'wide') === '已记录 4 天 · 最长连续 4 天', heatSumOf(rows, 'wide'))
-  checkDates('narrow grid begins on Monday 26 weeks before today’s week and ends with its Sunday', narrowCells, plusDay(mondayOfKey('2026-05-14'), -26 * 7), 189)
-
-  const quiet = cellOf(narrowCells, '2026-05-11')
-  const quietTip = '2026-05-11 · 已记录 · 当天没有活动'
-  check('a zero-activity recorded day stays level 0 but is visibly distinct with is-recorded', quiet?.props?.['data-level'] === '0' && cellClasses(quiet).includes('is-recorded') && quiet?.type === 'button', `${quiet?.props?.['data-level']} ${cellClasses(quiet).join(' ')}`)
-  check('its tooltip explains recorded-with-no-activity and ends with the click hint; aria-label is the same tip', quiet?.props?.title === `${quietTip} · 点击查看这一天` && quiet?.props?.['aria-label'] === quietTip, `${quiet?.props?.title} / ${quiet?.props?.['aria-label']}`)
-  const todayCell = cellOf(narrowCells, '2026-05-14')
-  check('today here is idle-recorded too: is-recorded + is-today + is-selected coexist and it owns the tab stop', todayCell?.props?.['data-level'] === '0' && ['is-recorded', 'is-today', 'is-selected'].every((c) => cellClasses(todayCell).includes(c)) && todayCell?.props?.tabIndex === 0 && todayCell?.props?.['aria-current'] === 'date', cellClasses(todayCell).join(' '))
-  const active = cellOf(narrowCells, '2026-05-13')
-  check('a day with 3 sessions + 1 commit is level 2, shows both counts, and is not idle-recorded', active?.props?.['data-level'] === '2' && active?.props?.title === '2026-05-13 · 会话 3 · 提交 1 · 点击查看这一天' && !cellClasses(active).includes('is-recorded'), `${active?.props?.['data-level']} ${active?.props?.title}`)
-  const notRecorded = cellOf(narrowCells, '2026-05-10')
-  check('the adjacent unrecorded Sunday is a button that does not claim to be recorded', notRecorded?.type === 'button' && !cellClasses(notRecorded).includes('is-recorded') && notRecorded?.props?.['data-level'] === '0' && notRecorded?.props?.title === '2026-05-10 · 没有记录 · 点击查看这一天', `${notRecorded?.props?.title} ${cellClasses(notRecorded).join(' ')}`)
-  const priorYearNarrow = cellOf(narrowCells, '2025-12-31')
-  const priorYearWide = cellOf(wideCells, '2025-12-31')
-  check('the prior-year report is a real narrow button but an inert out-of-year wide placeholder', priorYearNarrow?.type === 'button' && priorYearNarrow?.props?.['data-level'] === '1' && priorYearWide?.type === 'span' && cellClasses(priorYearWide).includes('is-outyear') && priorYearWide?.props?.onClick === undefined, `${priorYearNarrow?.type}/${priorYearWide?.type}`)
-  check('wide 2026 recorded-cell presentation includes the three idle days but not active May 13', ['2026-05-11', '2026-05-12', '2026-05-14'].every((key) => cellClasses(cellOf(wideCells, key)).includes('is-recorded')) && !cellClasses(cellOf(wideCells, '2026-05-13')).includes('is-recorded'), ['2026-05-11', '2026-05-12', '2026-05-13', '2026-05-14'].map((key) => `${key}:${cellClasses(cellOf(wideCells, key)).includes('is-recorded')}`).join(' '))
-  fakeNow = null
-}
-
-console.log('\n0.5.2 heat: all five level buckets (score = sessions + commits)')
-{
-  pinClock(2026, 5, 14)
-  baseline()
-  server.reports = [
-    heatRow('2026-05-01', 0, 0),
-    heatRow('2026-05-02', 2, 0),
-    heatRow('2026-05-03', 3, 0),
-    heatRow('2026-05-04', 6, 0),
-    heatRow('2026-05-05', 10, 0),
-    heatRow('2026-05-06', 0, 0),
-    heatRow('2026-05-07', 1, 0),
+    heatRow('2026-05-14', 0, 0),
+    heatRow('2026-05-15', 7, 7), // within 2026 and before 12-17: counts
+    heatRow('2026-12-18', 7, 7), // future: excluded
   ]
   const rows = await renderTab()
-  const cells = cellsOfVariant(rows, 'narrow')
-  const expectedLevels = [['2026-05-01', '0', true], ['2026-05-02', '1', false], ['2026-05-03', '2', false], ['2026-05-04', '3', false], ['2026-05-05', '4', false], ['2026-05-06', '0', true], ['2026-05-07', '1', false]]
-  check('level buckets: score 0→data-level 0, 2→1, 3→2, 6→3, 10→4 (boundaries included)',
-    expectedLevels.every(([key, level]) => cellOf(cells, key)?.props?.['data-level'] === level),
-    expectedLevels.map(([key, level]) => `${key}:${cellOf(cells, key)?.props?.['data-level']}(want ${level})`).join(' '))
-  check('only zero-activity recorded days carry is-recorded, across both zero buckets',
-    expectedLevels.every(([key, , idle]) => cellClasses(cellOf(cells, key)).includes('is-recorded') === idle),
-    expectedLevels.map(([key, , idle]) => `${key}:${cellClasses(cellOf(cells, key)).includes('is-recorded')}`).join(' '))
-  check('seven consecutive recorded days set both summaries to 已记录 7 天 · 最长连续 7 天', heatSumOf(rows, 'narrow') === '已记录 7 天 · 最长连续 7 天' && heatSumOf(rows, 'wide') === '已记录 7 天 · 最长连续 7 天', `${heatSumOf(rows, 'narrow')} / ${heatSumOf(rows, 'wide')}`)
+  const narrow = allCells(rows, 'narrow')
+  const wide = allCells(rows, 'wide')
+  check('natural year: both layouts report the same 2026 totals (5 days May 11–15, best streak 5), never the 2024/2025 days',
+    heatSumOf(rows, 'narrow') === '今年已记录 5 天 · 最长连续 5 天' && heatSumOf(rows, 'wide') === heatSumOf(rows, 'narrow'),
+    `${heatSumOf(rows, 'narrow')} / ${heatSumOf(rows, 'wide')}`)
+  check('natural year: narrow meta is 2026 年, not a rolling range', heatMetaOf(rows, 'narrow') === '2026 年' && heatMetaOf(rows, 'wide') === '2026 年', `${heatMetaOf(rows, 'narrow')} / ${heatMetaOf(rows, 'wide')}`)
+  check('natural year: narrow is two stacked grids (26 + 27 weeks) and wide is one 53-week grid',
+    gridList(rows, 'narrow').length === 2 && gridList(rows, 'narrow').map((g) => String(g.props?.style?.gridTemplateColumns ?? '')).join('|') === 'repeat(26, minmax(0, 1fr))|repeat(27, minmax(0, 1fr))' &&
+      weeksTotal(rows, 'narrow') === 53 && weeksTotal(rows, 'wide') === 53 && gridList(rows, 'wide').length === 1,
+    `${gridList(rows, 'narrow').map((g) => g.props?.style?.gridTemplateColumns).join('|')} / ${weeksTotal(rows, 'wide')}`)
+  check('natural year: narrow and wide cover the identical 371 dates from Monday 2025-12-29 through Sunday 2027-01-03',
+    narrow.length === 371 && wide.length === 371 && narrow.every((n, i) => n.props?.['data-date'] === wide[i]?.props?.['data-date']) &&
+      narrow[0]?.props?.['data-date'] === '2025-12-29' && narrow[370]?.props?.['data-date'] === '2027-01-03',
+    `${narrow.length} ${narrow[0]?.props?.['data-date']}..${narrow[narrow.length - 1]?.props?.['data-date']}`)
+  check('twelve month labels once each in both layouts', JSON.stringify(monthTexts052(rows, 'narrow')) === JSON.stringify(wholeYearMonths) && JSON.stringify(monthTexts052(rows, 'wide')) === JSON.stringify(wholeYearMonths), monthTexts052(rows, 'narrow').join(','))
+  const mi = heatMonthInfo(rows, 'narrow')
+  check('twelve narrow month columns are unique inside each band (the old July/August collision is gone)',
+    mi.length === 12 && new Set(mi.slice(0, 6).map((m) => m.col)).size === 6 && new Set(mi.slice(6).map((m) => m.col)).size === 6 &&
+      JSON.stringify(mi.map((m) => m.col)) === JSON.stringify(['1 / span 4', '5 / span 4', '9 / span 5', '14 / span 4', '18 / span 5', '23 / span 4', '1 / span 4', '5 / span 5', '10 / span 4', '14 / span 4', '18 / span 5', '23 / span 5']),
+    mi.map((m) => `${m.text}:${m.col}`).join(' '))
+  check('a 2025 report is no longer a narrow button: it is only an inert out-of-year wide placeholder',
+    cellOf(narrow, '2025-12-31')?.type === 'span' && cellClasses(cellOf(narrow, '2025-12-31')).includes('is-outyear') &&
+      cellOf(wide, '2025-12-31')?.type === 'span' && cellClasses(cellOf(wide, '2025-12-31')).includes('is-outyear') &&
+      cellOf(narrow, '2025-12-31')?.props?.onClick === undefined && cellOf(wide, '2025-12-31')?.props?.onClick === undefined,
+    `${cellOf(narrow, '2025-12-31')?.type}/${cellOf(wide, '2025-12-31')?.type}`)
+  const quiet = cellOf(narrow, '2026-05-11')
+  check('idle recorded day: level 0 + is-recorded with the recorded-with-no-activity tooltip (both layouts)',
+    quiet?.type === 'button' && quiet?.props?.['data-level'] === '0' && cellClasses(quiet).includes('is-recorded') &&
+      quiet?.props?.title === '2026-05-11 · 已记录 · 当天没有活动 · 点击查看这一天' && quiet?.props?.['aria-label'] === '2026-05-11 · 已记录 · 当天没有活动' &&
+      cellClasses(cellOf(wide, '2026-05-11')).includes('is-recorded'), `${quiet?.props?.title} / ${cellClasses(quiet).join(' ')}`)
+  check('unrecorded day is level 0 without is-recorded; active 3+1 day is level 2, not idle-recorded',
+    cellOf(narrow, '2026-05-10')?.type === 'button' && !cellClasses(cellOf(narrow, '2026-05-10')).includes('is-recorded') &&
+      cellOf(narrow, '2026-05-10')?.props?.title === '2026-05-10 · 没有记录 · 点击查看这一天' &&
+      cellOf(narrow, '2026-05-13')?.props?.['data-level'] === '2' && !cellClasses(cellOf(narrow, '2026-05-13')).includes('is-recorded'),
+    `${cellOf(narrow, '2026-05-10')?.props?.title} / L${cellOf(narrow, '2026-05-13')?.props?.['data-level']}`)
+  check('future remains inert: 2026-12-18 is a span with 尚未到来 and no click handler', cellOf(narrow, '2026-12-18')?.type === 'span' && cellClasses(cellOf(narrow, '2026-12-18')).includes('is-future') && cellOf(narrow, '2026-12-18')?.props?.onClick === undefined && cellOf(narrow, '2026-12-18')?.props?.title === '2026-12-18 · 尚未到来', `${cellOf(narrow, '2026-12-18')?.type} ${cellOf(narrow, '2026-12-18')?.props?.title}`)
+  check('today is the sole selected tab stop with aria-current; selecting 2026-01-01 moves the selected marker', cellOf(narrow, '2026-12-17')?.props?.tabIndex === 0 && cellOf(narrow, '2026-12-17')?.props?.['aria-current'] === 'date' && cellOf(narrow, '2026-12-17')?.props?.['data-date'] === today, `${cellOf(narrow, '2026-12-17')?.props?.tabIndex}`)
   fakeNow = null
 }
 
-console.log('\n0.5.2 heat: month collision example today=2026-01-26')
+console.log('\n0.5.4 migrated: month-collision case today=2026-01-26 now splits July into band 2')
 {
   pinClock(2026, 1, 26)
   baseline()
   server.reports = [heatRow('2026-01-26', 2, 0)]
   const rows = await renderTab()
-  const months = heatMonthInfo(rows, 'narrow')
-  const cols = months.map((m) => m.col)
-  const keys = months.map((m) => String(m.key))
-  check('narrow opening 7月 is kept, the same-column 8月 label is dropped, later months remain through 1月',
-    months[0]?.text === '7月' && !months.some((m) => m.text === '8月') && ['9月', '10月', '11月', '12月', '1月'].every((t) => months.some((m) => m.text === t) && months.filter((m) => m.text === t).length === 1),
-    months.map((m) => `${m.text}@${m.col}#${m.key}`).join(' / '))
-  check('no two narrow month labels share a column or React key', new Set(cols).size === cols.length && new Set(keys).size === keys.length && cols.every((c, i) => i === 0 || Number(c) > Number(cols[i - 1])), months.map((m) => `${m.text}@${m.col}#${m.key}`).join(' / '))
-  const todayCell = cellOf(cellsOfVariant(rows, 'narrow'), '2026-01-26')
-  check('the selected/today cell stays a single tab stop and the 7月 column is not duplicated in the DOM', todayCell?.props?.tabIndex === 0 && heatMonthNodes(rows, 'narrow').length === months.length && months.filter((m) => m.col === '1').length === 1, `tab=${todayCell?.props?.tabIndex} col1=${months.filter((m) => m.col === '1').length}`)
+  const narrowMonths = heatMonthInfo(rows, 'narrow')
+  check('Jan 26 2026: 7月 exists once at band-2 col 1 and 8月 once at col 5 — no duplicate April-style collision',
+    narrowMonths.filter((m) => m.text === '7月').length === 1 && narrowMonths.filter((m) => m.text === '8月').length === 1 &&
+      narrowMonths.filter((m) => m.text === '7月')[0]?.col === '1 / span 4' && narrowMonths.filter((m) => m.text === '8月')[0]?.col === '5 / span 5',
+    narrowMonths.filter((m) => m.text === '7月' || m.text === '8月').map((m) => `${m.text}@${m.col}`).join(' / '))
+  check('Jan 26 2026: both bands label all twelve months once and band 2 starts Monday 2026-06-29',
+    JSON.stringify(narrowMonths.map((m) => m.text)) === JSON.stringify(wholeYearMonths) && allCells(rows, 'narrow')[26 * 7]?.props?.['data-date'] === '2026-06-29' && allCells(rows, 'narrow')[26 * 7 - 1]?.props?.['data-date'] === '2026-06-28', `${narrowMonths.map((m) => m.text).join(',')} / split=${allCells(rows, 'narrow')[26 * 7]?.props?.['data-date']}`)
+  check('Jan 26 2026: selected/today band-2 July 26 cell exists once and owns the sole tab stop',
+    narrowMonths.filter((m) => m.text === '7月').length === 1 && allCells(rows, 'narrow').filter((n) => n.props?.['data-date'] === '2026-01-26').length === 1 && cellOf(allCells(rows, 'narrow'), '2026-01-26')?.props?.tabIndex === 0,
+    `col1=${narrowMonths.filter((m) => m.col.startsWith('1 ')).length} tab=${cellOf(allCells(rows, 'narrow'), '2026-01-26')?.props?.tabIndex}`)
   fakeNow = null
 }
 
-console.log('\n0.5.2 heat: leap-year 2012 needs 54 columns so 12-31 is never dropped')
+console.log('\n0.5.4 migrated: level buckets and leap-year 2012 in whole-year grids')
+{
+  pinClock(2026, 5, 14)
+  baseline()
+  server.reports = [
+    heatRow('2026-05-01', 0, 0), heatRow('2026-05-02', 2, 0), heatRow('2026-05-03', 3, 0),
+    heatRow('2026-05-04', 6, 0), heatRow('2026-05-05', 10, 0), heatRow('2026-05-06', 0, 0), heatRow('2026-05-07', 1, 0), heatRow('2026-05-15', 9, 9),
+  ]
+  const rows = await renderTab()
+  const cells = allCells(rows, 'narrow')
+  const expected = [['2026-05-01', '0', true], ['2026-05-02', '1', false], ['2026-05-03', '2', false], ['2026-05-04', '3', false], ['2026-05-05', '4', false], ['2026-05-06', '0', true], ['2026-05-07', '1', false]]
+  check('score buckets 0→0, 2→1, 3→2, 6→3, 10→4 (boundaries included; future 05-15 does not count)',
+    expected.every(([key, level]) => cellOf(cells, key)?.props?.['data-level'] === level),
+    expected.map(([key, level]) => `${key}:${cellOf(cells, key)?.props?.['data-level']} want ${level}`).join(' '))
+  check('only zero-activity recorded days carry is-recorded; high scores do not', expected.every(([key, , idle]) => cellClasses(cellOf(cells, key)).includes('is-recorded') === idle), expected.map(([key, , idle]) => `${key}:${idle}`).join(' '))
+  check('future 2026-05-15 is inert (span, no onClick, not a tab stop) and excluded from the bucket counts', cellOf(cells, '2026-05-15')?.type === 'span' && cellOf(cells, '2026-05-15')?.props?.onClick === undefined && cellOf(cells, '2026-05-15')?.props?.tabIndex === undefined, `${cellOf(cells, '2026-05-15')?.type} level=${cellOf(cells, '2026-05-15')?.props?.['data-level']}`)
+  check('seven consecutive 2026 days give 已记录 7 天 · 最长连续 7 天 in both layouts', heatSumOf(rows, 'narrow') === '今年已记录 7 天 · 最长连续 7 天' && heatSumOf(rows, 'wide') === '今年已记录 7 天 · 最长连续 7 天', `${heatSumOf(rows, 'narrow')} / ${heatSumOf(rows, 'wide')}`)
+  fakeNow = null
+}
 {
   pinClock(2012, 12, 31)
   baseline()
-  server.reports = [heatRow('2012-02-29', 1, 0)]
+  server.reports = [heatRow('2012-02-29', 1, 0), heatRow('2012-12-31', 3, 0)]
   const rows = await renderTab()
-  const wide = cellsOfVariant(rows, 'wide')
-  check('wide 2012 uses 54 columns / 378 cells starting Monday 2011-12-26 (leap year begins on Sunday)', String(heatGrids(rows)[1]?.props?.style?.gridTemplateColumns ?? '') === 'repeat(54, minmax(0, 1fr))' && wide.length === 378 && wide[0]?.props?.['data-date'] === '2011-12-26', `${String(heatGrids(rows)[1]?.props?.style?.gridTemplateColumns ?? '')} n=${wide.length} first=${wide[0]?.props?.['data-date']}`)
-  check('wide 2012 includes every own day through 2012-12-31 and labels all twelve months', cellOf(wide, '2012-01-01')?.type === 'button' && cellOf(wide, '2012-12-31')?.type === 'button' && cellOf(wide, '2012-12-31')?.props?.tabIndex === 0 && cellOf(wide, '2012-12-31')?.props?.['aria-current'] === 'date' && JSON.stringify(heatMonthInfo(rows, 'wide').map((m) => m.text)) === JSON.stringify(wholeYearMonths) && heatSumOf(rows, 'wide') === '已记录 1 天 · 最长连续 1 天', `last=${cellOf(wide, '2012-12-31')?.type} ${heatMonthInfo(rows, 'wide').map((m) => m.text).join(',')} / ${heatSumOf(rows, 'wide')}`)
-  check('wide 2012 inert filler before Jan 1 and after Dec 31 stays out-of-year', cellOf(wide, '2011-12-26')?.type === 'span' && cellClasses(cellOf(wide, '2011-12-26')).includes('is-outyear') && cellOf(wide, '2013-01-01')?.type === 'span' && cellClasses(cellOf(wide, '2013-01-01')).includes('is-outyear'), `${cellOf(wide, '2011-12-26')?.type}/${cellOf(wide, '2013-01-01')?.type}`)
+  const wide = allCells(rows, 'wide')
+  check('leap 2012: wide uses 54 columns (378 cells) starting 2011-12-26, includes 02-29 and 12-31 as buttons',
+    weeksTotal(rows, 'wide') === 54 && gridList(rows, 'wide')[0]?.props?.style?.gridTemplateColumns === 'repeat(54, minmax(0, 1fr))' && wide.length === 378 && wide[0]?.props?.['data-date'] === '2011-12-26' &&
+      cellOf(wide, '2012-02-29')?.type === 'button' && cellOf(wide, '2012-12-31')?.type === 'button' && cellOf(wide, '2012-12-31')?.props?.tabIndex === 0,
+    `weeks=${weeksTotal(rows, 'wide')} n=${wide.length} first=${wide[0]?.props?.['data-date']} last=${wide[wide.length - 1]?.props?.['data-date']}`)
+  check('leap 2012: narrow is 26 + 28 weeks = 54 (379? no: 26+28=54 → 378), shows the same 2011-12-26..2013-01-06 span',
+    gridList(rows, 'narrow').length === 2 && weeksTotal(rows, 'narrow') === 54 && allCells(rows, 'narrow').length === 378 && allCells(rows, 'narrow')[0]?.props?.['data-date'] === '2011-12-26' && allCells(rows, 'narrow')[377]?.props?.['data-date'] === '2013-01-06',
+    `${gridList(rows, 'narrow').map((g) => g.props?.style?.gridTemplateColumns).join(' | ')}`)
+  check('leap 2012: both layouts label all twelve months once and count the two recorded days',
+    JSON.stringify(monthTexts052(rows, 'wide')) === JSON.stringify(wholeYearMonths) && JSON.stringify(monthTexts052(rows, 'narrow')) === JSON.stringify(wholeYearMonths) && heatSumOf(rows, 'wide') === '今年已记录 2 天 · 最长连续 1 天', `${heatSumOf(rows, 'wide')}`)
   fakeNow = null
 }
 

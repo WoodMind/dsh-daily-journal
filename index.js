@@ -31,7 +31,7 @@ import { entriesOf, hasEntries, normaliseEntry, entryKey } from './lib/entries.j
 import { descriptionOf, renderIcs, summaryOf } from './lib/ics.js'
 import { scopedManualMarkdown } from './lib/manual.js'
 import { writeCalendarEvent } from './lib/calendar.js'
-import { startDailyRunner } from './lib/scheduler.js'
+import { catchUpDate, deliverDailyReport, startDailyRunner } from './lib/scheduler.js'
 import { dayWindow, localDateKey, shiftDate, windowOf } from './lib/dates.js'
 import {
   CategoryError,
@@ -272,6 +272,10 @@ export async function apply(ctx, config) {
   })
   ctx.effect(() => () => tmeetLogin.dispose(), 'daily-report: tmeet login')
   let stopDailyRunner = null
+  // The date the daily runner last started a build for in this process. Used
+  // only to keep the startup catch-up from building the same day twice when
+  // the app starts within the catch-up delay before the scheduled minute.
+  let lastDailyRunDate = null
   const publicConfig = () => ({
     scheduleEnabled: scheduleState.enabled,
     scheduleTime: scheduleState.time,
@@ -281,16 +285,11 @@ export async function apply(ctx, config) {
     exportDir: config.exportDir,
   })
   const runDailyReport = async () => {
-    const date = shiftDate(localDateKey(Date.now()), -1)
-    const record = await build(date)
-    if (!config.pushEnabled) return
-    const results = await push(date)
-    if (results.length === 0) return
-    const failed = results.filter((result) => !result.ok)
-    if (failed.length > 0) {
-      logger.warn(`daily-report: ${date} delivered to ${results.length - failed.length}/${results.length} targets`)
-    }
-    logger.info?.(`daily-report: ${date} built (${record.stats.sessions} sessions) and pushed to ${results.length} targets`)
+    // A scheduled fire writes the report of the day it fires on ("today"), not
+    // yesterday: the 18:00 run on the 17th builds the 17th's snapshot.
+    const now = Date.now()
+    lastDailyRunDate = localDateKey(now)
+    return deliverDailyReport({ now, build, push, pushEnabled: config.pushEnabled, logger })
   }
   const rearmDailyRunner = () => {
     if (stopDailyRunner) {
@@ -1418,14 +1417,25 @@ export async function apply(ctx, config) {
   // not something that needs to be written by one.
   // The runner only fires while the app is open. A machine that was asleep at
   // the scheduled minute would otherwise never get that day's report, so the
-  // startup path fills in yesterday whenever it is still missing.
+  // startup path fills in today's report once today's scheduled minute has
+  // already passed and that report is still missing. Before the minute the
+  // runner itself will build today's report, so the catch-up must not start
+  // early; a report already present (or one the runner just started building)
+  // is left untouched.
   ctx.effect(() => {
     let disposed = false
     const timer = setTimeout(() => {
-      if (disposed || !scheduleState.enabled) return
-      const date = shiftDate(localDateKey(Date.now()), -1)
-      if (read(date) !== undefined) return
+      if (disposed) return
       void (async () => {
+        const now = Date.now()
+        const today = localDateKey(now)
+        const date = catchUpDate({
+          now,
+          time: scheduleState.time,
+          enabled: scheduleState.enabled,
+          hasReport: read(today) !== undefined || lastDailyRunDate === today,
+        })
+        if (date === null) return
         try {
           const record = await build(date)
           if (!config.pushEnabled) return
