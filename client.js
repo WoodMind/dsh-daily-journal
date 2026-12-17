@@ -275,7 +275,6 @@ window.__ModuleLoader__.load({
       errCategoryUnknown: '找不到这个分类，请刷新后再试。',
       errServer: '服务端出错了。',
       summaryTitle: '摘要',
-      reportEditOpen: '编辑日报',
       reportEditTitle: '编辑日报',
       reportEditLabel: '日报正文',
       reportEditSub: '直接修改整篇日报，腾讯会议、Git 提交、会话、待办和完成/进行中/待开始等分组都会按这里保存的正文显示。保存后导出、推送、同步日历都使用这一版。',
@@ -289,6 +288,13 @@ window.__ModuleLoader__.load({
       reportResetDone: '已恢复自动生成。',
       reportSaveFailed: '保存失败，请重试。',
       reportResetFailed: '恢复自动生成失败，请重试。',
+      reportAdvancedEdit: '高级编辑（Markdown）',
+      summaryReadonly: '只读',
+      detailEditHint: '点每条后面的铅笔，可以直接改这一条。',
+      itemEditAria: '编辑这一条',
+      itemEditLabel: '这一条的内容',
+      itemEditEmpty: '这一条不能为空。',
+      itemEditStale: '这一条的内容已经变了，请取消后重新编辑。',
     }
     const en = {
       title: 'Daily',
@@ -544,7 +550,6 @@ window.__ModuleLoader__.load({
       errCategoryUnknown: 'That category no longer exists. Refresh and try again.',
       errServer: 'The server failed.',
       summaryTitle: 'Summary',
-      reportEditOpen: 'Edit report',
       reportEditTitle: 'Edit report',
       reportEditLabel: 'Report text',
       reportEditSub: 'Edit the whole report directly. Tencent Meeting, Git commits, sessions, todos and groups such as Done / Doing / To do all follow the text saved here. Export, push and calendar sync use this version after saving.',
@@ -558,6 +563,13 @@ window.__ModuleLoader__.load({
       reportResetDone: 'Restored the auto-generated report.',
       reportSaveFailed: 'Save failed. Try again.',
       reportResetFailed: 'Could not restore the auto-generated report. Try again.',
+      reportAdvancedEdit: 'Advanced edit (Markdown)',
+      summaryReadonly: 'Read-only',
+      detailEditHint: 'Use the pencil beside an item to edit just that line.',
+      itemEditAria: 'Edit this item',
+      itemEditLabel: 'Item text',
+      itemEditEmpty: 'This item cannot be empty.',
+      itemEditStale: 'This item changed in the meantime. Cancel and edit it again.',
     }
 
     /**
@@ -1911,6 +1923,12 @@ window.__ModuleLoader__.load({
           index += 1
           continue
         }
+        if (/^([-*_])(?:\s*\1){2,}$/.test(trimmed)) {
+          // 0.5.3: a thematic break is structure, never an editable paragraph.
+          blocks.push({ kind: 'hr' })
+          index += 1
+          continue
+        }
         if (trimmed.startsWith('> ')) {
           const quoted = []
           while (index < lines.length && lines[index].trim().startsWith('> ')) {
@@ -1929,8 +1947,14 @@ window.__ModuleLoader__.load({
             // A deeper indent is a child of the previous item.
             const nested = /^\s{2,}[-*]\s+/.test(current)
             const text = currentTrimmed.replace(/^[-*]\s+/, '')
-            if (nested && items.length > 0) items[items.length - 1].children.push(text)
-            else items.push({ text, children: [] })
+            // 0.5.3: keep the source line and its marker/indent so an in-place
+            // edit can rewrite exactly this line without touching the rest.
+            const marker = /^(\s*[-*]\s+)/.exec(current)
+            if (nested && items.length > 0) {
+              items[items.length - 1].children.push({ text, line: index, endLine: index, prefix: marker ? marker[1] : '  - ' })
+            } else {
+              items.push({ text, children: [], line: index, endLine: index, prefix: marker ? marker[1] : '- ' })
+            }
             index += 1
           }
           blocks.push({ kind: 'list', items })
@@ -1939,13 +1963,19 @@ window.__ModuleLoader__.load({
         if (/^\d+\.\s+/.test(trimmed)) {
           const items = []
           while (index < lines.length && /^\d+\.\s+/.test(lines[index].trim())) {
-            items.push(lines[index].trim().replace(/^\d+\.\s+/, ''))
+            const current = lines[index]
+            const marker = /^(\s*\d+\.\s+)/.exec(current)
+            items.push({
+              text: current.trim().replace(/^\d+\.\s+/, ''),
+              line: index, endLine: index, prefix: marker ? marker[1] : '1. ',
+            })
             index += 1
           }
           blocks.push({ kind: 'ordered', items })
           continue
         }
         // Paragraph: consecutive plain lines.
+        const paragraphFrom = index
         const paragraph = []
         while (index < lines.length) {
           const current = lines[index].trim()
@@ -1953,6 +1983,7 @@ window.__ModuleLoader__.load({
           if (
             current.length === 0 ||
             /^#{1,3}\s+/.test(current) ||
+            /^([-*_])(?:\s*\1){2,}$/.test(current) ||
             current.startsWith('> ') ||
             startsTable ||
             /^[-*]\s+/.test(current) ||
@@ -1963,14 +1994,15 @@ window.__ModuleLoader__.load({
           paragraph.push(current)
           index += 1
         }
-        if (paragraph.length > 0) blocks.push({ kind: 'paragraph', text: paragraph.join(' ') })
-        else {
+        if (paragraph.length > 0) {
+          blocks.push({ kind: 'paragraph', text: paragraph.join(' '), line: paragraphFrom, endLine: index - 1 })
+        } else {
           // A line the narrow vocabulary does not know (`#### ...`, `#tag`,
           // or a lone `|` cell without a separator) used to satisfy every
           // break condition above without any branch consuming it: the
           // paragraph stayed empty and the loop never advanced. Show such a
           // line as plain text instead of hanging the whole panel.
-          blocks.push({ kind: 'paragraph', text: trimmed })
+          blocks.push({ kind: 'paragraph', text: trimmed, line: index, endLine: index })
           index += 1
         }
       }
@@ -2009,30 +2041,84 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function renderBlock(block, key) {
+    /**
+     * Render one prose block. `ed` (0.5.3, optional) carries the per-item edit
+     * affordances: `active` is the id of the item being edited, `editor(kind,
+     * id)` the inline textarea node, and `button(kind, id, meta)` the pencil.
+     * Without it the output is the read-only prose of old.
+     */
+    function renderBlock(block, key, ed) {
       // Group headings are extracted by `tabGroups` and rendered as group
       // headers; a heading reaching this point is decoration only.
       if (block.kind === 'heading') return null
+      if (block.kind === 'hr') return h('hr', { key, className: 'dsh-dr-hr' })
+      const canEdit = ed !== undefined && ed !== null
+      const active = canEdit ? ed.active : ''
+      const isEditing = (id, meta) => (canEdit && typeof ed.isEditing === 'function' ? ed.isEditing(id, meta) === true : active === id)
+      const pencil = (id, meta) => (canEdit && typeof meta.line === 'number' && meta.line >= 0 ? ed.button('md', id, meta) : null)
       if (block.kind === 'list') {
         return h('ul', { key, className: 'dsh-dr-list' }, block.items.map((item, i) => {
           const text = typeof item === 'string' ? item : item.text
           const children = typeof item === 'string' ? [] : (item.children ?? [])
-          return h('li', { key: i, className: 'dsh-dr-li' }, [
-            h('span', { key: 't' }, inline(text, `${key}-${i}`)),
-            children.length === 0
-              ? null
-              : h('ul', { key: 'c', className: 'dsh-dr-list dsh-dr-list-child' }, children.map((child, j) =>
-                  h('li', { key: j, className: 'dsh-dr-li' }, inline(typeof child === 'string' ? child : (child?.text ?? ''), `${key}-${i}-${j}`)))),
-          ])
+          const id = `${key}:${i}`
+          const meta = {
+            kind: 'md', id, text,
+            line: typeof item === 'string' ? -1 : item.line,
+            endLine: typeof item === 'string' ? -1 : (item.endLine ?? item.line),
+            prefix: typeof item === 'string' ? '- ' : (item.prefix ?? '- '),
+          }
+          const childList = children.length === 0
+            ? null
+            : h('ul', { key: 'c', className: 'dsh-dr-list dsh-dr-list-child' }, children.map((child, j) => {
+                const childText = typeof child === 'string' ? child : (child?.text ?? '')
+                const childId = `${key}:${i}:c${j}`
+                const childMeta = {
+                  kind: 'md', id: childId, text: childText,
+                  line: typeof child === 'string' ? -1 : child.line,
+                  endLine: typeof child === 'string' ? -1 : (child.endLine ?? child.line),
+                  prefix: typeof child === 'string' ? '  - ' : (child.prefix ?? '  - '),
+                }
+                return h('li', { key: j, className: 'dsh-dr-li' + (isEditing(childId, childMeta) ? ' is-editing' : '') },
+                  isEditing(childId, childMeta)
+                    ? ed.editor('md', childId)
+                    : [h('span', { key: 't' }, inline(childText, `${key}-${i}-${j}`)), pencil(childId, childMeta)].filter((node) => node !== null))
+              }))
+          const body = isEditing(id, meta)
+            ? [ed.editor('md', id), childList]
+            : [h('span', { key: 't' }, inline(text, `${key}-${i}`)), pencil(id, meta), childList]
+          return h('li', { key: i, className: 'dsh-dr-li' + (isEditing(id, meta) ? ' is-editing' : '') }, body.filter((node) => node !== null))
         }))
       }
       if (block.kind === 'ordered') {
-        return h('ol', { key, className: 'dsh-dr-olist' }, block.items.map((item, i) =>
-          h('li', { key: i }, inline(typeof item === 'string' ? item : item.text, `${key}-${i}`))))
+        return h('ol', { key, className: 'dsh-dr-olist' }, block.items.map((item, i) => {
+          const text = typeof item === 'string' ? item : item.text
+          const id = `${key}:o${i}`
+          const meta = {
+            kind: 'md', id, text,
+            line: typeof item === 'string' ? -1 : item.line,
+            endLine: typeof item === 'string' ? -1 : (item.endLine ?? item.line),
+            prefix: typeof item === 'string' ? '1. ' : (item.prefix ?? '1. '),
+          }
+          return h('li', { key: i }, isEditing(id, meta)
+            ? ed.editor('md', id)
+            : [h('span', { key: 't' }, inline(text, `${key}-${i}`)), pencil(id, meta)].filter((node) => node !== null))
+        }))
       }
       if (block.kind === 'quote') return h('blockquote', { key, className: 'dsh-dr-quote' }, inline(block.text, key))
       if (block.kind === 'table') return tableBlock(block, key)
-      return h('p', { key, className: 'dsh-dr-para' }, inline(block.text, key))
+      const pid = `${key}:p`
+      const pmeta = {
+        kind: 'md', id: pid, text: block.text, prefix: '',
+        line: typeof block.line === 'number' ? block.line : -1,
+        endLine: typeof block.endLine === 'number' ? block.endLine : (typeof block.line === 'number' ? block.line : -1),
+      }
+      if (isEditing(pid, pmeta)) return h('div', { key, className: 'dsh-dr-para dsh-dr-paraedit' }, ed.editor('md', pid))
+      const paragraphChildren = [inline(block.text, key)]
+      if (canEdit) {
+        const button = pencil(pid, pmeta)
+        if (button !== null) paragraphChildren.push(button)
+      }
+      return h('p', { key, className: 'dsh-dr-para' }, paragraphChildren)
     }
 
     const SUMMARY_CATEGORY = { 工作: 'work', 学习: 'study', 个人研究: 'research', work: 'work', study: 'study', research: 'research' }
@@ -2102,7 +2188,7 @@ window.__ModuleLoader__.load({
 
     function countBlocks(blocks) {
       return blocks.reduce((n, b) => {
-        if (b.kind === 'heading') return n
+        if (b.kind === 'heading' || b.kind === 'hr') return n
         if (b.kind === 'list' || b.kind === 'ordered') return n + b.items.length
         // A table, paragraph or quote is content even without list items.
         return n + 1
@@ -2683,6 +2769,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
 .dsh-dr-hm[data-level="4"] { background: var(--drj-hm4); }
 .dsh-dr-hm.is-future { background: transparent; box-shadow: inset 0 0 0 1px var(--drj-hm-future); cursor: default; }
 .dsh-dr-hm.is-outyear { background: transparent; box-shadow: none; cursor: default; }
+.dsh-dr-hm:disabled { cursor: default; }
 .dsh-dr-hm.is-recorded { background-color: var(--drj-hm-rec0); box-shadow: inset 0 0 0 1.5px var(--drj-hm-rec); }
 .dsh-dr-hm.is-today { box-shadow: 0 0 0 1.5px var(--drj-card), 0 0 0 3px var(--drj-primary); }
 .dsh-dr-hm.is-selected { box-shadow: 0 0 0 1.5px var(--drj-card), 0 0 0 3px var(--drj-primary); }
@@ -2976,6 +3063,32 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
 .dsh-dr-resetconfirm { display: flex; flex-direction: column; gap: 8px; margin-top: 13px; padding: 10px 11px; border-radius: 11px; background: var(--drj-tile); min-width: 0; }
 .dsh-dr-resetconfirmtext { margin: 0; font-size: 12px; line-height: 1.6; color: var(--drj-text); overflow-wrap: anywhere; }
 .dsh-dr-resetconfirmbtns { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+
+/* ---------------------------------------------- per-item editing (0.5.3) --- */
+.dsh-dr-readonlytag { display: inline-flex; align-items: center; min-height: 18px; padding: 0 6px; border-radius: 999px; background: var(--drj-tile); color: var(--drj-tertiary); font-size: 10.5px; font-weight: 500; white-space: nowrap; }
+.dsh-dr-itemeditbtn {
+  appearance: none; display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 32px; height: 32px; margin: -6px 0 -6px 2px; padding: 0; vertical-align: middle;
+  border: 0; border-radius: 7px; background: transparent; color: var(--drj-tertiary); cursor: pointer;
+}
+.dsh-dr-itemeditbtn:hover:not(:disabled) { color: var(--drj-primary); background: var(--drj-blue-soft); }
+.dsh-dr-itemeditbtn:disabled { opacity: .35; cursor: default; }
+.dsh-dr-li.is-editing::before { top: 12px; }
+.dsh-dr-inlineeditor { display: flex; flex-direction: column; gap: 6px; min-width: 0; margin: 3px 0 4px; }
+.dsh-dr-li .dsh-dr-inlineeditor, .dsh-dr-olist .dsh-dr-inlineeditor { flex: 1 1 auto; }
+.dsh-dr-inlineeditor .dsh-dr-inlineinput { width: 100%; min-height: 54px; resize: vertical; padding: 7px 9px; border: 1px solid var(--drj-border); border-radius: 9px; background: var(--drj-card); color: var(--drj-text); font-family: inherit; font-size: 13px; line-height: 1.6; }
+.dsh-dr-inlineeditor .dsh-dr-sheeterror { margin: 0; }
+.dsh-dr-itemeditrow { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.dsh-dr-itemeditaction { min-height: 30px; padding: 0 12px; border-radius: 9px; font-size: 12.5px; }
+.dsh-dr-paraedit { display: flex; flex-direction: column; min-width: 0; }
+.dsh-dr-paraedit .dsh-dr-inlineeditor { flex: 1 1 auto; }
+.dsh-dr-hr { border: 0; border-top: 1px solid var(--drj-hairline); margin: 9px 0; }
+.dsh-dr-detailfoot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--drj-hairline); min-width: 0; }
+.dsh-dr-detailfoot .dsh-dr-linkbtn { font-size: 12px; }
+.dsh-dr-advancedit { display: inline-flex; align-items: center; gap: 4px; }
+.dsh-dr-detailhint { flex: 1 1 100%; min-width: 0; font-size: 11.5px; line-height: 1.55; color: var(--drj-tertiary); overflow-wrap: anywhere; }
+.dsh-dr-detailreset { flex: 1 1 100%; margin-top: 0; padding: 8px 10px; min-width: 0; }
+.dsh-dr-detailreset .dsh-dr-sheeterror { margin: 0; }
 
 /* ------------------------------------------------------------------ toast --- */
 .dsh-dr-toast {
@@ -3287,6 +3400,16 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
       const [reportEditBusy, setReportEditBusy] = useState(false)
       const [reportEditError, setReportEditError] = useState('')
       const [reportResetConfirm, setReportResetConfirm] = useState(false)
+      // 0.5.3 per-item in-place editing: one item at a time (a generated line
+      // or a handwritten entry), plus a lightweight reset confirmation at the
+      // bottom of the detail card.
+      const [itemEdit, setItemEdit] = useState(null)
+      const [itemDraft, setItemDraft] = useState('')
+      const [itemError, setItemError] = useState('')
+      const [itemBusy, setItemBusy] = useState(false)
+      const [footerResetConfirm, setFooterResetConfirm] = useState(false)
+      const [footerResetBusy, setFooterResetBusy] = useState(false)
+      const [footerResetError, setFooterResetError] = useState('')
       // Category configuration owns every tab, chip and summary label. The
       // built-ins are shown until the first answer so the panel never opens
       // without its three long-standing buckets.
@@ -3550,6 +3673,16 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         void loadEntries(date).catch((cause) => setError(describeError(cause, t)))
       }, [date, loadReport, loadEntries, t])
 
+      // 0.5.3: a half-written item belongs to the day and tab it was opened on.
+      // Leaving either discards the draft (already-saved text is untouched).
+      useEffect(() => {
+        setItemEdit(null)
+        setItemDraft('')
+        setItemError('')
+        setFooterResetConfirm(false)
+        setFooterResetError('')
+      }, [date, detailTab, view])
+
       // Poll only while an attempt is pending, with the meeting pane on screen
       // and meeting reading switched on: leaving the pane or turning the switch
       // off tears the timer down and aborts any in-flight read. Every tick
@@ -3690,6 +3823,9 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
       // ------------------------------------------------------------ writing ---
 
       const chooseDate = (next) => {
+        // While an item save is in flight (or its reset question is open) the
+        // day must not move: its answer belongs to the day it was sent for.
+        if (itemBusy || footerResetBusy) { setMenu(''); return }
         if (typeof next !== 'string' || next.length === 0) { setMenu(''); return }
         if (next > today) { setMenu(''); return }
         fallbackRef.current = ''
@@ -3699,15 +3835,26 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         setFormOpen('')
         setEditId('')
         setEditError('')
+        setItemEdit(null)
+        setItemDraft('')
+        setItemError('')
+        setFooterResetConfirm(false)
+        setFooterResetError('')
         setDate(next)
         scrollToTop(`${uid}-body`)
       }
 
       const switchView = (next) => {
+        if (itemBusy || footerResetBusy) return
         if (next === view) return
         setMenu('')
         setConfirm('')
         setFormOpen('')
+        setItemEdit(null)
+        setItemDraft('')
+        setItemError('')
+        setFooterResetConfirm(false)
+        setFooterResetError('')
         setView(next)
         scrollToTop(`${uid}-body`)
       }
@@ -4069,6 +4216,9 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         setSheetError('')
         setConfirm('')
         setMenu('')
+        if (itemEdit !== null) clearItemEdit()
+        setFooterResetConfirm(false)
+        setFooterResetError('')
         setSheetOpen(true)
         nextFrame(() => focusEl(`${uid}-sheet-text`))
       }
@@ -4083,6 +4233,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
 
       const submitSheet = async () => {
         if (addLock.active || sheetBusy) return
+        if (itemEdit !== null) clearItemEdit()
         const text = sheetText.trim()
         if (text.length === 0) { setSheetError(t('errEmptyText')); return }
         if (text.length > 500) { setSheetError(t('errTextTooLong')); return }
@@ -4129,6 +4280,11 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         setReportDraft(String(record.markdown ?? ''))
         setConfirm('')
         setMenu('')
+        setItemEdit(null)
+        setItemDraft('')
+        setItemError('')
+        setFooterResetConfirm(false)
+        setFooterResetError('')
         setReportEditOpen(true)
         nextFrame(() => focusEl(`${uid}-reportedit-text`))
       }
@@ -4193,6 +4349,189 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         }
       }
 
+      // --------------------------------------------------------- item edits ---
+
+      const itemEditReturnId = (edit) => {
+        if (!edit) return ''
+        if (edit.kind === 'md') return `${uid}-itemedit-${edit.id}`
+        return `${uid}-entryedit-${edit.entryId}`
+      }
+
+      const clearItemEdit = () => {
+        setItemEdit(null)
+        setItemDraft('')
+        setItemError('')
+      }
+
+      const startItemEdit = (meta) => {
+        if (busy !== '' || reportLoading || itemBusy || footerResetBusy) return
+        if (meta === null || meta === undefined || meta.line < 0) return
+        setReportEditOpen(false)
+        setConfirm('')
+        setMenu('')
+        setFooterResetConfirm(false)
+        setFooterResetError('')
+        // Keep the exact source lines this item pointed at when it opened; a
+        // save refuses to rewrite them if the report has changed since.
+        const rawLines = typeof record?.markdown === 'string' ? record.markdown.split('\n') : []
+        const raw = meta.kind === 'md' && typeof meta.line === 'number' && typeof meta.endLine === 'number'
+          ? rawLines.slice(meta.line, meta.endLine + 1).join('\n')
+          : ''
+        setItemEdit({ ...meta, raw })
+        setItemDraft(String(meta.text ?? ''))
+        setItemError('')
+        nextFrame(() => focusEl(`${uid}-itemedit-input`))
+      }
+
+      const cancelItemEdit = () => {
+        if (itemBusy) return
+        const edit = itemEdit
+        clearItemEdit()
+        if (edit !== null) nextFrame(() => focusEl(itemEditReturnId(edit)))
+      }
+
+      const onItemEditKeyDown = (event) => {
+        const key = event?.key
+        if (key === 'Escape') {
+          if (typeof event.preventDefault === 'function') event.preventDefault()
+          if (typeof event.stopPropagation === 'function') event.stopPropagation()
+          if (!itemBusy) cancelItemEdit()
+          return
+        }
+        if (key !== 'Enter' || event?.shiftKey === true) return
+        // Never commit while an IME is composing (Chinese input needs Enter
+        // to accept a candidate, not to save).
+        if (event?.isComposing === true || event?.nativeEvent?.isComposing === true) return
+        if (typeof event.preventDefault === 'function') event.preventDefault()
+        void saveItemEdit()
+      }
+
+      const saveItemEdit = async () => {
+        if (addLock.active || itemBusy || reportEditBusy || footerResetBusy || busy !== '' || reportLoading) return
+        const edit = itemEdit
+        if (!edit || !date) return
+        const day = date
+        const clean = String(itemDraft ?? '').replace(/[\r\n]+/g, ' ').replace(/\s+/g, ' ').trim()
+        if (clean.length === 0) {
+          setItemError(t('itemEditEmpty'))
+          nextFrame(() => focusEl(`${uid}-itemedit-input`))
+          return
+        }
+        setItemError('')
+        if (edit.kind === 'md') {
+          const source = String(record?.markdown ?? '')
+          const lines = source.split('\n')
+          if (edit.line < 0 || edit.line >= lines.length || edit.endLine < edit.line || edit.endLine >= lines.length) {
+            setItemError(t('reportSaveFailed'))
+            nextFrame(() => focusEl(`${uid}-itemedit-input`))
+            return
+          }
+          // The report may have moved on since the pencil was clicked (a new
+          // entry, a rebuild, another tab's save): never rewrite a shifted line.
+          if (typeof edit.raw === 'string' && lines.slice(edit.line, edit.endLine + 1).join('\n') !== edit.raw) {
+            setItemError(t('itemEditStale'))
+            nextFrame(() => focusEl(`${uid}-itemedit-input`))
+            return
+          }
+          // Rewrite only this item's source lines: keep every other byte, and
+          // keep the CR of a CRLF source on the replaced line.
+          const cr = lines[edit.endLine].endsWith('\r') ? '\r' : ''
+          const replacement = String(edit.prefix ?? '') + clean + cr
+          const nextMarkdown = lines.slice(0, edit.line).concat([replacement], lines.slice(edit.endLine + 1)).join('\n')
+          addLock.active = true
+          setItemBusy(true)
+          try {
+            const result = await call('report-edit', { date: day, markdown: nextMarkdown })
+            // The day may have changed while the request was in flight: never
+            // apply an old day's answer to the page that is showing now.
+            if (viewRef.current !== day) return
+            if (result?.report && typeof result.report === 'object') setRecord(result.report)
+            clearItemEdit()
+            notify(t('entryUpdated'))
+            nextFrame(() => focusEl(itemEditReturnId(edit)))
+          } catch (cause) {
+            if (viewRef.current !== day) return
+            setItemError(t('reportSaveFailed'))
+            nextFrame(() => focusEl(`${uid}-itemedit-input`))
+          } finally {
+            addLock.active = false
+            setItemBusy(false)
+          }
+          return
+        }
+        // A handwritten entry keeps its id, kind and category; only the text
+        // changes, so it stays where the person put it.
+        addLock.active = true
+        setItemBusy(true)
+        try {
+          const result = await call('entries', {
+            date: day, id: edit.entryId, kind: edit.entryKind, text: clean, category: edit.entryCategory,
+          })
+          if (viewRef.current !== day) return
+          if (entriesRef.current === day && Array.isArray(result?.entries)) {
+            setEntries(result.entries)
+            setEntriesFor(day)
+          } else {
+            try { await loadEntries(day) } catch { /* the inline error below covers the save */ }
+            if (viewRef.current !== day) return
+          }
+          clearItemEdit()
+          await loadReport(day)
+          if (viewRef.current !== day) return
+          notify(t('entryUpdated'))
+          nextFrame(() => focusEl(itemEditReturnId(edit)))
+        } catch (cause) {
+          if (viewRef.current !== day) return
+          setItemError(describeError(cause, t))
+          nextFrame(() => focusEl(`${uid}-itemedit-input`))
+        } finally {
+          addLock.active = false
+          setItemBusy(false)
+        }
+      }
+
+      // "恢复自动生成" at the bottom of the detail card: a small in-place
+      // confirmation instead of opening the whole-report editor.
+      const askFooterReset = () => {
+        if (busy !== '' || reportLoading || itemBusy || reportEditBusy || footerResetBusy) return
+        if (!record?.manualMarkdown) return
+        setConfirm('')
+        setMenu('')
+        setFooterResetError('')
+        if (itemEdit !== null) clearItemEdit()
+        setFooterResetConfirm(true)
+        nextFrame(() => focusEl(`${uid}-detail-reset-cancel`))
+      }
+
+      const cancelFooterReset = () => {
+        if (footerResetBusy) return
+        setFooterResetConfirm(false)
+        setFooterResetError('')
+        nextFrame(() => focusEl(`${uid}-detail-reset`))
+      }
+
+      const confirmFooterReset = async () => {
+        if (addLock.active || footerResetBusy || !date) return
+        if (!record?.manualMarkdown) { setFooterResetConfirm(false); return }
+        const day = date
+        addLock.active = true
+        setFooterResetBusy(true)
+        setFooterResetError('')
+        try {
+          const result = await call('report-edit', { date: day, reset: true })
+          if (viewRef.current === day && result?.report && typeof result.report === 'object') setRecord(result.report)
+          setFooterResetConfirm(false)
+          notify(t('reportResetDone'))
+          nextFrame(() => focusEl(`${uid}-report-edit`))
+        } catch (cause) {
+          setFooterResetError(t('reportResetFailed'))
+          nextFrame(() => focusEl(`${uid}-detail-reset-confirm`))
+        } finally {
+          addLock.active = false
+          setFooterResetBusy(false)
+        }
+      }
+
       // ------------------------------------------------------------ read view ---
 
       const info = date ? describeDay(date, t) : { weekday: '', relative: '' }
@@ -4215,6 +4554,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
             key, id: `${uid}-view-${key}`, type: 'button', role: 'tab',
             className: 'dsh-dr-segbtn' + (active ? ' is-on' : ''),
             'aria-selected': active, 'aria-controls': `${uid}-viewpanel`, tabIndex: active ? 0 : -1,
+            disabled: itemBusy || footerResetBusy,
             onClick: () => switchView(key),
             onKeyDown: (event) => handleTabKey(event, [{ key: 'read' }, { key: 'manage' }], index, `${uid}-view-`, switchView),
           }, label)
@@ -4309,6 +4649,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
                 'data-level': String(cell.level), 'data-date': cell.key, title: `${tip} · ${t('heatOpenHint')}`, 'aria-label': tip,
                 tabIndex: cell.key === tabStopKey ? 0 : -1,
                 'aria-current': cell.key === date ? 'date' : undefined,
+                disabled: itemBusy || footerResetBusy,
                 onClick: () => chooseDate(cell.key),
                 onKeyDown: (event) => {
                   const key = event?.key
@@ -4411,22 +4752,15 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         h('button', { key: 'go', type: 'button', className: 'dsh-dr-linkbtn', disabled: busy !== '', onClick: () => { setPane('targets'); switchView('manage') } }, t('goAddTarget')),
       ]) : null
 
-      const reportEditButton = h('button', {
-        key: 'edit', id: `${uid}-report-edit`, type: 'button', className: 'dsh-dr-editreportbtn',
-        'data-report-edit': 'open', 'aria-haspopup': 'dialog', 'aria-controls': `${uid}-reportedit`,
-        disabled: busy !== '' || reportLoading,
-        onClick: openReportEdit,
-      }, [
-        h(Icon, { key: 'i', name: 'edit', size: 13 }),
-        t('reportEditOpen'),
-      ])
-
+      // 0.5.3: the summary is a read-only digest. Editing happens item by item
+      // in the detail list below; the whole-report Markdown editor is only a
+      // small optional link at the bottom of that card.
       const summaryEl = hasReport
-        ? h('div', { key: 'summary', className: 'dsh-dr-summarysection' }, [
+        ? h('div', { key: 'summary', className: 'dsh-dr-summarysection', 'data-report-edit': 'summary-readonly', 'data-summary-readonly': 'true' }, [
             h('div', { key: 'bar', className: 'dsh-dr-summarybar' }, [
               h('span', { key: 'label', className: 'dsh-dr-summarybartitle' }, t('summaryTitle')),
+              h('span', { key: 'ro', className: 'dsh-dr-readonlytag', 'data-report-edit': 'readonly-tag' }, t('summaryReadonly')),
               record?.manualMarkdown ? h('span', { key: 'manual', className: 'dsh-dr-manualtag', 'data-report-edit': 'manual' }, t('reportManualBadge')) : null,
-              reportEditButton,
             ]),
             summaryRows.length === 0
               ? h('p', { key: 'empty', className: 'dsh-dr-catempty', style: { padding: '8px 0 0', textAlign: 'left' } }, t('summaryEmpty'))
@@ -4463,7 +4797,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         h(Icon, { key: 'i', name: 'calendar', size: 15 }),
         h('select', {
           key: 's', className: 'dsh-dr-datein', 'aria-label': t('pickDate'), value: date,
-          disabled: busy !== '' || options.length === 0, onChange: (event) => chooseDate(event.target.value),
+          disabled: busy !== '' || itemBusy || reportLoading || options.length === 0, onChange: (event) => chooseDate(event.target.value),
         }, options.map((option) => h('option', { key: option.value, value: option.value }, dayLabels[option.value]))),
       ])
 
@@ -4474,7 +4808,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
               key: 'prev', type: 'button', className: 'dsh-dr-iconbtn',
               'aria-label': fill(t('prevDayOn'), { date: shortDate(addDays(date, -1)) }),
               title: fill(t('prevDayOn'), { date: shortDate(addDays(date, -1)) }),
-              disabled: busy !== '' || !date, onClick: () => chooseDate(addDays(date, -1)),
+              disabled: busy !== '' || itemBusy || !date, onClick: () => chooseDate(addDays(date, -1)),
             }, h(Icon, { name: 'left', size: 17 })),
             h('h1', { key: 'title', className: 'dsh-dr-daytitle' }, longDate),
             h('span', { key: 'wd', className: 'dsh-dr-weekday' }, info.weekday),
@@ -4482,13 +4816,13 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
               key: 'next', type: 'button', className: 'dsh-dr-iconbtn',
               'aria-label': fill(t('nextDayOn'), { date: shortDate(addDays(date, 1)) }),
               title: fill(t('nextDayOn'), { date: shortDate(addDays(date, 1)) }),
-              disabled: busy !== '' || !date || date >= today, onClick: () => chooseDate(addDays(date, 1)),
+              disabled: busy !== '' || itemBusy || !date || date >= today, onClick: () => chooseDate(addDays(date, 1)),
             }, h(Icon, { name: 'right', size: 17 })),
           ]),
           h('div', { key: 'tools', className: 'dsh-dr-datetools' }, [
             dateSelect,
             h('button', {
-              key: 'today', type: 'button', className: 'dsh-dr-todaybtn', disabled: busy !== '' || !date || date === today,
+              key: 'today', type: 'button', className: 'dsh-dr-todaybtn', disabled: busy !== '' || itemBusy || !date || date === today,
               onClick: () => chooseDate(today),
             }, t('today')),
           ]),
@@ -4529,6 +4863,62 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         return { groups: list, loose: base.loose }
       }
 
+      // Per-item in-place editor (0.5.3): a textarea + error + save/cancel
+      // that replaces just the one item being edited.
+      const itemEditDisabled = itemBusy || busy !== '' || reportLoading || reportEditBusy || footerResetBusy
+      const itemEditor = (kind, id) => h('div', {
+        key: 'editor', className: 'dsh-dr-inlineeditor', 'data-report-edit-item': 'editor',
+        'data-item-kind': kind === 'entry' ? 'manual' : 'md', 'data-item-key': id,
+      }, [
+        h('textarea', {
+          key: 'input', id: `${uid}-itemedit-input`, className: 'dsh-dr-textarea dsh-dr-inlineinput',
+          'data-report-edit-item': 'input', 'aria-label': t('itemEditLabel'), value: itemDraft, rows: 2,
+          disabled: itemBusy || busy !== '' || reportLoading,
+          onChange: (event) => {
+            setItemDraft(String(event?.target?.value ?? ''))
+            setItemError('')
+          },
+          onKeyDown: onItemEditKeyDown,
+        }),
+        itemError.length > 0
+          ? h('p', { key: 'err', className: 'dsh-dr-sheeterror', 'data-report-edit-item': 'error', role: 'alert', 'aria-live': 'assertive' }, itemError)
+          : null,
+        h('div', { key: 'actions', className: 'dsh-dr-itemeditrow' }, [
+          h('button', { key: 'cancel', type: 'button', className: 'dsh-dr-ghost dsh-dr-itemeditaction', 'data-report-edit-item': 'cancel', disabled: itemBusy || busy !== '' || reportLoading, onClick: cancelItemEdit }, t('cancel')),
+          h('button', { key: 'save', type: 'button', className: 'dsh-dr-primary dsh-dr-itemeditaction', 'data-report-edit-item': 'save', disabled: itemBusy || busy !== '' || reportLoading, onClick: () => { void saveItemEdit() } }, itemBusy ? t('workingSave') : t('saveLabel')),
+        ]),
+      ])
+      const itemButton = (kind, id, meta) => {
+        // A screen reader hears which item this pencil edits, not just "edit".
+        const snippet = String(meta?.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 18)
+        const editName = snippet.length > 0 ? `${t('itemEditAria')}：${snippet}` : t('itemEditAria')
+        return h('button', {
+          key: 'edit', id: kind === 'entry' ? `${uid}-entryedit-${id}` : `${uid}-itemedit-${id}`, type: 'button',
+          className: 'dsh-dr-itemeditbtn', 'data-report-edit-item': 'edit',
+          'data-item-kind': kind === 'entry' ? 'manual' : 'md', 'data-item-key': String(id),
+          'aria-label': editName, title: editName, disabled: itemEditDisabled,
+          onClick: () => startItemEdit(meta),
+        }, h(Icon, { name: 'edit', size: 12 }))
+      }
+      // The editor follows the item it was opened on, even if a refresh moved
+      // it to another position. The old line numbers stay in `itemEdit`, so a
+      // save after such a move is still refused as stale (raw guard).
+      const mdEdit = {
+        active: itemEdit !== null && itemEdit.kind === 'md' ? itemEdit.id : '',
+        editor: itemEditor,
+        button: itemButton,
+        isEditing: (id, meta) => {
+          if (itemEdit === null || itemEdit.kind !== 'md') return false
+          if (meta && typeof itemEdit.raw === 'string' && typeof meta.line === 'number' && meta.line >= 0) {
+            const current = String(record?.markdown ?? '').split('\n')
+            if (current.slice(meta.line, meta.endLine + 1).join('\n') === itemEdit.raw) return true
+            if (current.join('\n').includes(itemEdit.raw)) return false
+          }
+          if (itemEdit.id === id) return true
+          return false
+        },
+      }
+
       let detailBody = null
       if (reportLoading || (!loaded && date.length === 0)) {
         detailBody = h('div', { key: 'loading', className: 'dsh-dr-loading', role: 'status', 'aria-busy': 'true' }, [
@@ -4542,7 +4932,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         const hasContent = built.groups.length > 0 || built.loose.length > 0
         detailBody = h('div', { key: 'detail', className: 'dsh-dr-detailbody' }, [
           built.loose.length > 0
-            ? h('div', { key: 'loose', className: 'dsh-dr-prose dsh-dr-loose' }, built.loose.map((block, i) => renderBlock(block, `loose-${i}`)))
+            ? h('div', { key: 'loose', className: 'dsh-dr-prose dsh-dr-loose' }, built.loose.map((block, i) => renderBlock(block, `loose-${i}`, mdEdit)))
             : null,
           built.groups.length > 0
             ? h('div', { key: 'groups', className: 'dsh-dr-groups' }, built.groups.map((group, i) => {
@@ -4555,9 +4945,20 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
                     h('span', { key: 'count', className: 'dsh-dr-gcount' }, String(count)),
                   ]),
                   h('div', { key: 'body', className: 'dsh-dr-gbody dsh-dr-prose' }, [
-                    ...group.blocks.map((block, j) => renderBlock(block, `g${i}-${j}`)),
+                    ...group.blocks.map((block, j) => renderBlock(block, `g${i}-${j}`, mdEdit)),
                     group.manual.length > 0
-                      ? h('ul', { key: 'manual', className: 'dsh-dr-list' }, group.manual.map((entry, j) => h('li', { key: entry.id ?? j, className: 'dsh-dr-li' }, inline(entry.text, `manual-${i}-${j}`))))
+                      ? h('ul', { key: 'manual', className: 'dsh-dr-list' }, group.manual.map((entry, j) => {
+                          const eid = `entry:${entry.id}`
+                          const activeEntry = itemEdit !== null && itemEdit.kind === 'entry' && itemEdit.entryId === entry.id
+                          const meta = {
+                            kind: 'entry', id: eid, entryId: entry.id, entryKind: entry.kind,
+                            entryCategory: entry.category, text: entry.text, line: 0, endLine: 0, prefix: '',
+                          }
+                          return h('li', { key: entry.id ?? j, className: 'dsh-dr-li' + (activeEntry ? ' is-editing' : '') },
+                            activeEntry
+                              ? itemEditor('entry', eid)
+                              : [h('span', { key: 't' }, inline(entry.text, `manual-${i}-${j}`)), itemButton('entry', entry.id, meta)].filter((node) => node !== null))
+                        }))
                       : null,
                   ]),
                 ])
@@ -4577,6 +4978,42 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
             : null,
         ])
       }
+
+      // 0.5.3: the optional whole-report Markdown editor (and the reset entry
+      // once the text is hand-edited) lives at the bottom of the detail card,
+      // out of the summary's way. Resetting asks in place, never by opening
+      // the editor.
+      const detailFoot = hasReport && activeTab
+        ? h('div', { key: 'detailfoot', className: 'dsh-dr-detailfoot' }, [
+            footerResetConfirm
+              ? h('div', { key: 'resetq', className: 'dsh-dr-resetconfirm dsh-dr-detailreset' }, [
+                  h('p', { key: 'q', className: 'dsh-dr-resetconfirmtext', 'data-report-edit': 'reset-question' }, t('reportResetConfirm')),
+                  footerResetError.length > 0
+                    ? h('p', { key: 'e', className: 'dsh-dr-sheeterror', 'data-report-edit': 'reset-error', role: 'alert', 'aria-live': 'assertive' }, footerResetError)
+                    : null,
+                  h('div', { key: 'b', className: 'dsh-dr-resetconfirmbtns' }, [
+                    h('button', { key: 'no', id: `${uid}-detail-reset-cancel`, type: 'button', className: 'dsh-dr-ghost', 'data-report-edit': 'reset-cancel', disabled: footerResetBusy, onClick: cancelFooterReset }, t('cancel')),
+                    h('button', { key: 'yes', id: `${uid}-detail-reset-confirm`, type: 'button', className: 'dsh-dr-danger-solid', 'data-report-edit': 'reset-confirm', disabled: footerResetBusy, onClick: () => { void confirmFooterReset() } }, footerResetBusy ? t('workingSave') : t('reportResetConfirmYes')),
+                  ]),
+                ])
+              : [
+                  h('button', {
+                    key: 'adv', id: `${uid}-report-edit`, type: 'button', className: 'dsh-dr-linkbtn dsh-dr-advancedit',
+                    'data-report-edit': 'open', 'aria-haspopup': 'dialog', 'aria-controls': `${uid}-reportedit`,
+                    disabled: busy !== '' || reportLoading || itemBusy || reportEditBusy,
+                    onClick: openReportEdit,
+                  }, [h(Icon, { key: 'i', name: 'edit', size: 12 }), t('reportAdvancedEdit')]),
+                  record?.manualMarkdown
+                    ? h('button', {
+                        key: 'reset', id: `${uid}-detail-reset`, type: 'button', className: 'dsh-dr-linkbtn dsh-dr-detailresetbtn',
+                        'data-report-edit': 'reset-open', disabled: busy !== '' || reportLoading || itemBusy || reportEditBusy || footerResetBusy,
+                        onClick: askFooterReset,
+                      }, t('reportReset'))
+                    : null,
+                  h('span', { key: 'hint', className: 'dsh-dr-detailhint' }, t('detailEditHint')),
+                ].filter((node) => node !== null),
+          ])
+        : null
 
       const detailCard = hasReport && activeTab ? h('section', { key: 'detail', className: 'dsh-dr-card dsh-dr-detail' }, [
         h('div', { key: 'bar', className: 'dsh-dr-tabsbar' }, [
@@ -4604,6 +5041,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
           }, t('addEntryOpen')),
         ]),
         h('div', { key: 'panel', id: `${uid}-dp-${activeTab.key}`, role: 'tabpanel', 'aria-labelledby': `${uid}-dt-${activeTab.key}` }, detailBody),
+        detailFoot,
       ]) : null
 
       const loadingCard = (!hasReport && (reportLoading || (!loaded && date.length === 0)))
@@ -5386,6 +5824,18 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
             if (reportResetConfirm) cancelReportResetConfirm()
             else closeReportEdit()
           }
+          return
+        }
+        if (itemEdit !== null) {
+          if (typeof event.preventDefault === 'function') event.preventDefault()
+          if (typeof event.stopPropagation === 'function') event.stopPropagation()
+          if (!itemBusy) cancelItemEdit()
+          return
+        }
+        if (footerResetConfirm) {
+          if (typeof event.preventDefault === 'function') event.preventDefault()
+          if (typeof event.stopPropagation === 'function') event.stopPropagation()
+          if (!footerResetBusy) cancelFooterReset()
           return
         }
         if (menu !== '') setMenu('')

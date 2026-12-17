@@ -3127,7 +3127,10 @@ console.log('panel: editing the whole report (0.5.1)')
   const textareaOf = () => rows.find((n) => n.type === 'textarea' && n.props?.['data-report-edit'] === 'input')
   const triggerId = String(editEntry()?.props?.id ?? '')
 
-  check('the read view shows a visible 编辑日报 entry inside the summary heading row', editEntry() !== undefined && textOf(editEntry()) === '编辑日报' && rows.some((n) => classesOf(n).includes('dsh-dr-summarybar') && flatten(n).some((c) => c === editEntry())), textOf(editEntry()))
+  // 0.5.3: the whole-report editor is no longer the main entry and no longer
+  // sits in the summary; only a quiet 高级编辑 link at the bottom of the detail card.
+  check('the whole-report entry is the quiet 高级编辑（Markdown） link at the bottom of the detail card, not in the summary', editEntry() !== undefined && textOf(editEntry()) === '高级编辑（Markdown）' && rows.some((n) => classesOf(n).includes('dsh-dr-detailfoot') && flatten(n).some((c) => c === editEntry())) && !rows.some((n) => classesOf(n).includes('dsh-dr-summarysection') && flatten(n).some((c) => c === editEntry())), textOf(editEntry()))
+  check('the summary is marked read-only and has no edit button of any kind', byHook('summary-readonly') !== undefined && byHook('summary-readonly')?.props?.['data-summary-readonly'] === 'true' && byHook('readonly-tag') !== undefined && !flatten(byHook('summary-readonly')).some((c) => c.props?.['data-report-edit'] === 'open' || c.props?.['data-report-edit-item'] === 'edit'), JSON.stringify(byHook('summary-readonly')?.props ?? null))
   check('the entry is a real enabled button with a stable data hook', editEntry()?.type === 'button' && editEntry()?.props?.['aria-haspopup'] === 'dialog' && editEntry()?.props?.disabled === false && triggerId.endsWith('-report-edit'), triggerId)
   check('the summary heading row shows 摘要 and no manual badge yet', rows.some((n) => classesOf(n).includes('dsh-dr-summarybartitle') && textOf(n) === '摘要') && byHook('manual') === undefined)
 
@@ -3156,7 +3159,7 @@ console.log('panel: editing the whole report (0.5.1)')
   rows = await rerender()
   flushFrames()
   check('cancel closes the dialog without saving', dialogOf(rows) === undefined && reportEditPosts().length === 0)
-  check('focus returns to the 编辑日报 button after cancel', focused[focused.length - 1] === 'trigger', focused.join(','))
+  check('focus returns to the 高级编辑（Markdown） link after cancel', focused[focused.length - 1] === 'trigger', focused.join(','))
 
   // Escape closes, and a dirty draft is simply discarded (no confirm dialog).
   editEntry().props.onClick()
@@ -3185,7 +3188,7 @@ console.log('panel: editing the whole report (0.5.1)')
   check('the saved text is rendered at once from the returned report (summary + details)', hasText(rows, '手工改过的重点') && hasText(rows, '手工添加的一条完成'), textsOf(rows).filter((x) => x.includes('手工')).join(' / '))
   check('the saved report is not re-fetched; the POST answer updated the state', routes.filter((r) => r === 'get' || r.startsWith('get?')).length === getsBeforeSave, routes.slice(-4).join(','))
   check('a 已手工编辑 badge appears after the save', textOf(byHook('manual')) === '已手工编辑')
-  check('focus returns to 编辑日报 after the save', focused[focused.length - 1] === 'trigger', focused.join(','))
+  check('focus returns to the 高级编辑（Markdown） link after the save', focused[focused.length - 1] === 'trigger', focused.join(','))
 
   // ---- reopen: manual text is the starting value and reset is offered ----
   byHook('open')?.props?.onClick?.()
@@ -3329,6 +3332,358 @@ console.log('panel: editing the whole report (0.5.1)')
   baseline({ reports: [] })
   rows = await renderTab()
   check('no 编辑日报 entry when the shown day has no report', rows.every((n) => n.props?.['data-report-edit'] !== 'open'))
+}
+
+console.log('panel: editing single items in place (0.5.3)')
+{
+  const ORIGINAL = markdownFor(YESTERDAY)
+  const REPORT_EDIT = () => posts.filter((p) => p.path === 'report-edit')
+  const itemHook = (rows, value) => rows.filter((n) => n.props?.['data-report-edit-item'] === value)
+  const liOf = (rows, needle) => {
+    const ordered = rowsByClass(rows, 'dsh-dr-olist').reduce((all, ol) => all.concat(flatten(ol).filter((n) => n.type === 'li')), [])
+    return rowsByClass(rows, 'dsh-dr-li').concat(ordered).filter((n) => textOf(n).includes(needle)).sort((a, b) => textOf(a).length - textOf(b).length)[0]
+  }
+  const pencilOf = (rows, needle) => {
+    const li = liOf(rows, needle)
+    return li === undefined ? undefined : flatten(li).find((n) => n.props?.['data-report-edit-item'] === 'edit')
+  }
+  const inputNow = (rows) => itemHook(rows, 'input')[0]
+  const liBeingEdited = (rows) => rowsByClass(rows, 'dsh-dr-li').find((n) => classesOf(n).includes('is-editing'))
+  const clickPencil = async (rows, needle) => {
+    pencilOf(rows, needle)?.props?.onClick?.()
+    await sleep(10)
+    return rerender()
+  }
+
+  // ---- a generated bullet: open, rewrite, save only that line ----
+  baseline()
+  let rows = await renderTab()
+  let pencil = pencilOf(rows, '重排了工具栏分组')
+  check('a generated detail bullet carries a pencil with a stable hook and a readable label', pencil !== undefined && pencil.type === 'button' && pencil.props?.['data-item-kind'] === 'md' && String(pencil.props?.['data-item-key'] ?? '').length > 0 && pencil.props?.['aria-label'] === '编辑这一条：重排了工具栏分组' && pencil.props?.disabled === false, JSON.stringify(pencil?.props ?? null).slice(0, 180))
+  const summaryNode = rows.find((n) => n.props?.['data-report-edit'] === 'summary-readonly')
+  const summaryBefore = textOf(summaryNode)
+  check('the summary has no per-item pencil and keeps its text untouched', summaryNode !== undefined && !flatten(summaryNode).some((n) => n.props?.['data-report-edit-item'] === 'edit') && summaryBefore.includes('重排了工具栏分组'), summaryBefore.slice(0, 60))
+
+  rows = await clickPencil(rows, '重排了工具栏分组')
+  let input = inputNow(rows)
+  check('clicking a pencil turns that bullet into an inline textarea pre-filled with its text', input !== undefined && input.props?.value === '重排了工具栏分组' && input.props?.['aria-label'] === '这一条的内容' && rowsByClass(rows, 'dsh-dr-inlineeditor').length === 1 && flatten(liBeingEdited(rows)).some((n) => n.props?.['data-report-edit-item'] === 'editor'), JSON.stringify(input?.props ?? null).slice(0, 140))
+  focused.length = 0
+  const bulletPencilId = String(pencil?.props?.id ?? '')
+  focusables.set(String(input?.props?.id ?? ''), { focus: () => focused.push('item-input') })
+  flushFrames()
+  check('the inline textarea receives focus when opened', focused.includes('item-input'), focused.join(','))
+
+  rows = await typeInto(input, '重排了工具栏分组，顺序理顺')
+  check('typing updates the inline draft', inputNow(rows)?.props?.value === '重排了工具栏分组，顺序理顺')
+  const getsBeforeItemSave = routes.filter((r) => r === 'get' || r.startsWith('get?')).length
+  itemHook(rows, 'save')[0]?.props?.onClick?.()
+  await sleep(40)
+  rows = await rerender()
+  const itemPost = REPORT_EDIT().pop()
+  const EXPECTED_ONE = ORIGINAL.replace('- 重排了工具栏分组\n', '- 重排了工具栏分组，顺序理顺\n')
+  check('saving a single item posts report-edit with the whole report and only that line rewritten', itemPost?.body?.date === YESTERDAY && itemPost?.body?.markdown === EXPECTED_ONE && Object.keys(itemPost?.body ?? {}).sort().join(',') === 'date,markdown', JSON.stringify(itemPost?.body ?? null).slice(0, 220))
+  check('the summary block of the saved markdown is byte-for-byte untouched', String(itemPost?.body?.markdown ?? '').includes('- **工作**：4 个会话 · 5 轮 · 12 个文件 重点：重排了工具栏分组 ｜ 把 `index.js` 的 ics 导出接上'))
+  check('the saved item renders at once from the returned report and the editor closes', inputNow(rows) === undefined && rowsByClass(rows, 'dsh-dr-inlineeditor').length === 0 && hasText(rows, '重排了工具栏分组，顺序理顺'))
+  check('the toast says 已保存修改。', textOf(toastOf(rows)) === '已保存修改。', textOf(toastOf(rows)))
+  check('saving one item does not re-fetch the report', routes.filter((r) => r === 'get' || r.startsWith('get?')).length === getsBeforeItemSave, routes.slice(-5).join(','))
+  check('after a manual item edit the footer offers 恢复自动生成', rows.some((n) => n.props?.['data-report-edit'] === 'reset-open' && textOf(n) === '恢复自动生成'))
+  focused.length = 0
+  focusables.set(bulletPencilId, { focus: () => focused.push('item-return') })
+  flushFrames()
+  check('focus returns to the pencil of the saved item', focused[focused.length - 1] === 'item-return', focused.join(','))
+
+  rows = await clickPencil(rows, '重排了工具栏分组，顺序理顺')
+  check('reopening the item starts from the saved text', inputNow(rows)?.props?.value === '重排了工具栏分组，顺序理顺')
+  itemHook(rows, 'cancel')[0]?.props?.onClick?.()
+  await sleep(10)
+  rows = await rerender()
+
+  // ---- nested children and ordered items keep their markers ----
+  const NESTED = [
+    '# 日报 · ' + YESTERDAY,
+    '',
+    '## 工作',
+    '',
+    '### 完成',
+    '',
+    '- 父条目',
+    '  - 子条目一',
+    '  - 子条目二',
+    '',
+    '### 进行中',
+    '',
+    '1. 第一项',
+    '2. 第二项',
+    '',
+  ].join('\n')
+  baseline({ markdown: NESTED })
+  rows = await renderTab()
+  rows = await clickPencil(rows, '子条目一')
+  check('a nested child bullet gets its own pencil and a pre-filled editor', inputNow(rows)?.props?.value === '子条目一', String(inputNow(rows)?.props?.value ?? 'none'))
+  rows = await typeInto(inputNow(rows), '子条目一（改）')
+  itemHook(rows, 'save')[0]?.props?.onClick?.()
+  await sleep(40)
+  rows = await rerender()
+  let postedNested = REPORT_EDIT().pop()
+  check('saving a nested child keeps its two-space indent and dash prefix', postedNested?.body?.markdown === NESTED.replace('  - 子条目一\n', '  - 子条目一（改）\n'), JSON.stringify(postedNested?.body?.markdown ?? '').slice(0, 220))
+  rows = await clickPencil(rows, '第一项')
+  check('an ordered item opens prefilled with its text', inputNow(rows)?.props?.value === '第一项', String(inputNow(rows)?.props?.value ?? 'none'))
+  rows = await typeInto(inputNow(rows), '第一项（改）')
+  itemHook(rows, 'save')[0]?.props?.onClick?.()
+  await sleep(40)
+  rows = await rerender()
+  postedNested = REPORT_EDIT().pop()
+  check('saving an ordered item keeps its "1. " marker and touches nothing else', postedNested?.body?.markdown === NESTED.replace('  - 子条目一\n', '  - 子条目一（改）\n').replace('1. 第一项\n', '1. 第一项（改）\n'), JSON.stringify(postedNested?.body?.markdown ?? '').slice(0, 240))
+
+  // ---- empty, IME Enter, Enter save, cancel, failure, busy ----
+  baseline()
+  rows = await renderTab()
+  pencil = pencilOf(rows, '核对 tabs 键盘可达')
+  const keyboardPencilId = String(pencil?.props?.id ?? '')
+  rows = await clickPencil(rows, '核对 tabs 键盘可达')
+  rows = await typeInto(inputNow(rows), '   ')
+  const postsBeforeEmpty = REPORT_EDIT().length
+  itemHook(rows, 'save')[0]?.props?.onClick?.()
+  await sleep(15)
+  rows = await rerender()
+  check('an empty inline edit is refused with a readable error and no POST', REPORT_EDIT().length === postsBeforeEmpty && rows.some((n) => n.props?.['data-report-edit-item'] === 'error' && n.props?.role === 'alert' && textOf(n) === '这一条不能为空。'), JSON.stringify(itemHook(rows, 'error').map(textOf)))
+  check('the empty draft stays in the textarea and the editor stays open', inputNow(rows)?.props?.value === '   ' && rowsByClass(rows, 'dsh-dr-inlineeditor').length === 1)
+
+  focused.length = 0
+  focusables.set(keyboardPencilId, { focus: () => focused.push('item-return') })
+  rows.find((n) => n.props?.['data-report-edit-item'] === 'input')?.props?.onKeyDown?.({ key: 'Escape', preventDefault() {}, stopPropagation() {} })
+  await sleep(10)
+  rows = await rerender()
+  flushFrames()
+  check('Esc cancels the inline edit without a POST and returns focus to that pencil', rowsByClass(rows, 'dsh-dr-inlineeditor').length === 0 && REPORT_EDIT().length === postsBeforeEmpty && focused[focused.length - 1] === 'item-return', focused.join(','))
+  rows = await clickPencil(rows, '核对 tabs 键盘可达')
+  check('the cancelled draft is discarded on reopen', inputNow(rows)?.props?.value === '核对 tabs 键盘可达')
+
+  rows = await typeInto(inputNow(rows), '回车保存的条目')
+  const beforeEnter = REPORT_EDIT().length
+  inputNow(rows)?.props?.onKeyDown?.({ key: 'Enter', shiftKey: false, isComposing: true, preventDefault() {}, stopPropagation() {} })
+  await sleep(30)
+  rows = await rerender()
+  check('Enter while an IME is composing does not save', REPORT_EDIT().length === beforeEnter && rowsByClass(rows, 'dsh-dr-inlineeditor').length === 1)
+  inputNow(rows)?.props?.onKeyDown?.({ key: 'Enter', shiftKey: false, isComposing: false, preventDefault() {}, stopPropagation() {} })
+  await sleep(40)
+  rows = await rerender()
+  const enterPost = REPORT_EDIT().pop()
+  check('Enter saves the edited item and closes the inline editor', REPORT_EDIT().length === beforeEnter + 1 && String(enterPost?.body?.markdown ?? '').includes('- 回车保存的条目\n') && rowsByClass(rows, 'dsh-dr-inlineeditor').length === 0)
+
+  rows = await clickPencil(rows, '补一条回滚说明')
+  rows = await typeInto(inputNow(rows), '存不上的条目')
+  const savesBeforeFail = REPORT_EDIT().length
+  server.reportEditFails = true
+  itemHook(rows, 'save')[0]?.props?.onClick?.()
+  await sleep(30)
+  rows = await rerender()
+  server.reportEditFails = false
+  check('a failed inline save keeps the input open with the draft and shows 保存失败，请重试。', rowsByClass(rows, 'dsh-dr-inlineeditor').length === 1 && inputNow(rows)?.props?.value === '存不上的条目' && rows.some((n) => n.props?.['data-report-edit-item'] === 'error' && n.props?.role === 'alert' && textOf(n) === '保存失败，请重试。'), JSON.stringify(itemHook(rows, 'error').map(textOf)))
+  itemHook(rows, 'save')[0]?.props?.onClick?.()
+  await sleep(40)
+  rows = await rerender()
+  check('retrying the inline save after a failure works from the same draft', REPORT_EDIT().length === savesBeforeFail + 2 && String(REPORT_EDIT().pop()?.body?.markdown ?? '').includes('- 存不上的条目\n') && rowsByClass(rows, 'dsh-dr-inlineeditor').length === 0)
+
+  rows = await clickPencil(rows, '整理日报面板')
+  rows = await typeInto(inputNow(rows), '整理日报面板（改）')
+  const busyBefore = REPORT_EDIT().length
+  server.holdPost = true
+  itemHook(rows, 'save')[0]?.props?.onClick?.()
+  await sleep(30)
+  rows = await rerender()
+  check('while saving, the inline input, save and cancel are disabled and the save label reads 正在保存……', inputNow(rows)?.props?.disabled === true && itemHook(rows, 'save')[0]?.props?.disabled === true && itemHook(rows, 'cancel')[0]?.props?.disabled === true && textOf(itemHook(rows, 'save')[0]) === '正在保存……', JSON.stringify(itemHook(rows, 'save').map((n) => [n.props?.disabled, textOf(n)])))
+  const busyPicker = selectNamed(rows, '选择日期')
+  const busyHeat = rowsByClass(rows, 'dsh-dr-hm').filter((n) => n.type === 'button')
+  const busyViewTabs = rows.filter((n) => n.props?.role === 'tab' && String(n.props?.id ?? '').includes('-view-'))
+  check('while an item save is in flight the date controls, heat cells and view switch are all disabled', busyPicker?.props?.disabled === true && busyHeat.length > 0 && busyHeat.every((n) => n.props?.disabled === true) && busyViewTabs.length === 2 && busyViewTabs.every((n) => n.props?.disabled === true), JSON.stringify({ picker: busyPicker?.props?.disabled, heat: busyHeat.length, views: busyViewTabs.map((n) => n.props?.disabled) }))
+  busyPicker?.props?.onChange?.({ target: { value: TODAY } })
+  tabOf(rows, '设置')?.props?.onClick?.()
+  await sleep(20)
+  rows = await rerender()
+  check('a day or view change is refused while the item save is in flight', selectNamed(rows, '选择日期')?.props?.value === YESTERDAY && rowsByClass(rows, 'dsh-dr-settings').length === 0 && rowsByClass(rows, 'dsh-dr-inlineeditor').length === 1 && inputNow(rows)?.props?.value === '整理日报面板（改）')
+  itemHook(rows, 'save')[0]?.props?.onClick?.()
+  await sleep(20)
+  check('pressing save again while busy does not post twice', REPORT_EDIT().length === busyBefore + 1, String(REPORT_EDIT().length))
+  server.releasePost?.()
+  await sleep(40)
+  rows = await rerender()
+  check('releasing the held save closes the inline editor', rowsByClass(rows, 'dsh-dr-inlineeditor').length === 0 && REPORT_EDIT().length === busyBefore + 1)
+  check('after the held save resolves the page is still on its day and shows the saved text', selectNamed(rows, '选择日期')?.props?.value === YESTERDAY && hasText(rows, '整理日报面板（改）'))
+
+  // ---- a handwritten entry edits through entries with id/kind/category unchanged ----
+  baseline()
+  rows = await renderTab()
+  const entryLi = liOf(rows, '把面板重写了一遍')
+  const entryPencil = flatten(entryLi).find((n) => n.props?.['data-report-edit-item'] === 'edit')
+  check('a handwritten entry in the detail list shows a pencil with data-item-kind=manual', entryPencil !== undefined && entryPencil.props?.['data-item-kind'] === 'manual' && entryPencil.props?.['aria-label'] === '编辑这一条：把面板重写了一遍', JSON.stringify(entryPencil?.props ?? null).slice(0, 160))
+  focusables.set(String(entryPencil?.props?.id ?? ''), { focus: () => focused.push('entry-return') })
+  entryPencil?.props?.onClick?.()
+  await sleep(10)
+  rows = await rerender()
+  check('the entry pencil opens an inline textarea prefilled with the entry text', inputNow(rows)?.props?.value === '把面板重写了一遍', String(inputNow(rows)?.props?.value ?? 'none'))
+  rows = await typeInto(inputNow(rows), '把面板重写了一遍（手改）')
+  const reportEditBeforeEntry = REPORT_EDIT().length
+  const entriesBefore = posts.filter((p) => p.path === 'entries').length
+  focused.length = 0
+  itemHook(rows, 'save')[0]?.props?.onClick?.()
+  await sleep(80)
+  rows = await rerender()
+  flushFrames()
+  const entryPost = posts.filter((p) => p.path === 'entries').pop()
+  check('saving a handwritten entry posts entries with its id, kind, category and new text', posts.filter((p) => p.path === 'entries').length === entriesBefore + 1 && entryPost?.body?.id === 'e-aaa' && entryPost?.body?.kind === 'done' && entryPost?.body?.category === 'work' && entryPost?.body?.text === '把面板重写了一遍（手改）' && entryPost?.body?.date === YESTERDAY && Object.keys(entryPost?.body ?? {}).sort().join(',') === 'category,date,id,kind,text', JSON.stringify(entryPost?.body ?? null))
+  check('the entry edit does not go through report-edit', REPORT_EDIT().length === reportEditBeforeEntry)
+  check('the saved entry keeps its kind and category on the server', server.entries.find((e) => e.id === 'e-aaa')?.text === '把面板重写了一遍（手改）' && server.entries.find((e) => e.id === 'e-aaa')?.kind === 'done' && server.entries.find((e) => e.id === 'e-aaa')?.category === 'work')
+  check('the edited entry text is shown and the inline editor closes', hasText(rows, '把面板重写了一遍（手改）') && rowsByClass(rows, 'dsh-dr-inlineeditor').length === 0)
+  check('the toast says 已保存修改。 after an entry edit', textOf(toastOf(rows)) === '已保存修改。', textOf(toastOf(rows)))
+  check('focus returns to the pencil of the saved entry', focused[focused.length - 1] === 'entry-return', focused.join(','))
+
+  // ---- a handwritten entry save in flight refuses to move the day (P1 race) ----
+  baseline()
+  rows = await renderTab()
+  rows = await clickPencil(rows, '把面板重写了一遍')
+  rows = await typeInto(inputNow(rows), '保存中别换日')
+  server.holdPost = true
+  itemHook(rows, 'save')[0]?.props?.onClick?.()
+  await sleep(30)
+  rows = await rerender()
+  const heldPicker = selectNamed(rows, '选择日期')
+  const heldHeat = rowsByClass(rows, 'dsh-dr-hm').filter((n) => n.type === 'button')
+  check('while a handwritten entry save is in flight the day picker and heat cells are disabled', heldPicker?.props?.disabled === true && heldHeat.length > 0 && heldHeat.every((n) => n.props?.disabled === true))
+  heldPicker?.props?.onChange?.({ target: { value: TODAY } })
+  await sleep(20)
+  rows = await rerender()
+  check('a day change is refused while the entry save is in flight', selectNamed(rows, '选择日期')?.props?.value === YESTERDAY && rowsByClass(rows, 'dsh-dr-inlineeditor').length === 1 && inputNow(rows)?.props?.value === '保存中别换日')
+  server.releasePost?.()
+  await sleep(80)
+  rows = await rerender()
+  server.holdPost = false
+  check('after the held entry save resolves the page is still on its day, the entry is updated and the editor closes', selectNamed(rows, '选择日期')?.props?.value === YESTERDAY && rowsByClass(rows, 'dsh-dr-inlineeditor').length === 0 && server.entries.find((e) => e.id === 'e-aaa')?.text === '保存中别换日' && hasText(rows, '保存中别换日'))
+
+  // ---- opening the quick-add sheet discards an inline draft (its lines are about to move) ----
+  baseline()
+  rows = await renderTab()
+  rows = await clickPencil(rows, '重排了工具栏分组')
+  rows = await typeInto(inputNow(rows), '打算改但先记一条')
+  findButton(rows, '＋ 记一条')?.props?.onClick?.()
+  await sleep(10)
+  rows = await rerender()
+  check('opening ＋ 记一条 discards the inline draft before the report text can be rewritten', rowsByClass(rows, 'dsh-dr-inlineeditor').length === 0 && rows.some((n) => n.type === 'textarea' && String(n.props?.id ?? '').endsWith('-sheet-text')))
+  rows.find((n) => classesOf(n).includes('dsh-dr-root'))?.props?.onKeyDown?.({ key: 'Escape', preventDefault() {}, stopPropagation() {} })
+  await sleep(10)
+  rows = await rerender()
+
+  // ---- a refresh keeps an open inline draft; a moved line is refused as stale (0.5.3 P2) ----
+  baseline()
+  rows = await renderTab()
+  rows = await clickPencil(rows, '重排了工具栏分组')
+  rows = await typeInto(inputNow(rows), '刷新前的草稿不能覆盖新正文')
+  const staleBefore = REPORT_EDIT().length
+  // same text coming back in a fresh report object: the draft must survive
+  server.markdown = markdownFor(YESTERDAY)
+  iconButton(rows, '刷新')?.props?.onClick?.()
+  rows = await settle(80)
+  check('refreshing with the same report text keeps the open inline editor and its draft', rowsByClass(rows, 'dsh-dr-inlineeditor').length === 1 && inputNow(rows)?.props?.value === '刷新前的草稿不能覆盖新正文' && REPORT_EDIT().length === staleBefore)
+  // another writer inserts a bullet before the edited one: its line moved and its draft is now stale
+  server.markdown = markdownFor(YESTERDAY).replace('- 重排了工具栏分组\n', '- 刷新后的新前置条目\n- 重排了工具栏分组\n')
+  iconButton(rows, '刷新')?.props?.onClick?.()
+  rows = await settle(80)
+  check('refreshing with new report text shows the rebuilt source but still keeps the editor and its draft', hasText(rows, '刷新后的新前置条目') && rowsByClass(rows, 'dsh-dr-inlineeditor').length === 1 && inputNow(rows)?.props?.value === '刷新前的草稿不能覆盖新正文' && server.manualMarkdown === null)
+  const staleInputId = String(inputNow(rows)?.props?.id ?? '')
+  focusables.set(staleInputId, { focus: () => focused.push('stale-input') })
+  focused.length = 0
+  itemHook(rows, 'save')[0]?.props?.onClick?.()
+  await sleep(30)
+  rows = await rerender()
+  flushFrames()
+  check('saving a draft whose source line moved is refused as stale without a POST', REPORT_EDIT().length === staleBefore, String(REPORT_EDIT().length - staleBefore))
+  check('the stale refusal shows 这一条的内容已经变了，请取消后重新编辑。 and keeps the draft and focus in the input', rows.some((n) => n.props?.['data-report-edit-item'] === 'error' && textOf(n) === '这一条的内容已经变了，请取消后重新编辑。') && inputNow(rows)?.props?.value === '刷新前的草稿不能覆盖新正文' && focused[focused.length - 1] === 'stale-input', focused.join(','))
+  check('the refreshed source and the stored report are untouched by the refused draft', server.manualMarkdown === null && String(server.markdown).includes('- 刷新后的新前置条目\n- 重排了工具栏分组\n') && hasText(rows, '刷新后的新前置条目') && !hasText(rows, '刷新前的草稿不能覆盖新正文'))
+  rows.find((n) => n.props?.['data-report-edit-item'] === 'input')?.props?.onKeyDown?.({ key: 'Escape', preventDefault() {}, stopPropagation() {} })
+  rows = await rerender()
+  check('Esc closes the stale editor without a POST and the refreshed text stays', rowsByClass(rows, 'dsh-dr-inlineeditor').length === 0 && REPORT_EDIT().length === staleBefore && hasText(rows, '刷新后的新前置条目') && String(server.manualMarkdown ?? '').length === 0)
+  rows = await clickPencil(rows, '重排了工具栏分组')
+  check('reopening the refreshed item starts from the new source, not the discarded stale draft', inputNow(rows)?.props?.value === '重排了工具栏分组')
+  itemHook(rows, 'cancel')[0]?.props?.onClick?.()
+  rows = await rerender()
+  server.markdown = null
+
+  // ---- switching tab / day (and opening another item) drops the draft ----
+  baseline()
+  rows = await renderTab()
+  rows = await clickPencil(rows, '核对 tabs 键盘可达')
+  rows = await typeInto(inputNow(rows), '没保存的草稿')
+  rows = await clickPencil(rows, '补一条回滚说明')
+  check('starting another edit replaces the first one, with the new item prefilled', rowsByClass(rows, 'dsh-dr-inlineeditor').length === 1 && inputNow(rows)?.props?.value === '补一条回滚说明', String(inputNow(rows)?.props?.value ?? 'none'))
+  rows = await typeInto(inputNow(rows), '开另一个之前的草稿')
+  tabOf(rows, '学习')?.props?.onClick?.()
+  await sleep(10)
+  rows = await rerender()
+  check('switching the detail tab closes the inline editor', rowsByClass(rows, 'dsh-dr-inlineeditor').length === 0)
+  tabOf(rows, '工作')?.props?.onClick?.()
+  await sleep(10)
+  rows = await rerender()
+  check('coming back to the tab does not resurrect the discarded edit', rowsByClass(rows, 'dsh-dr-inlineeditor').length === 0 && hasText(rows, '核对 tabs 键盘可达') && !hasText(rows, '开另一个之前的草稿'))
+  rows = await clickPencil(rows, '核对 tabs 键盘可达')
+  rows = await typeInto(inputNow(rows), '跨日草稿')
+  selectNamed(rows, '选择日期')?.props?.onChange?.({ target: { value: TODAY } })
+  await sleep(40)
+  rows = await rerender()
+  selectNamed(rows, '选择日期')?.props?.onChange?.({ target: { value: YESTERDAY } })
+  await sleep(80)
+  rows = await rerender()
+  check('switching the day closes any inline edit and discards its draft', rowsByClass(rows, 'dsh-dr-inlineeditor').length === 0 && hasText(rows, '核对 tabs 键盘可达') && !hasText(rows, '跨日草稿'))
+
+  // ---- the bottom entries: optional whole-report editor + in-place reset ----
+  const EDITED = ORIGINAL.replace('- 重排了工具栏分组\n', '- 手改过的一行\n')
+  baseline({ manualMarkdown: EDITED })
+  rows = await renderTab()
+  const resetOpen = () => rows.find((n) => n.props?.['data-report-edit'] === 'reset-open')
+  const footer = rowsByClass(rows, 'dsh-dr-detailfoot')[0]
+  check('the detail footer keeps the optional whole-report link and the 恢复自动生成 entry', footer !== undefined && flatten(footer).some((n) => n.props?.['data-report-edit'] === 'open' && textOf(n) === '高级编辑（Markdown）') && flatten(footer).some((n) => n.props?.['data-report-edit'] === 'reset-open' && textOf(n) === '恢复自动生成'))
+  resetOpen()?.props?.onClick?.()
+  await sleep(10)
+  rows = await rerender()
+  check('clicking 恢复自动生成 asks in place and does not open the whole-report editor', dialogOf(rows) === undefined && rows.some((n) => n.props?.['data-report-edit'] === 'reset-question' && textOf(n) === '确定恢复自动生成？当前手工正文会被自动生成的内容替换。') && rowsByClass(rows, 'dsh-dr-reportsheet').length === 0)
+  focused.length = 0
+  focusables.set(String(rows.find((n) => n.props?.['data-report-edit'] === 'reset-cancel')?.props?.id ?? ''), { focus: () => focused.push('footer-reset-cancel') })
+  flushFrames()
+  check('focus moves onto the in-place reset cancel button', focused[focused.length - 1] === 'footer-reset-cancel', focused.join(','))
+  rows.find((n) => n.props?.['data-report-edit'] === 'reset-cancel')?.props?.onClick?.()
+  await sleep(10)
+  rows = await rerender()
+  focused.length = 0
+  focusables.set(String(resetOpen()?.props?.id ?? ''), { focus: () => focused.push('footer-reset-open') })
+  flushFrames()
+  check('cancelling the in-place reset restores the link, focuses it and posts nothing', resetOpen() !== undefined && rows.every((n) => n.props?.['data-report-edit'] !== 'reset-confirm') && REPORT_EDIT().filter((p) => p.body?.reset === true).length === 0 && focused[focused.length - 1] === 'footer-reset-open', focused.join(','))
+  resetOpen()?.props?.onClick?.()
+  await sleep(10)
+  rows = await rerender()
+  rows.find((n) => n.props?.['data-report-edit'] === 'reset-confirm')?.props?.onClick?.()
+  await sleep(50)
+  rows = await rerender()
+  const footerResetPost = REPORT_EDIT().filter((p) => p.body?.reset === true).pop()
+  check('confirming the in-place reset posts {date, reset:true} only', footerResetPost?.body?.date === YESTERDAY && footerResetPost?.body?.reset === true && footerResetPost?.body?.markdown === undefined && Object.keys(footerResetPost?.body ?? {}).sort().join(',') === 'date,reset', JSON.stringify(footerResetPost?.body ?? null))
+  check('the in-place reset closes its question, toasts 已恢复自动生成。 and shows the auto report again', dialogOf(rows) === undefined && rows.every((n) => n.props?.['data-report-edit'] !== 'reset-question') && textOf(toastOf(rows)) === '已恢复自动生成。' && hasText(rows, '重排了工具栏分组') && !hasText(rows, '手改过的一行') && resetOpen() === undefined && rows.some((n) => n.props?.['data-report-edit'] === 'open'))
+  check('after the reset the report-edit POST is not followed by an unexpected extra GET burst', server.manualMarkdown === null)
+
+  baseline({ manualMarkdown: EDITED })
+  rows = await renderTab()
+  resetOpen()?.props?.onClick?.()
+  await sleep(10)
+  rows = await rerender()
+  focusables.set(String(rows.find((n) => n.props?.['data-report-edit'] === 'reset-confirm')?.props?.id ?? ''), { focus: () => focused.push('footer-reset-confirm') })
+  focused.length = 0
+  server.reportEditFails = true
+  rows.find((n) => n.props?.['data-report-edit'] === 'reset-confirm')?.props?.onClick?.()
+  await sleep(30)
+  rows = await rerender()
+  flushFrames()
+  server.reportEditFails = false
+  check('a failed in-place reset keeps the confirmation, shows 恢复自动生成失败，请重试。 and focuses the confirm button', rows.some((n) => n.props?.['data-report-edit'] === 'reset-error' && n.props?.role === 'alert' && textOf(n) === '恢复自动生成失败，请重试。') && rows.some((n) => n.props?.['data-report-edit'] === 'reset-confirm') && focused[focused.length - 1] === 'footer-reset-confirm' && server.manualMarkdown === EDITED, focused.join(','))
+  rows.find((n) => n.props?.['data-report-edit'] === 'reset-cancel')?.props?.onClick?.()
+  await sleep(10)
+  rows = await rerender()
 }
 
 console.log('')
