@@ -402,9 +402,12 @@ const tmeetCapability = {
   spawn({ argv }) {
     this.calls.push(argv)
     const isTmeet = argv[0] === '/stub/tmeet'
-    const stdout = isTmeet
-      ? JSON.stringify({ meeting_info_list: [{ meeting_id: 'host-smoke-1', meeting_code: '555666', subject: '周例会', start_time: meetingStart, end_time: meetingEnd }] })
-      : ''
+    const isMinutes = isTmeet && argv[1] === 'minutes' && argv[2] === 'get'
+    const stdout = isMinutes
+      ? JSON.stringify({ message: 'success', data: { minutes: [] } })
+      : isTmeet
+        ? JSON.stringify({ meeting_info_list: [{ meeting_id: 'host-smoke-1', meeting_code: '555666', subject: '周例会', start_time: meetingStart, end_time: meetingEnd }] })
+        : ''
     const stream = (text) => ({ readFrom: (offset) => ({ text: text.slice(offset), nextOffset: text.length, lossy: false }) })
     return {
       done: Promise.resolve({ exitCode: isTmeet ? 0 : 1, signal: null }),
@@ -413,7 +416,8 @@ const tmeetCapability = {
   },
 }
 subprocessCapability = tmeetCapability
-const tmeetCalls = () => tmeetCapability.calls.filter((argv) => argv[0] === '/stub/tmeet')
+const tmeetCalls = () => tmeetCapability.calls.filter((argv) => argv[0] === '/stub/tmeet' && argv[1] === 'meeting')
+const tmeetMinuteCalls = () => tmeetCapability.calls.filter((argv) => argv[0] === '/stub/tmeet' && argv[1] === 'minutes')
 const tmeetDefault = await get('tmeet')
 const tmeetDefaultJson = JSON.parse(tmeetDefault.body)
 console.log('GET tmeet (default) ->', tmeetDefault.status, tmeetDefault.body)
@@ -444,9 +448,10 @@ const tmeetOnReply = await post('tmeet', { enabled: true })
 console.log('POST tmeet true ->', tmeetOnReply.status, tmeetOnReply.body)
 const tmeetOnBuild = await runTool({ action: 'build', date: meetingDay })
 const tmeetOnReport = JSON.parse((await get(`get?date=${meetingDay}`)).body)?.report
+const tmeetOnMeetings = tmeetOnReport?.snapshot?.meetings ?? []
 console.log('build with tmeet on ->', tmeetOnBuild.ok, JSON.stringify(tmeetOnReport?.snapshot?.meetingStatus))
-if (tmeetOnBuild.ok !== true || tmeetCalls().length !== 1 || tmeetOnBuild.markdown?.includes('### 腾讯会议') !== true || tmeetOnReport?.snapshot?.meetingStatus?.count !== 1) {
-  console.log('FAIL: enabled tmeet should spawn once and render one meeting with count=1')
+if (tmeetOnBuild.ok !== true || tmeetCalls().length !== 1 || tmeetMinuteCalls().length !== 1 || tmeetOnMeetings.length !== 1 || tmeetOnMeetings[0]?.summary !== '' || tmeetOnMeetings[0]?.summaryStatus !== 'empty' || tmeetOnBuild.markdown?.includes('### 腾讯会议') !== true || tmeetOnReport?.snapshot?.meetingStatus?.count !== 1) {
+  console.log('FAIL: enabled tmeet should spawn one list and one empty-minutes call and render one meeting with count=1')
   process.exitCode = 1
 }
 const tmeetLastJson = JSON.parse((await get('tmeet')).body)

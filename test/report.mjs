@@ -351,6 +351,110 @@ const crowdedMeetings = renderMarkdown({ ...snapshot, sessions: [], commits: [],
 ok('a busy meeting day says how many rows are left out', crowdedMeetings.includes('- …… 另有 2 场会议'))
 ok('the meeting list respects its row limit', crowdedMeetings.includes('会议 19') && !crowdedMeetings.includes('会议 20'))
 
+// ---------------------------------------------- 0.4.5 meeting notes ---
+// Tencent Meeting can attach the notes it generated for a finished meeting.
+// The finished summary becomes a single nested bullet under its own row; the
+// two-space indent is the one level of nesting client.js's parseMarkdown
+// understands. Raw speaker points, todos and names stay in the snapshot.
+const notesMeeting = (extra) => ({
+  id: 'm-notes',
+  subject: '项目同步',
+  start: day + 10 * 3600000,
+  end: day + 10 * 3600000 + 30 * 60000,
+  durationMinutes: 30,
+  ...extra,
+})
+const withNote = (extra) => renderMarkdown(
+  { ...snapshot, sessions: [], commits: [], todos: [], meetings: [notesMeeting(extra)] },
+  { entries: {} },
+)
+const ROW = '- 10:00–10:30 · 项目同步（30 分钟）'
+
+const summarised = withNote({
+  summary: '确认了下周发布的三个风险点，并约定周四前给出回滚方案。',
+  summaryStatus: 'ok',
+  summaryPoints: ['原始要点甲：不应出现在日报里'],
+  summary_points: [{ text: '原始要点乙：不应出现在日报里' }],
+  summaryTodos: ['原始待办丙：不应出现在日报里'],
+  summary_todos: ['原始待办丁：不应出现在日报里'],
+  participants: ['张三'],
+})
+ok(
+  'a meeting summary becomes a nested bullet directly under its row',
+  summarised.includes(`${ROW}\n  - 会议摘要：确认了下周发布的三个风险点，并约定周四前给出回滚方案。`),
+)
+ok(
+  'the nested summary uses exactly two leading spaces and one "- " prefix',
+  summarised.includes('\n  - 会议摘要：') && !summarised.includes('\n   - 会议摘要'),
+)
+ok(
+  'only the finished summary is rendered — raw points, todos and participants stay out',
+  !summarised.includes('原始要点') && !summarised.includes('原始待办') && !summarised.includes('张三'),
+)
+ok(
+  'a meeting that has a summary is not labelled as missing notes',
+  !summarised.includes('暂无会议纪要') && !summarised.includes('暂时读取失败'),
+)
+
+const unstatused = withNote({ summary: '有摘要但没有状态字段也照样显示。' })
+ok(
+  'a summary without a summaryStatus still shows under the meeting',
+  unstatused.includes(`${ROW}\n  - 会议摘要：有摘要但没有状态字段也照样显示。`),
+)
+
+const folded = withNote({ summary: '  第一行\n第二行\t\t第三行  ' })
+ok(
+  'a summary with newlines or tabs is folded onto one single bullet line',
+  new RegExp(`${ROW.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\n  - 会议摘要：第一行 第二行 第三行(\\n|$)`).test(folded),
+)
+
+const longMeetingSummary = `${'这是一段很长的会议摘要，'.repeat(40)}结尾。`
+const longMeetingLine = withNote({ summary: longMeetingSummary }).split('\n').find((line) => line.startsWith('  - 会议摘要：'))
+ok(
+  'a long summary stays on a single bullet and the renderer does not cut it',
+  longMeetingLine === `  - 会议摘要：${longMeetingSummary}` && longMeetingLine.length > 400,
+)
+
+const emptyNotes = withNote({ summary: '  \n ', summaryStatus: 'empty' })
+ok(
+  'an empty Tencent Meeting summary says the notes were not generated',
+  emptyNotes.includes(`${ROW}\n  - 暂无会议纪要（腾讯会议未生成元宝纪要）`),
+)
+ok(
+  'the empty-notes wording never claims there were no meetings or a read failure',
+  !emptyNotes.includes('今天没有会议') && !emptyNotes.includes('暂时读取失败'),
+)
+
+const failedNotes = withNote({ summaryStatus: 'unavailable' })
+ok(
+  'an unreadable summary says reading failed and that the report can be rebuilt later',
+  failedNotes.includes(`${ROW}\n  - 会议纪要暂时读取失败，可稍后重新生成日报`),
+)
+ok(
+  'the unreadable-summary wording is not confused with the empty-notes state',
+  !failedNotes.includes('暂无会议纪要') && !failedNotes.includes('今天没有会议'),
+)
+
+ok(
+  'an old snapshot without summary fields keeps exactly its old rows and no nested bullet',
+  !withMeetings.includes('\n  - ') && withMeetings.includes('- 09:00–09:45 · 周例会（45 分钟）\n- 14:00–15:00 · 设计评审（1 小时）'),
+)
+
+const notedMany = renderMarkdown(
+  {
+    ...snapshot,
+    sessions: [],
+    commits: [],
+    todos: [],
+    meetings: manyMeetings.map((meeting, index) => ({ ...meeting, summary: `摘要 ${index}`, summaryStatus: 'ok' })),
+  },
+  { entries: {}, maxMeetings: 20 },
+)
+ok(
+  'the meeting row limit still caps meetings whose summaries exist',
+  notedMany.includes('### 腾讯会议') && notedMany.includes('摘要 19') && !notedMany.includes('摘要 20') && notedMany.includes('- …… 另有 2 场会议'),
+)
+
 console.log('')
 if (failures > 0) {
   console.log(`report: ${failures} check(s) failed`)

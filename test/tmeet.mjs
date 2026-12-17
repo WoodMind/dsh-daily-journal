@@ -104,6 +104,7 @@ function makeSubprocess() {
   const calls = []
   const resolveCalls = []
   let reply = () => ({ stdout: '{"meeting_info_list":[]}' })
+  let minuteReply = () => ({ stdout: '{"message":"success","data":{"minutes":[]}}' })
   const stream = (text) => ({
     readFrom: (offset = 0) => ({ text: String(text ?? '').slice(offset), nextOffset: String(text ?? '').length, lossy: false }),
   })
@@ -111,13 +112,15 @@ function makeSubprocess() {
     calls,
     resolveCalls,
     answer(fn) { reply = fn },
+    answerMinutes(fn) { minuteReply = fn },
     async resolveExecutable(name) {
       resolveCalls.push(name)
       return STUB_EXE
     },
     spawn(request) {
       calls.push(request)
-      const result = reply(request, calls.length) ?? {}
+      const isMinutes = request?.argv?.[1] === 'minutes'
+      const result = (isMinutes ? minuteReply : reply)(request, calls.length) ?? {}
       return {
         done: Promise.resolve({ exitCode: typeof result.exitCode === 'number' ? result.exitCode : 0, signal: result.signal ?? null }),
         collected: { stdout: stream(result.stdout ?? ''), stderr: stream(result.stderr ?? '') },
@@ -392,19 +395,20 @@ async function main() {
   }
   const expectedMeetings = [
     // The CLI returns meeting_code/creator, but normaliseMeeting keeps only
-    // the minimal renderer shape (privacy minimisation).
-    { id: 'm-early', subject: '周例会', start: early.start_time, end: early.end_time, durationMinutes: 45 },
-    { id: 'm-late', subject: '设计评审', start: late.start_time, end: late.end_time, durationMinutes: 60 },
+    // the minimal renderer shape (privacy minimisation). Since 0.4.5 the
+    // renderer shape also carries the bounded summary state.
+    { id: 'm-early', subject: '周例会', start: early.start_time, end: early.end_time, durationMinutes: 45, summary: '', summaryStatus: 'empty' },
+    { id: 'm-late', subject: '设计评审', start: late.start_time, end: late.end_time, durationMinutes: 60, summary: '', summaryStatus: 'empty' },
   ]
   sub.answer(() => ({ stdout: JSON.stringify({ meeting_info_list: [late, early] }) }))
   const okStart = Date.now()
   const built = await api(host, 'POST', 'build', { date: DAY_OK })
   const okEnd = Date.now()
 
-  check('POST build succeeds with a meeting response and stores a v7 report', {
+  check('POST build succeeds with a meeting response and stores a v8 report', {
     status: built.status, ok: built.json?.ok, date: built.json?.report?.date,
     reportStatus: built.json?.report?.status, renderVersion: built.json?.report?.renderVersion,
-  }, { status: 200, ok: true, date: DAY_OK, reportStatus: 'ready', renderVersion: 7 })
+  }, { status: 200, ok: true, date: DAY_OK, reportStatus: 'ready', renderVersion: 8 })
   check('snapshot.meetings holds the normalized, start-sorted meeting list', built.json?.report?.snapshot?.meetings, expectedMeetings)
 
   const okStatus = built.json?.report?.snapshot?.meetingStatus
@@ -423,14 +427,20 @@ async function main() {
     late: okMarkdown.includes('- 14:00–15:00 · 设计评审（1 小时）'),
   }, { inWork: true, early: true, late: true })
 
-  check('one tmeet list-ended call is made with the local day as an ISO window', sub.calls.length, 1)
-  check('the tmeet call is read-only and uses the resolved executable', sub.calls[0]?.argv, [
+  const listCalls = (requestOwner) => requestOwner.calls.filter((request) => request?.argv?.[1] === 'meeting')
+  const minuteCalls = (requestOwner) => requestOwner.calls.filter((request) => request?.argv?.[1] === 'minutes')
+  check('one tmeet list-ended call is made with the local day as an ISO window', listCalls(sub).length, 1)
+  check('the tmeet call is read-only and uses the resolved executable', listCalls(sub)[0]?.argv, [
     STUB_EXE, 'meeting', 'list-ended',
     '--start', new Date(meetingWindow.from).toISOString(),
     '--end', new Date(meetingWindow.to).toISOString(),
     '--page-size', '30', '--format', 'json',
   ])
-  check('the tmeet call never asks for stdin', sub.calls[0]?.stdio?.stdin, 'ignore')
+  check('the tmeet call never asks for stdin', listCalls(sub)[0]?.stdio?.stdin, 'ignore')
+  check('successful meetings get one read-only minutes call each in start order', minuteCalls(sub).map((request) => request.argv), [
+    [STUB_EXE, 'minutes', 'get', '--meeting-id', 'm-early', '--format', 'json'],
+    [STUB_EXE, 'minutes', 'get', '--meeting-id', 'm-late', '--format', 'json'],
+  ])
   check('executable resolution asked the host for tmeet exactly once', tmeetResolves(sub), ['tmeet'])
 
   const fetchedOk = await api(host, 'GET', `get?date=${DAY_OK}`)
@@ -443,6 +453,7 @@ async function main() {
   })
 
   // Re-rendering an unrelated edit must keep meetings from the snapshot.
+  const callsBeforeEntry = sub.calls.length
   const entryResult = await dailyTool(host).execute({ action: 'add-entry', date: DAY_OK, text: '整理会议纪要', entryKind: 'done' })
   const afterEntry = await api(host, 'GET', `get?date=${DAY_OK}`)
   const entryMarkdown = afterEntry.json?.report?.markdown ?? ''
@@ -451,13 +462,13 @@ async function main() {
     entry: entryMarkdown.includes('- 整理会议纪要'),
     meeting: entryMarkdown.includes('- 09:30–10:15 · 周例会（45 分钟）'),
     summary: entryMarkdown.match(/^- \*\*工作\*\*：.*$/m)?.[0] ?? null,
-    calls: sub.calls.length,
+    newCalls: sub.calls.length - callsBeforeEntry,
   }, {
     added: true,
     entry: true,
     meeting: true,
     summary: '- **工作**：2 场会议 · 完成 1 项。重点：整理会议纪要 ｜ 周例会 ｜ 设计评审',
-    calls: 1,
+    newCalls: 0,
   })
 
   // ------------------------------------- 4a. illegal enabled while enabled ---
@@ -675,14 +686,15 @@ async function main() {
   staleSub.answer(() => ({ stdout: JSON.stringify({ meeting_info_list: [staleRaw] }) }))
   const firstStale = await api(staleHost, 'POST', 'build', { date: DAY_STALE })
   const previousMeetings = [
-    { id: 'm-keep', subject: '保留的会议', start: staleRaw.start_time, end: staleRaw.end_time, durationMinutes: 60 },
+    { id: 'm-keep', subject: '保留的会议', start: staleRaw.start_time, end: staleRaw.end_time, durationMinutes: 60, summary: '', summaryStatus: 'empty' },
   ]
   check('P1-1 setup: the first build stores a normalized meeting', {
     status: firstStale.status, ok: firstStale.json?.ok, date: firstStale.json?.report?.date,
     meetings: firstStale.json?.report?.snapshot?.meetings,
     meetingsOk: firstStale.json?.report?.snapshot?.meetingStatus?.ok,
-    calls: staleSub.calls.length,
-  }, { status: 200, ok: true, date: DAY_STALE, meetings: previousMeetings, meetingsOk: true, calls: 1 })
+    listCalls: listCalls(staleSub).length,
+    minuteCalls: minuteCalls(staleSub).length,
+  }, { status: 200, ok: true, date: DAY_STALE, meetings: previousMeetings, meetingsOk: true, listCalls: 1, minuteCalls: 1 })
 
   // The failed CLI prints sensitive-looking material on stderr; none of it may
   // reach the snapshot, GET responses or the renderer.

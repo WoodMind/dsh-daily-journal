@@ -137,6 +137,10 @@ function makeSub() {
         if (reply.hold !== true) { if (reply.stdout) h.stdout(reply.stdout); if (reply.stderr) h.stderr(reply.stderr); h.exit(reply.exitCode ?? 1, reply.signal ?? null) }
         return h
       }
+      if (argv[1] === 'minutes' && argv[2] === 'get') {
+        const stdout = '{"message":"success","data":{"minutes":[]}}'
+        return { done: Promise.resolve({ exitCode: 0, signal: null }), collected: { stdout: bytes(stdout), stderr: bytes('') }, terminate() {}, async waitForExit() { return true } }
+      }
       const reply = meetingReply(request) ?? {}
       return { done: Promise.resolve({ exitCode: reply.exitCode ?? 0, signal: reply.signal ?? null }), collected: { stdout: bytes(reply.stdout ?? ''), stderr: bytes(reply.stderr ?? '') }, terminate() {}, async waitForExit() { return true } }
     },
@@ -226,7 +230,7 @@ async function hostScenarios() {
       const lastOk = before.json.tmeet.last
       const beforeDump = dump(backing)
       const reportBefore = (await world(host, DAY)).json?.report?.snapshot?.meetings
-      check('setup: report snapshot has the normalized meeting', reportBefore, [{ id: 'qa-042', subject: 'QA 授权回归会议', start: MEETING.start_time, end: MEETING.end_time, durationMinutes: 30 }])
+      check('setup: report snapshot has the normalized meeting', reportBefore, [{ id: 'qa-042', subject: 'QA 授权回归会议', start: MEETING.start_time, end: MEETING.end_time, durationMinutes: 30, summary: '', summaryStatus: 'empty' }])
 
       // Probe is in flight when logout cancels the pending login attempt.
       let pending = await loginPost(host, { action: 'start' })

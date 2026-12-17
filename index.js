@@ -44,7 +44,7 @@ export const inject = ['tools', 'sessionQuery', 'storageDomain']
  * Reports written by an older renderer are re-rendered from their snapshot
  * when the plugin loads, so a fix reaches reports that already exist.
  */
-const RENDER_VERSION = 7
+const RENDER_VERSION = 8
 
 /**
  * A fixed, safe summary for the last tmeet failure.
@@ -337,7 +337,31 @@ export async function apply(ctx, config) {
       // make the failed status visible in Settings instead of pretending the
       // day had no meetings.
       const previousMeetings = Array.isArray(previous?.snapshot?.meetings) ? previous.snapshot.meetings : []
-      const meetings = result?.ok === true ? freshMeetings : (previousMeetings.length > 0 ? previousMeetings : freshMeetings)
+      // A minutes-only failure (quota, timeout, bad JSON) for a meeting that
+      // already has a usable saved summary is also transient: keep that older
+      // summary instead of replacing it with an empty one. A fresh ok/empty
+      // result always wins, and the meeting fields themselves stay fresh.
+      const previousById = new Map()
+      for (const old of previousMeetings) {
+        if (old && typeof old === 'object' && typeof old.id === 'string' && old.id.length > 0) {
+          previousById.set(old.id, old)
+        }
+      }
+      const carrySavedSummary = (meeting) => {
+        if (meeting?.summaryStatus !== 'unavailable') return meeting
+        const old = previousById.get(meeting.id)
+        if (
+          old &&
+          typeof old.summary === 'string' &&
+          old.summary.trim().length > 0 &&
+          old.summaryStatus !== 'empty'
+        ) {
+          return { ...meeting, summary: old.summary, summaryStatus: 'ok' }
+        }
+        return meeting
+      }
+      const meetings =
+        result?.ok === true ? freshMeetings.map(carrySavedSummary) : (previousMeetings.length > 0 ? previousMeetings : freshMeetings)
       const failedCode = typeof result?.code === 'string' && result.code.length > 0 ? result.code : 'failed'
       snapshot.meetings = meetings
       snapshot.meetingStatus = result?.ok === true
