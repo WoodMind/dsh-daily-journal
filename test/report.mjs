@@ -297,6 +297,60 @@ ok('a pasted multi-line done entry stays on one bullet', pasted.includes('- 第�
 ok('a pasted multi-line in-progress entry stays on one bullet', pasted.includes('- 正在做 第二段') && !pasted.includes('正在做\n第二段'))
 ok('a pasted multi-line note stays on one bullet', pasted.includes('- 备注一行 备注二行') && !pasted.includes('备注一行\n备注二行'))
 
+// ---------------------------------------------------------- 腾讯会议 ---
+// Meetings come from the read-only local tmeet CLI. They belong to 工作 and
+// must be shown as their own block without disturbing any other category.
+const meetingSnapshot = {
+  ...snapshot,
+  sessions: [snapshot.sessions[0]],
+  commits: [snapshot.commits[0]],
+  todos: [],
+  meetings: [
+    { id: 'm-late', code: '222', subject: '设计评审', start: day + 14 * 3600000, end: day + 15 * 3600000, durationMinutes: 60 },
+    { id: 'm-early', code: '111', subject: '周例会', start: day + 9 * 3600000, end: day + 9 * 3600000 + 45 * 60000, durationMinutes: 45 },
+  ],
+}
+const withMeetings = renderMarkdown(meetingSnapshot, { entries: {} })
+check(
+  'meetings are counted in the work summary',
+  withMeetings.match(/^- \*\*工作\*\*：.*$/m)?.[0],
+  '- **工作**：1 个会话 · 1 次提交 · 2 场会议。重点：周例会 ｜ 设计评审 ｜ 修好对账表',
+)
+ok('a meeting gets its own subsection inside 工作', withMeetings.includes('## 工作') && withMeetings.includes('### 腾讯会议'))
+ok(
+  'meeting rows show start, end, subject and duration',
+  withMeetings.includes('- 09:00–09:45 · 周例会（45 分钟）') && withMeetings.includes('- 14:00–15:00 · 设计评审（1 小时）'),
+)
+ok('meetings are sorted by start time even when the snapshot is out of order', withMeetings.indexOf('周例会（45 分钟）') < withMeetings.indexOf('设计评审（1 小时）'))
+ok('the meeting subsection comes before the completed items', withMeetings.indexOf('### 腾讯会议') < withMeetings.indexOf('### 完成'))
+ok('a report without meetings does not gain an empty meeting subsection', !markdown.includes('### 腾讯会议'))
+ok('category groups carry an empty meeting list when there are none', groups.get('work').meetings.length === 0)
+
+const fallbackMeeting = renderMarkdown(
+  {
+    ...snapshot,
+    sessions: [],
+    commits: [],
+    todos: [],
+    meetings: [{ id: 'm-tiny', subject: '   ', start: day + 10 * 3600000, end: day + 10 * 3600000 + 30000, durationMinutes: 0.5 }],
+  },
+  { entries: {} },
+)
+ok('a meeting without a subject still has a readable name', fallbackMeeting.includes('线上会议'))
+ok('a very short meeting is described without a zero count', fallbackMeeting.includes('不足 1 分钟'))
+ok('a meeting-only work day still gets a detail section', fallbackMeeting.includes('## 工作') && fallbackMeeting.includes('### 腾讯会议'))
+
+const manyMeetings = Array.from({ length: 22 }, (_, index) => ({
+  id: `m-${index}`,
+  subject: `会议 ${index}`,
+  start: day + (9 * 60 + index) * 60000,
+  end: day + (10 * 60 + index) * 60000,
+  durationMinutes: 60,
+}))
+const crowdedMeetings = renderMarkdown({ ...snapshot, sessions: [], commits: [], todos: [], meetings: manyMeetings }, { entries: {}, maxMeetings: 20 })
+ok('a busy meeting day says how many rows are left out', crowdedMeetings.includes('- …… 另有 2 场会议'))
+ok('the meeting list respects its row limit', crowdedMeetings.includes('会议 19') && !crowdedMeetings.includes('会议 20'))
+
 console.log('')
 if (failures > 0) {
   console.log(`report: ${failures} check(s) failed`)

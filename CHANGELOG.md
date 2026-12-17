@@ -2,6 +2,28 @@
 
 版本号与 `package.json` 的 `version` 保持一致，封版时打 `v<version>` 标签。
 
+## 0.4.0 — 2026-12-17
+
+**腾讯会议只读接入日报：默认开启，会议读取失败不拦日报生成。**
+
+### 新增
+
+- **腾讯会议自动入日报（可选）。** 设置页多出第五个页签「会议」（手动录入 / Git 目录 / 推送地址 / 会议 / 定时），页签计数显示「开 / 关」。开关「读取腾讯会议」默认开启，切换即 POST `tmeet` 保存；保存失败 toast 并保持原状，不重算已有日报，下次生成 / 重新生成才采集。卡底「连接状态」显示尚未同步、上次成功读取的会议数或失败原因，状态请求失败可在页内重试；完整前置条件、隐私边界和排查见新增的 [docs/TMEET.md](docs/TMEET.md)。
+- **只读采集器 `lib/meetings.js`。** 导出 `collectMeetings({ subprocess, signal, date, executable?, timeoutMs? })`，只读调用本机 `tmeet meeting list-ended --start <ISO> --end <ISO> --page-size 30 --format json`，翻页最多 5 页、默认整次预算 15 秒。可执行文件按 `executable` 入参 → `TMEET_BIN` → `subprocess.resolveExecutable('tmeet')` → DSH 桌面安装路径回退；失败码 `not-installed` / `not-logged-in` / `timeout` / `bad-json` / `failed`。成功结果丢弃缺 `id` 或 `start` 的条目，空标题写「线上会议」，按 `id` 去重、本地只留当天 `[00:00, 次日 00:00)`，按开始时间升序，只保留 `{ id, subject, start, end, durationMinutes }`（不落库会议号、组织者、纪要或逐字稿）。
+- **写进日报的格式。** `RENDER_VERSION` 升到 7：启用后「工作」分类开头加 `### 腾讯会议`，每行 `- HH:mm–HH:mm · 标题（时长）`（不足 1 分钟、N 分钟、H 小时、H 小时 M 分钟，缺失/非正时长写「时长未知」），每类最多 20 场，超出写「…… 另有 N 场会议」。工作摘要多出「N 场会议」，会议主题按规则进入最多三条重点；没有会议不影响旧输出。采集失败仍生成其余日报，失败不抹掉当天上一次成功采集的会议；关闭开关后不调用 tmeet、`snapshot.meetings` 写空数组、`meetingStatus` 为 null。
+
+### 数据与接口
+
+- 存储域升到 **version 5**（兼容 1–4），新增第六张表 `tmeet`：`{ enabled, updatedAt }`，没有记录时默认开启；`compatibleVersions` 仍覆盖 1–4。
+- 报告快照在启用会议时新增 `snapshot.meetings` 与 `snapshot.meetingStatus`（`{ ok, code, error, at, count? }`）；`error` 是 build 写入的固定安全摘要，不保存原始 CLI 输出。设置页只有 `not-logged-in` / `not-installed` 单独本地化，其他失败显示「同步失败：安全摘要」（缺摘要时退回 code）。旧日报不重采，改开关或补录只重渲染已有快照。
+- 新增 `GET /daily-report/api/tmeet` → `{ ok: true, tmeet: { enabled, last } }`（`last` 取存储快照中 `at` 最新的一次同步状态）；`POST /daily-report/api/tmeet` 只接受 `{ enabled: boolean }`，持久化并返回同结构，非法值回 400，不触发 build。
+- 离线取数 `tools/export-report-data.mjs` 升级：`backup.json` 的 `domainVersion` 为 5，`data` 带 `tmeet`，`counts` 带 `tmeet`；旧存储没有该表时导出空表 `{}`、计数 0。面板内一键导出/恢复仍是后续方案，语义见 [docs/BACKUP.md](docs/BACKUP.md)。
+
+### 测试与文档
+
+- 新增 `test/meetings.mjs`（CLI 参数/分页/可执行查找/失败码/归一与去重）和 `test/tmeet.mjs`（Host 设置与开关持久化、API、接入 build 与失败隔离），并补入 `npm test`。`test/domain.mjs`、`test/build.mjs`、`test/report.mjs`、`test/client.mjs`、`test/locale.mjs`、`test/export-data.mjs` 补会议域迁移、渲染、设置页交互、中英文案一致性和域 5 备份夹具；`npm test` 全部通过。
+- README、`docs/DETAIL.md`、`docs/BACKUP.md` 同步到六张表 / 域 5 / RENDER_VERSION 7 / 采集合同与设置页；新增 `docs/TMEET.md` 与会议页样张 `docs/preview-tmeet*.png`。成功响应的字段名与分页 token 目前按 schema 容错，尚未在已登录的真机上验证。
+
 ## 0.3.5 — 2026-12-17
 
 **热力图能点开日期；新增删插件后也能用的离线取数命令。**

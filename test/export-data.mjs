@@ -35,7 +35,7 @@ const truthy = (label, value) => check(label, Boolean(value), true)
 const now = new Date('2026-12-17T01:00:00.000Z')
 const SECRET = 'https://open.feishu.cn/open-apis/bot/v2/hook/super-secret-token'
 const storage = {
-  unit: { name: 'daily_report', version: 4 },
+  unit: { name: 'daily_report', version: 5 },
   tables: {
     reports: {
       '2026-12-15': { date: '2026-12-15', markdown: '# 12月15日\n\n- 重写了日报面板\n', sessions: 2, updatedAt: 1765800000000 },
@@ -51,6 +51,7 @@ const storage = {
       t2: { id: 't2', kind: 'wecom', label: '企业微信', enabled: false, url: 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=also-secret' },
     },
     schedule: { schedule: { enabled: true, time: '18:00', updatedAt: 1765800000000 } },
+    tmeet: { tmeet: { enabled: true, updatedAt: 1765800000000 } },
   },
 }
 
@@ -61,9 +62,11 @@ check('key order does not change the checksum', checksumOf({ b: 1, a: 2 }), chec
 
 const safe = buildBackup(storage, { now, pluginVersion: '9.9.9' })
 check('backup names its format and version', [safe.format, safe.formatVersion], ['dsh-daily-report-backup', 1])
-check('backup records the plugin and domain version', [safe.pluginVersion, safe.domainVersion], ['9.9.9', 4])
+check('backup records the plugin and domain version', [safe.pluginVersion, safe.domainVersion], ['9.9.9', 5])
 check('backup createdAt is UTC ISO', safe.createdAt, '2026-12-17T01:00:00.000Z')
-check('default backup counts reports, entries, repos, schedule', safe.counts, { reports: 2, entries: 2, repos: 1, targets: 0, schedule: 1 })
+check('default backup counts reports, entries, repos, schedule, tmeet', safe.counts, { reports: 2, entries: 2, repos: 1, targets: 0, schedule: 1, tmeet: 1 })
+check('backup carries the tmeet switch', safe.data.tmeet, storage.tables.tmeet)
+check('an older storage without tmeet still exports an empty table', buildBackup({ unit: { version: 4 }, tables: { reports: {}, entries: {}, repos: {}, targets: {}, schedule: {} } }).counts.tmeet, 0)
 check('default backup leaves out push targets', ['targets' in safe.data, safe.containsSecrets], [false, false])
 check('default backup says how many targets were skipped', safe.omittedTargets, 2)
 check('checksum covers data exactly as stored', safe.checksum, checksumOf(safe.data))
@@ -103,7 +106,7 @@ try {
   check('backup.json checksum verifies after reload', written.checksum, checksumOf(written.data))
   truthy('backup.json encrypts nothing and carries no webhook URL by default', !JSON.stringify(written).includes('secret-token'))
   check('backup.json has no targets by default', 'targets' in written.data, false)
-  check('backup.json counts match the export', written.counts, { reports: 2, entries: 2, repos: 1, targets: 0, schedule: 1 })
+  check('backup.json counts match the export', written.counts, { reports: 2, entries: 2, repos: 1, targets: 0, schedule: 1, tmeet: 1 })
   check('report Markdown file matches stored report', await readFile(join(out, 'reports', '2026-12-15.md'), 'utf8'), '# 12月15日\n\n- 重写了日报面板\n')
   truthy('a second report Markdown file was written', existsSync(join(out, 'reports', '2026-12-16.md')))
   check('entries.csv matches the table', await readFile(join(out, 'entries.csv'), 'utf8'), toEntriesCsv(storage.tables.entries))

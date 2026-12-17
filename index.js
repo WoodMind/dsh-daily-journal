@@ -20,6 +20,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path'
 
 import { openStore } from './lib/domain.js'
 import { collect } from './lib/collector.js'
+import { collectMeetings } from './lib/meetings.js'
 import { renderMarkdown } from './lib/render.js'
 import { pushTo } from './lib/push.js'
 import { renderDocx } from './lib/docx.js'
@@ -42,7 +43,23 @@ export const inject = ['tools', 'sessionQuery', 'storageDomain']
  * Reports written by an older renderer are re-rendered from their snapshot
  * when the plugin loads, so a fix reaches reports that already exist.
  */
-const RENDER_VERSION = 6
+const RENDER_VERSION = 7
+
+/**
+ * A fixed, safe summary for the last tmeet failure.
+ *
+ * Raw CLI stderr/stdout can contain paths, account fragments or a meeting
+ * title. It is useful on the terminal, not in GET responses, backups or a
+ * report's snapshot, so only this short code-derived text is stored.
+ */
+const MEETING_ERROR_TEXT = {
+  'not-logged-in': 'tmeet 未登录，请在终端运行 tmeet auth login',
+  'not-installed': '未找到 tmeet，请先安装或配置 PATH',
+  timeout: '读取腾讯会议超时',
+  'bad-json': 'tmeet 返回格式无法识别',
+  failed: '读取腾讯会议失败',
+}
+const meetingErrorText = (code) => MEETING_ERROR_TEXT[code] ?? MEETING_ERROR_TEXT.failed
 
 /** Plugin configuration. */
 export const Config = z.object({
@@ -103,6 +120,16 @@ async function readJson(req) {
   return JSON.parse(Buffer.concat(chunks).toString('utf8'))
 }
 
+/** Like readJson, but a malformed or non-object body is a client error, not a 500. */
+async function readJsonObject(req) {
+  try {
+    const body = await readJson(req)
+    return body !== null && typeof body === 'object' && !Array.isArray(body) ? body : null
+  } catch {
+    return null
+  }
+}
+
 /** Write one JSON response. */
 function sendJson(res, status, value) {
   const body = JSON.stringify(value)
@@ -135,6 +162,27 @@ export async function apply(ctx, config) {
     enabled: typeof storedSchedule?.enabled === 'boolean' ? storedSchedule.enabled : config.scheduleEnabled !== false,
     time: isClockTime(storedSchedule?.time) ? storedSchedule.time : (isClockTime(config.scheduleTime) ? config.scheduleTime : '09:00'),
   }
+  // ------------------------------------------------------ runtime tmeet ---
+  //
+  // Tencent Meeting is an optional read-only enrichment of a report. The
+  // switch lives in the plugin's own domain so the panel can change it
+  // without editing the Host configuration file. An absent record means
+  // "on": a fresh install tries the local `tmeet` CLI once per build, and a
+  // missing or logged-out CLI is reported as a status, never as a build error.
+  const storedTmeet = store.tmeet?.get('tmeet')
+  const tmeetState = {
+    enabled: typeof storedTmeet?.enabled === 'boolean' ? storedTmeet.enabled : true,
+    last: null,
+  }
+  for (const [, record] of store.table.entries()) {
+    const status = record?.snapshot?.meetingStatus
+    if (status && typeof status === 'object' && Number.isFinite(status.at) && (tmeetState.last === null || status.at > tmeetState.last.at)) {
+      tmeetState.last = status.ok === true
+        ? { ...status, error: '' }
+        : { ...status, error: meetingErrorText(status.code) }
+    }
+  }
+  const publicTmeet = () => ({ enabled: tmeetState.enabled, last: tmeetState.last })
   let stopDailyRunner = null
   const publicConfig = () => ({
     scheduleEnabled: scheduleState.enabled,
@@ -195,11 +243,40 @@ export async function apply(ctx, config) {
     if (snapshot.coverage.candidates > 0 && snapshot.coverage.readOk === 0) {
       throw new Error('could not read any candidate sessions; previous report left unchanged')
     }
+    const previous = store.table.get(date)
+    // Read Tencent Meeting only when the panel switch is on. Whatever happens
+    // here — not installed, not logged in, timeout, bad JSON — the report is
+    // still built from the local sessions. `meetingStatus` is what the panel
+    // shows in Settings; `meetings` is what the renderer includes if non-empty.
+    if (tmeetState.enabled) {
+      let result
+      try {
+        result = await collectMeetings({ subprocess: ctx.get('subprocess') ?? undefined, signal: lifetime.signal, date })
+      } catch (error) {
+        result = { ok: false, code: 'failed', error: error instanceof Error ? error.message : String(error), meetings: [] }
+      }
+      const at = Date.now()
+      const freshMeetings = Array.isArray(result?.meetings) ? result.meetings : []
+      // A transient failure must not erase meetings that a previous successful
+      // build already found for this same day. Keep those older meetings and
+      // make the failed status visible in Settings instead of pretending the
+      // day had no meetings.
+      const previousMeetings = Array.isArray(previous?.snapshot?.meetings) ? previous.snapshot.meetings : []
+      const meetings = result?.ok === true ? freshMeetings : (previousMeetings.length > 0 ? previousMeetings : freshMeetings)
+      const failedCode = typeof result?.code === 'string' && result.code.length > 0 ? result.code : 'failed'
+      snapshot.meetings = meetings
+      snapshot.meetingStatus = result?.ok === true
+        ? { ok: true, code: 'ok', error: '', at, count: meetings.length }
+        : { ok: false, code: failedCode, error: meetingErrorText(failedCode), at }
+      tmeetState.last = snapshot.meetingStatus
+    } else {
+      snapshot.meetings = []
+      snapshot.meetingStatus = null
+    }
     // Hand-written lines are read fresh on every build: they are the person's
     // own words about the day, and re-building must never drop them.
     const entries = entriesOf(store.entries, date)
     const markdown = options.markdown ?? renderMarkdown(snapshot, { entries, repos: categoryRules() })
-    const previous = store.table.get(date)
     const now = Date.now()
     const record = {
       date,
@@ -1055,8 +1132,8 @@ export async function apply(ctx, config) {
                 return
               }
               if (method === 'schedule' && req.method === 'POST') {
-                const body = await readJson(req)
-                if (typeof body.enabled !== 'boolean') {
+                const body = await readJsonObject(req)
+                if (body === null || typeof body.enabled !== 'boolean') {
                   sendJson(res, 400, { ok: false, error: 'enabled must be a boolean' })
                   return
                 }
@@ -1070,6 +1147,21 @@ export async function apply(ctx, config) {
                 scheduleState.time = time
                 rearmDailyRunner()
                 sendJson(res, 200, { ok: true, config: publicConfig() })
+                return
+              }
+              if (method === 'tmeet' && req.method === 'GET') {
+                sendJson(res, 200, { ok: true, tmeet: publicTmeet() })
+                return
+              }
+              if (method === 'tmeet' && req.method === 'POST') {
+                const body = await readJsonObject(req)
+                if (body === null || typeof body.enabled !== 'boolean') {
+                  sendJson(res, 400, { ok: false, error: 'enabled must be a boolean' })
+                  return
+                }
+                await store.tmeet.put('tmeet', { enabled: body.enabled, updatedAt: Date.now() })
+                tmeetState.enabled = body.enabled
+                sendJson(res, 200, { ok: true, tmeet: publicTmeet() })
                 return
               }
               if (method === 'targets' && req.method === 'GET') {

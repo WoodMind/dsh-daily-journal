@@ -59,7 +59,11 @@ const sandbox = {
         updatedAt: Date.now(),
         from: 1,
         to: 2,
-        markdown: '## 今日完成\n\n- 新生成',
+        markdown: '## 今日完成\n\n- 新生成\n\n### 腾讯会议\n\n- 09:30–10:15 · 周例会（45 分钟）',
+        snapshot: {
+          meetings: [{ id: 'build-meeting-1', code: '555666', subject: '周例会', start: new Date(2026, 11, 29, 9, 30).getTime(), end: new Date(2026, 11, 29, 10, 15).getTime(), durationMinutes: 45 }],
+          meetingStatus: { ok: true, code: 'ok', error: '', at: Date.now(), count: 1 },
+        },
         stats: { sessions: 5, turns: 9, filesChanged: 20, commits: 0 },
         pushes: [],
       }
@@ -155,6 +159,8 @@ check('exactly one build was requested', built.length === 1, JSON.stringify(buil
 check('the build asked for the selected day', built[0]?.body?.date === today, JSON.stringify(built[0]?.body ?? null))
 check('a toast announces the build with its stats', texts.some((t) => t === `已生成 · ${today} · 5 会话 · 9 轮次 · 20 文件 · 0 提交`), texts.slice(-4).join(' / '))
 check('the returned report is shown', hasText(rows, '新生成'), texts.slice(0, 20).join(' / '))
+check('a built report carrying a tmeet meeting renders its 腾讯会议 subsection', hasText(rows, '腾讯会议') && hasText(rows, '周例会'), texts.slice(0, 24).join(' / '))
+check('the meeting line keeps its time range and duration', hasText(rows, '09:30–10:15 · 周例会（45 分钟）'), texts.slice(0, 24).join(' / '))
 check('the old report is not shown', !hasText(rows, '旧'))
 check('the date heading now names the built day', rows.some((n) => n.type === 'h1') && !hasText(rows, '这一天还没有日报'))
 check('the stats in the masthead come from the returned record', ['5', '9', '20', '0'].every((value) => texts.includes(value)), texts.slice(0, 20).join(' / '))

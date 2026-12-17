@@ -58,6 +58,7 @@ export function buildBackup(storage, { includeSecrets = false, now = new Date(),
     entries: cloneTable(tables.entries),
     repos: cloneTable(tables.repos),
     schedule: cloneTable(tables.schedule),
+    tmeet: cloneTable(tables.tmeet),
   }
   if (includeSecrets) data.targets = cloneTable(tables.targets)
   const omittedTargets = includeSecrets ? 0 : countRows(tables.targets)
@@ -75,6 +76,7 @@ export function buildBackup(storage, { includeSecrets = false, now = new Date(),
       repos: countRows(data.repos),
       targets: countRows(data.targets),
       schedule: countRows(data.schedule),
+      tmeet: countRows(data.tmeet),
     },
     ...(omittedTargets > 0 ? { omittedTargets } : {}),
     checksum: checksumOf(data),

@@ -79,6 +79,7 @@ console.log('name:', plugin.name)
 console.log('inject:', JSON.stringify(plugin.inject))
 
 const recorded = { tools: [], commands: [], schedules: [], routes: [], provides: [], effects: [] }
+let subprocessCapability
 
 // A tiny in-memory stand-in for storage-domain.
 const tables = new Map()
@@ -108,7 +109,7 @@ const sessionQuery = {
 const child = (extra) => ({
   effect(fn, label) { recorded.effects.push(label); const d = fn(); return () => (typeof d === 'function' ? d() : undefined) },
   provide(name, value) { recorded.provides.push(name) },
-  get(name) { return extra[name] },
+  get(name) { return name === 'subprocess' ? subprocessCapability : extra[name] },
   logger: console,
   ...extra,
 })
@@ -127,7 +128,7 @@ const ctx = {
   sessionQuery,
   effect(fn, label) { recorded.effects.push(label); const d = fn(); return () => (typeof d === 'function' ? d() : undefined) },
   provide(name) { recorded.provides.push(name) },
-  get(name) { return name === 'subprocess' ? undefined : undefined },
+  get(name) { return name === 'subprocess' ? subprocessCapability : undefined },
   inject(deps, cb) {
     const extra = {}
     if (deps.includes('tools')) extra.tools = tools
@@ -382,3 +383,77 @@ const icsLines = icsText.split('\r\n')
 console.log('ics lines ->', icsLines.length, 'max octets ->', Math.max(...icsLines.map((l) => Buffer.byteLength(l, 'utf8'))))
 console.log('ics DTSTART/DTEND ->', /DTSTART;VALUE=DATE:20261130/.test(icsText), /DTEND;VALUE=DATE:20261201/.test(icsText))
 console.log('POST ics ->', (await post('ics', { date: day, dir: OUT })).status)
+
+// ------------------------------------------------------------------ tmeet ---
+// The settings endpoint and the meeting slice of a real build. Detailed
+// success/auth/disabled/restart cases live in test/tmeet.mjs; this is the
+// host-level smoke that keeps the API and build route covered here too.
+console.log('--- tmeet ---')
+const meetingDay = '2026-12-29'
+const meetingStart = new Date(2026, 11, 29, 9, 30, 0, 0).getTime()
+const meetingEnd = new Date(2026, 11, 29, 10, 15, 0, 0).getTime()
+const tmeetCapability = {
+  resolveCalls: [],
+  calls: [],
+  async resolveExecutable(name) {
+    this.resolveCalls.push(name)
+    return name === 'tmeet' ? '/stub/tmeet' : '/stub/git'
+  },
+  spawn({ argv }) {
+    this.calls.push(argv)
+    const isTmeet = argv[0] === '/stub/tmeet'
+    const stdout = isTmeet
+      ? JSON.stringify({ meeting_info_list: [{ meeting_id: 'host-smoke-1', meeting_code: '555666', subject: '周例会', start_time: meetingStart, end_time: meetingEnd }] })
+      : ''
+    const stream = (text) => ({ readFrom: (offset) => ({ text: text.slice(offset), nextOffset: text.length, lossy: false }) })
+    return {
+      done: Promise.resolve({ exitCode: isTmeet ? 0 : 1, signal: null }),
+      collected: { stdout: stream(stdout), stderr: stream('') },
+    }
+  },
+}
+subprocessCapability = tmeetCapability
+const tmeetCalls = () => tmeetCapability.calls.filter((argv) => argv[0] === '/stub/tmeet')
+const tmeetDefault = await get('tmeet')
+const tmeetDefaultJson = JSON.parse(tmeetDefault.body)
+console.log('GET tmeet (default) ->', tmeetDefault.status, tmeetDefault.body)
+if (tmeetDefault.status !== 200 || tmeetDefaultJson?.tmeet?.enabled !== true) {
+  console.log('FAIL: GET tmeet should default to enabled')
+  process.exitCode = 1
+}
+const tmeetDisabledReply = await post('tmeet', { enabled: false })
+const tmeetDisabledJson = JSON.parse(tmeetDisabledReply.body)
+console.log('POST tmeet false ->', tmeetDisabledReply.status, tmeetDisabledReply.body)
+if (tmeetDisabledReply.status !== 200 || tmeetDisabledJson?.tmeet?.enabled !== false || namedTables.get('tmeet')?.get('tmeet')?.enabled !== false) {
+  console.log('FAIL: POST tmeet false should persist disabled in the tmeet table')
+  process.exitCode = 1
+}
+const tmeetOffBuild = await runTool({ action: 'build', date: meetingDay })
+console.log('build while tmeet off ->', tmeetOffBuild.ok, 'tmeet calls:', tmeetCalls().length)
+if (tmeetOffBuild.ok !== true || tmeetCalls().length !== 0) {
+  console.log('FAIL: disabled tmeet must still build and must not spawn the CLI')
+  process.exitCode = 1
+}
+const tmeetBadReply = await post('tmeet', { enabled: 'yes' })
+console.log('POST tmeet bad enabled ->', tmeetBadReply.status)
+if (tmeetBadReply.status !== 400 || namedTables.get('tmeet')?.get('tmeet')?.enabled !== false) {
+  console.log('FAIL: invalid enabled must be 400 and leave the stored setting off')
+  process.exitCode = 1
+}
+const tmeetOnReply = await post('tmeet', { enabled: true })
+console.log('POST tmeet true ->', tmeetOnReply.status, tmeetOnReply.body)
+const tmeetOnBuild = await runTool({ action: 'build', date: meetingDay })
+const tmeetOnReport = JSON.parse((await get(`get?date=${meetingDay}`)).body)?.report
+console.log('build with tmeet on ->', tmeetOnBuild.ok, JSON.stringify(tmeetOnReport?.snapshot?.meetingStatus))
+if (tmeetOnBuild.ok !== true || tmeetCalls().length !== 1 || tmeetOnBuild.markdown?.includes('### 腾讯会议') !== true || tmeetOnReport?.snapshot?.meetingStatus?.count !== 1) {
+  console.log('FAIL: enabled tmeet should spawn once and render one meeting with count=1')
+  process.exitCode = 1
+}
+const tmeetLastJson = JSON.parse((await get('tmeet')).body)
+console.log('GET tmeet last count ->', tmeetLastJson?.tmeet?.last?.ok, tmeetLastJson?.tmeet?.last?.count)
+if (tmeetLastJson?.tmeet?.last?.ok !== true || tmeetLastJson?.tmeet?.last?.count !== 1) {
+  console.log('FAIL: GET tmeet should publish the successful count')
+  process.exitCode = 1
+}
+const tmeetOffAgain = await post('tmeet', { enabled: false })
+console.log('POST tmeet false (restore) ->', tmeetOffAgain.status, JSON.stringify(tmeetCapability.resolveCalls))

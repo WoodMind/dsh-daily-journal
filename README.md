@@ -1,6 +1,6 @@
 # dsh-daily-journal
 
-把一天的工作痕迹——会话、文件改动、git 提交、待办——汇成一份能读的日报，放在 DeepSeek Harness 的右侧栏或整页里。
+把一天的工作痕迹——会话、文件改动、git 提交、待办、腾讯会议——汇成一份能读的日报，放在 DeepSeek Harness 的右侧栏或整页里。
 
 ![日报的阅读视图（380px 侧栏）](docs/preview-sidebar.png)
 
@@ -13,11 +13,12 @@
 - **按类别细看** —「工作 / 学习 / 个人研究」是带条目数的浅底胶囊页签，当前项用 13% 类别浅底、30% 同色描边和类别色加粗文字标出（不铺满实色），一次只展开一类；类内再按「完成 / 进行中 / 待开始 / 在做 / 备注」分组，没开始的待办不会混进「进行中」。当前类别的标题、项目圆点、5px 列表圆点和引用浅底沿用同一类别色。没有条目的类别会明说「这一天没有学习记录」；报告里额外的 `##` 章节进入「其他」页签，不会丢内容。
 - **完成** — 你写下的、你提交的、你勾掉的待办；一个很忙的会话不算成果。
 - **在做** — 每个会话一行，取它的第一句提问。
+- **腾讯会议自动入日报（可选）** — 从本机 `tmeet` 只读读取已结束的会议，按开始时间写进「工作」最前面的 `### 腾讯会议`：每行 `HH:mm–HH:mm · 标题（时长）`，工作摘要同时多出「N 场会议」。装好并已登录 `tmeet` 时自动生效，默认开启；没装、未登录、超时或返回异常都只影响会议部分，日报其余内容照常生成，失败原因显示在「设置 → 会议」。插件不创建或修改会议，也不读纪要、逐字稿或登录态；需要你先在终端运行 `tmeet auth login`。步骤与排查见 [docs/TMEET.md](docs/TMEET.md)。
 - **按活动证据算一天** — 只有结束标记的会话不算数；跨过零点继续干活的会话，工具调用和改动文件记在它开始的那一天，表头按真实活动天数统计。`apply_patch` 改到的每个文件都算进「文件」数，包括同一次补丁里的增、改、移动和删除。
 
 会话、提交、待办带路径，按它所在的目录归类；一个目录可以同时属于几类（在「设置 → Git 目录」里点每行下面的标签开关，可多选），它的会话和提交会在每个选中的类别里各出现一次。三类都没选时按路径猜（`work` → 工作，`study`/`learn` → 学习，其余 → 个人研究）。手写的每一条自己选类别。
 
-数字全部来自会话日志和 git，不靠模型编。
+数字全部来自会话日志、git 和这份只读的会议列表，不靠模型编。
 
 ## 安装
 
@@ -52,7 +53,8 @@ plugin_manager install_bundle target="dsh-daily-journal"
 - **推送** — 发到启用中的 webhook 目标，支持通用 webhook、WeCom、飞书；成功、失败和原因逐个目标回执。没有启用中的目标时推送按钮禁用，原因不再挤在操作行里：操作行正下方另起一行显示「未配置启用的推送地址」和「去设置添加」（11.5px 次级色；容器 >420px 右对齐，≤420px 左对齐）。这行只在没有启用目标时渲染，有启用地址时不出现，也不参与操作行的宽度计算。
 - **操作行与提示行的窄栏行为** — 容器 ≥421px 时操作行四项不换行、整体靠右对齐，下方提示行也右对齐；≤420px 时操作行改为左对齐并允许折行兜底，提示行同步左对齐；≤350px 时再收紧操作行按钮间距。空日的卡片只显示标题、自动生成时间（若开启）、当天已手动录入的条数（若有）和生成入口；操作行里导出 / 同步日历 / 推送三项仍占位但禁用。生成以后正文底部有小字：自动生成时间，以及最近一次推送的对象和结果。
 
-- **设置**（副标：管理每日定时、手动录入、读取的 Git 目录和每日推送地址。）
+- **设置**（副标：管理每日定时、手动录入、读取的 Git 目录、推送地址和腾讯会议。）下有五个页签：手动录入、Git 目录、推送地址、会议、定时；380px 中文界面五枚页签均可见，英文或计数很大时页签行内部横向滚动。
+- **会议** — 「设置 → 会议」的「读取腾讯会议」开关默认开启，切换即保存（保存失败会提示并回滚），不重算已有日报，等到下次生成 / 重新生成才采集。状态行显示「尚未同步，下次生成日报时自动检测。」、`上次同步成功 · 读取 N 场` 或具体失败原因；读取状态失败时页内可重试。只读边界与排查见 [docs/TMEET.md](docs/TMEET.md)，样张见 [docs/preview-tmeet.png](docs/preview-tmeet.png)。
 - **定时** — 页签上直接显示当前生效时间；关闭时显示「关」。页内可开关「自动生成日报」、选运行时间（`HH:mm`，按这台电脑的本地时间），点「保存定时设置」生效；有改动前保存按钮不可用。设置落到 `schedule` 表，重载后仍生效；关闭后启动补偿也不再自动生成。样张见 [docs/preview-schedule.png](docs/preview-schedule.png)。
 - **记一条** — 看日报的类别页签最右侧或设置页手动录入卡右上角都有「＋ 记一条」：打开底部 sheet，选类型（完成 / 进行中 / 备注）与类别（工作 / 学习 / 个人研究），写一句做了什么（最多 500 字，带字数计数）；保存后立即写入这一天、切到对应类别并提示「已记到「类别 · 类型」」。Esc、点遮罩、取消都能关闭，关掉会把焦点还给触发按钮。手动录入列表也保留新增/删除，删除后当天的日报会立即用已存快照重新渲染（数字不重算）。
 - **Git 目录** — 点「＋ 添加目录」填仓库路径（支持 `~`）；「检查」会逐个探测，行内显示「可用 · N」或「不可用：原因」。每个目录下面三枚标签（工作 / 学习 / 个人研究）可多选，点一下保存，当前日报跟着刷新，旧日报也会用快照重新渲染；三类都不选就按路径猜。
@@ -77,40 +79,41 @@ plugin_manager install_bundle target="dsh-daily-journal"
 
 ## 数据存在哪
 
-- 日报本体：DSH 的 storage（`storageDomain` 的 `daily_report` 表），一天一条
+- 日报本体：DSH 的 storage（`storageDomain` 的 `daily_report` 表），一天一条；启用会议时，报告快照还保存 `snapshot.meetings` 与 `snapshot.meetingStatus`，设置开关存在同域的 `tmeet` 表
 - 导出的 Markdown/Word/`.ics`：`~/daily-reports/`（或你配的目录）
 - 日历事件：Calendar.app 里你指定的那个日历
 
 ### 删了插件，数据也能带走
 
-日报、手动录入、Git 目录和定时设置都在 DSH 的存储文件 `~/.dsh/storages/daily_report.json` 里（`DSH_HOME` 改过时在对应目录下）。卸载或禁用插件不会删掉这个文件，重装后会继续使用。仓库自带一个**不导入插件、不联网**的离线取数命令：
+日报、手动录入、Git 目录、推送地址、腾讯会议开关和定时设置都在 DSH 的存储文件 `~/.dsh/storages/daily_report.json` 里（`DSH_HOME` 改过时在对应目录下）。卸载或禁用插件不会删掉这个文件，重装后会继续使用。仓库自带一个**不导入插件、不联网**的离线取数命令：
 
 ```bash
 node tools/export-report-data.mjs --out ~/Desktop/我的日报
 # 或：npm run export-data -- --out ~/Desktop/我的日报
 ```
 
-它会读取存储文件，写出 `reports/<日期>.md`（每天的日报原文）、`entries.csv`（手动录入，可用 Excel/Numbers 打开）、`backup.json`（带格式版本和 sha256 校验的备份）和 `README.txt`。默认**不导出推送地址**（里面有 webhook 密钥）；确实要一起备份时加 `--include-secrets`。用 `--storage <文件>` 可以指定另一份 `daily_report.json`。这只读取源文件，不会改动它。
+它会读取存储文件，写出 `reports/<日期>.md`（每天的日报原文，含已写入的会议块）、`entries.csv`（手动录入，可用 Excel/Numbers 打开）、`backup.json`（带格式版本和 sha256 校验的备份，含 `data.tmeet` 与 `counts.tmeet`；旧存储没有该表时是空表 `{}`、计数 0）和 `README.txt`。默认**不导出推送地址**（里面有 webhook 密钥）；确实要一起备份时加 `--include-secrets`。用 `--storage <文件>` 可以指定另一份 `daily_report.json`。这只读取源文件，不会改动它。
 
 ## 环境要求
 
 - DeepSeek Harness 0.3.x
 - 写日历需要 macOS（用 `osascript` 驱动 Calendar.app）
 - 读提交需要 `git`；没有也能用，只是提交栏是空的
+- 腾讯会议接入可选：本机要有可用的 `tmeet` CLI，并且由你在终端运行 `tmeet auth login` 登录；插件不替你登录。没装、没登录只影响会议部分，不影响日报其余内容
 
 ## 开发
 
 ```bash
-npm test    # 全部 Node 用例：宿主装配、采集器、手动录入、面板渲染、构建、空态、git、日历、文案表、ics、报告渲染、离线导出；末尾自动跑 test/layout.mjs 真 Chrome 布局回归（无 Chrome 时跳过）
+npm test    # 全部 Node 用例：宿主装配、采集器、手动录入、存储域迁移、腾讯会议采集与接入、面板渲染、构建、空态、git、日历、文案表、ics、报告渲染、离线导出；末尾自动跑 test/layout.mjs 真 Chrome 布局回归（无 Chrome 时跳过）
 ```
 
-`test/preview/` 是不用进 DSH 的离线预览：`sh test/preview/shoot.sh [输出目录]` 一次出一组截图（默认写到 `test/preview/shots/`），覆盖整页、侧栏、设置四页（含定时）、记一条 sheet、空日、失败和暗色；`index.html` 支持 `?mode=page|tab|narrow`、`?theme=dark`、`?none=1`、`?fail=1`、`?pane=定时`（打开「设置」对应页），`measure.html` 输出真实布局量测。用法和开关细节见 [docs/DETAIL.md](docs/DETAIL.md)。备份方案见 [docs/BACKUP.md](docs/BACKUP.md)。
+`test/preview/` 是不用进 DSH 的离线预览：`sh test/preview/shoot.sh [输出目录]` 一次出一组截图（默认写到 `test/preview/shots/`），覆盖整页、侧栏、常规设置的四个页签（手动录入 / Git 目录 / 推送地址 / 定时）、记一条 sheet、空日、失败和暗色；`index.html` 支持 `?mode=page|tab|narrow`、`?theme=dark`、`?none=1`、`?fail=1`、`?pane=定时`（打开「设置」对应页），`measure.html` 输出真实布局量测。用法和开关细节见 [docs/DETAIL.md](docs/DETAIL.md)。0.4.0 的会议页签样张由带模拟状态的离线 fixture 另拍，不在默认脚本里：[docs/preview-tmeet.png](docs/preview-tmeet.png)（380px 亮色）、[docs/preview-tmeet-dark.png](docs/preview-tmeet-dark.png)（暗色）与 [docs/preview-tmeet-wide.png](docs/preview-tmeet-wide.png)（560px 整页）。备份方案见 [docs/BACKUP.md](docs/BACKUP.md)；会议接入的用户说明见 [docs/TMEET.md](docs/TMEET.md)。
 
 设计上的取舍写在 [docs/DETAIL.md](docs/DETAIL.md)。
 
 ## 版本
 
-当前版本 **0.3.5**（2026-12-17，卡片 + 可点击热力图 + 离线取数）。每个封版版本的变更见 [CHANGELOG.md](CHANGELOG.md)；版本号与 `package.json` 一致。
+当前版本 **0.4.0**（2026-12-17，腾讯会议只读接入日报）。每个封版版本的变更见 [CHANGELOG.md](CHANGELOG.md)；版本号与 `package.json` 一致。
 
 ## License
 

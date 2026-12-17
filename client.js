@@ -155,8 +155,9 @@ window.__ModuleLoader__.load({
       viewSwitch: '视图切换',
       manageTabsLabel: '设置分区',
       settingsTitle: '设置',
-      settingsSubtitle: '管理每日定时、手动录入、读取的 Git 目录和每日推送地址。',
+      settingsSubtitle: '管理每日定时、手动录入、读取的 Git 目录、推送地址和腾讯会议。',
       tabSchedule: '定时',
+      tabTmeet: '会议',
       scheduleTitle: '每日定时',
       scheduleHint: '每天到点自动生成前一天的日报，并推送给已启用的地址。按这台电脑的本地时间计算。',
       scheduleEnabledLabel: '自动生成日报',
@@ -168,6 +169,26 @@ window.__ModuleLoader__.load({
       scheduleSave: '保存定时设置',
       scheduleSaved: '定时设置已保存。',
       scheduleOffShort: '关',
+      tmeetTitle: '腾讯会议',
+      tmeetHint: '自动读取已结束的腾讯会议，生成日报时写入工作部分的「腾讯会议」。',
+      tmeetEnabledLabel: '读取腾讯会议',
+      tmeetEnabledHint: '开启后，生成日报时会自动读取已结束的会议；需要本机已登录 tmeet。',
+      tmeetDisabledHint: '已关闭：生成日报时不会读取腾讯会议。',
+      tmeetOnShort: '开',
+      tmeetOffShort: '关',
+      tmeetStatusLabel: '连接状态',
+      tmeetLoading: '正在读取腾讯会议状态…',
+      tmeetLoadFailed: '读取腾讯会议状态失败：{error}',
+      tmeetNotSynced: '尚未同步，下次生成日报时自动检测。',
+      tmeetOk: '连接正常',
+      tmeetOkCount: '上次同步成功 · 读取 {count} 场',
+      tmeetOkTime: '连接正常 · {time}',
+      tmeetNotLoggedIn: '未登录腾讯会议，请在终端运行 tmeet auth login',
+      tmeetNotInstalled: '未找到 tmeet，请先安装或配置。',
+      tmeetFailed: '同步失败：{error}',
+      tmeetUnknownError: '未知错误',
+      tmeetSaved: '腾讯会议设置已保存。',
+      tmeetSaveFailed: '保存失败：{error}',
       sheetTitle: '记一条',
       sheetSubtitle: '写进 {date} 的日报，保存后马上出现在明细里。',
       sheetKindLabel: '这一笔是',
@@ -328,8 +349,9 @@ window.__ModuleLoader__.load({
       viewSwitch: 'Switch view',
       manageTabsLabel: 'Settings sections',
       settingsTitle: 'Settings',
-      settingsSubtitle: 'Manage the daily schedule, manual entries, Git directories to read, and push addresses.',
+      settingsSubtitle: 'Manage the daily schedule, manual entries, Git directories, push addresses, and Tencent Meeting.',
       tabSchedule: 'Schedule',
+      tabTmeet: 'Meetings',
       scheduleTitle: 'Daily schedule',
       scheduleHint: 'Build yesterday’s report at the set time and deliver it to enabled push targets. Uses this computer’s local time.',
       scheduleEnabledLabel: 'Build the daily report automatically',
@@ -341,6 +363,26 @@ window.__ModuleLoader__.load({
       scheduleSave: 'Save schedule',
       scheduleSaved: 'Schedule saved.',
       scheduleOffShort: 'Off',
+      tmeetTitle: 'Tencent Meeting',
+      tmeetHint: 'Reads finished Tencent Meeting sessions automatically and writes them into the Work section of the daily report under “Tencent Meeting”.',
+      tmeetEnabledLabel: 'Read Tencent Meeting',
+      tmeetEnabledHint: 'When on, finished meetings are read automatically while building the report. Requires tmeet to be signed in on this Mac.',
+      tmeetDisabledHint: 'Off — meetings are not read when the report is built.',
+      tmeetOnShort: 'On',
+      tmeetOffShort: 'Off',
+      tmeetStatusLabel: 'Connection',
+      tmeetLoading: 'Reading Tencent Meeting status…',
+      tmeetLoadFailed: 'Could not read Tencent Meeting status: {error}',
+      tmeetNotSynced: 'Not synced yet — checked automatically the next time the report is built.',
+      tmeetOk: 'Connected',
+      tmeetOkCount: 'Last sync succeeded · {count} meetings read',
+      tmeetOkTime: 'Connected · {time}',
+      tmeetNotLoggedIn: 'Not signed in to Tencent Meeting. Run tmeet auth login in a terminal.',
+      tmeetNotInstalled: 'tmeet was not found. Install or configure it first.',
+      tmeetFailed: 'Sync failed: {error}',
+      tmeetUnknownError: 'unknown error',
+      tmeetSaved: 'Tencent Meeting settings saved.',
+      tmeetSaveFailed: 'Could not save: {error}',
       sheetTitle: 'New entry',
       sheetSubtitle: 'Write it into the {date} report; it appears in the details as soon as you save.',
       sheetKindLabel: 'Kind',
@@ -1729,6 +1771,9 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
   .dsh-dr-heatmonths { column-gap: 3px; }
 }
 @container (max-width: 420px) {
+  /* Five settings tabs at 380px: tighten the run so the last one never hides. */
+  .dsh-dr-settings .dsh-dr-tabs { gap: 10px; }
+  .dsh-dr-settings .dsh-dr-tab { font-size: 12.5px; }
   .dsh-dr-actions { flex-wrap: wrap; justify-content: flex-start; column-gap: 2px; row-gap: 2px; }
   .dsh-dr-actionnote { justify-content: flex-start; }
   .dsh-dr-buildbtn { padding: 0 9px; }
@@ -1844,6 +1889,9 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
 .dsh-dr-schedstatuslabel { color: var(--drj-second); flex: none; }
 .dsh-dr-schedstatusvalue { color: var(--drj-text); font-weight: 500; }
 .dsh-dr-schedstatusvalue.is-off { color: var(--drj-second); }
+.dsh-dr-schedstatusvalue.is-ok { color: var(--drj-ok-ink); }
+.dsh-dr-schedstatusvalue.is-bad { color: var(--drj-bad-ink); }
+.dsh-dr-tmeetstatus .dsh-dr-schedstatusvalue { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
 .dsh-dr-schedactions { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 8px; }
 @media (min-width: 760px) { .dsh-dr-settings .dsh-dr-tabs { font-size: 13.5px; } }
 `
@@ -1909,6 +1957,9 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
       const [settings, setSettings] = useState(undefined)
       const [schedEnabled, setSchedEnabled] = useState(true)
       const [schedTime, setSchedTime] = useState('09:00')
+      const [tmeet, setTmeet] = useState(undefined)
+      const [tmeetError, setTmeetError] = useState('')
+      const [tmeetLoading, setTmeetLoading] = useState(true)
       const [view, setView] = useState('read')
       const [pane, setPane] = useState('entries')
       const [detailTab, setDetailTab] = useState('')
@@ -2037,6 +2088,23 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         setSchedTime(typeof cfg.scheduleTime === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(cfg.scheduleTime) ? cfg.scheduleTime : '09:00')
       }, [])
 
+      // Tencent Meeting is a setting of its own: the pane reads and writes it
+      // through the same `tmeet` endpoint, independent of the report date.
+      const loadTmeet = useCallback(async () => {
+        setTmeetLoading(true)
+        try {
+          const result = await call('tmeet')
+          const info = result?.tmeet
+          if (info === null || typeof info !== 'object') throw new Error('unexpected response')
+          setTmeet({ enabled: info.enabled === true, last: info.last && typeof info.last === 'object' ? info.last : null })
+          setTmeetError('')
+        } catch (cause) {
+          setTmeetError(describeError(cause, t))
+        } finally {
+          setTmeetLoading(false)
+        }
+      }, [t])
+
       useEffect(() => {
         void refreshList().catch((cause) => {
           setError(describeError(cause, t))
@@ -2051,7 +2119,8 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         void loadTargets().catch(() => {})
         void loadRepos().catch(() => {})
         void loadSettings().catch(() => {})
-      }, [loadTargets, loadRepos, loadSettings])
+        void loadTmeet()
+      }, [loadTargets, loadRepos, loadSettings, loadTmeet])
 
       useEffect(() => {
         setDetailTab('')
@@ -2169,6 +2238,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         await refreshList()
         await loadReport(viewRef.current)
         if (entriesRef.current) await loadEntries(entriesRef.current)
+        await loadTmeet()
         return t('refreshed')
       })
 
@@ -2182,9 +2252,28 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         return t('scheduleSaved')
       })
 
+      // The switch saves itself: POST first, then mirror what the server says
+      // it stored. A failure only toasts and leaves the shown state untouched.
+      const saveTmeet = async (next) => {
+        if (busy !== '' || typeof next !== 'boolean') return
+        setBusy('tmeet')
+        try {
+          const result = await call('tmeet', { enabled: next })
+          const info = result?.tmeet
+          if (info === null || typeof info !== 'object') throw new Error('unexpected response')
+          setTmeet({ enabled: info.enabled === true, last: info.last && typeof info.last === 'object' ? info.last : null })
+          setTmeetError('')
+          notify(t('tmeetSaved'))
+        } catch (cause) {
+          notify(fill(t('tmeetSaveFailed'), { error: describeError(cause, t) }))
+        } finally {
+          setBusy((current) => (current === 'tmeet' ? '' : current))
+        }
+      }
+
       const retryAll = () => {
         setError('')
-        const tasks = [refreshList(), loadTargets(), loadRepos(), loadSettings()]
+        const tasks = [refreshList(), loadTargets(), loadRepos(), loadSettings(), loadTmeet()]
         if (date) { tasks.push(loadReport(date), loadEntries(date)) }
         return Promise.allSettled(tasks).then((results) => {
           const failed = results.find((result) => result.status === 'rejected')
@@ -2792,10 +2881,28 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
 
       // ---------------------------------------------------------- settings view ---
 
+      const tmeetEnabled = tmeet !== undefined && tmeet.enabled === true
+      const tmeetStatus = () => {
+        const last = tmeet?.last ?? null
+        if (last === null || typeof last !== 'object') return { tone: 'off', text: t('tmeetNotSynced') }
+        if (last.ok === true) {
+          if (typeof last.count === 'number') return { tone: 'ok', text: fill(t('tmeetOkCount'), { count: last.count }) }
+          if (typeof last.at === 'number') return { tone: 'ok', text: fill(t('tmeetOkTime'), { time: clockKey(last.at) }) }
+          return { tone: 'ok', text: t('tmeetOk') }
+        }
+        if (last.code === 'not-logged-in') return { tone: 'bad', text: t('tmeetNotLoggedIn') }
+        if (last.code === 'not-installed') return { tone: 'bad', text: t('tmeetNotInstalled') }
+        const reason = typeof last.error === 'string' && last.error.trim().length > 0
+          ? last.error.trim()
+          : (typeof last.code === 'string' && last.code.length > 0 ? last.code : t('tmeetUnknownError'))
+        return { tone: 'bad', text: fill(t('tmeetFailed'), { error: reason }) }
+      }
+      const tmeetState = tmeetStatus()
       const managePanes = [
         { key: 'entries', label: t('entries'), count: entries.length },
         { key: 'repos', label: t('repos'), count: repos.length },
         { key: 'targets', label: t('targets'), count: targets.length },
+        { key: 'tmeet', label: t('tabTmeet'), count: tmeet === undefined ? '' : tmeetEnabled ? t('tmeetOnShort') : t('tmeetOffShort') },
         {
           key: 'schedule', label: t('tabSchedule'),
           count: settings === undefined ? '' : settings.scheduleEnabled === false ? t('scheduleOffShort') : (settings.scheduleTime ?? ''),
@@ -3044,6 +3151,37 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         ]),
       ])
 
+      const tmeetPane = h('section', { key: 'tmeet', id: `${uid}-mp-tmeet`, role: 'tabpanel', 'aria-labelledby': `${uid}-mt-tmeet`, className: 'dsh-dr-card dsh-dr-pane dsh-dr-tmeetpane' }, [
+        paneHead(t('tmeetTitle'), t('tmeetHint'), null),
+        h('div', { key: 'body', className: 'dsh-dr-schedform' }, [
+          tmeetError.length > 0
+            ? h('div', { key: 'err', className: 'dsh-dr-inlineerror', role: 'alert', style: { marginTop: 0 } }, [
+                h('span', { key: 't', className: 'dsh-dr-inlinerrtext' }, fill(t('tmeetLoadFailed'), { error: tmeetError })),
+                h('button', { key: 'r', type: 'button', className: 'dsh-dr-linkbtn', disabled: tmeetLoading, onClick: () => { void loadTmeet() } }, t('retry')),
+              ])
+            : null,
+          tmeet === undefined
+            ? (tmeetError.length > 0 ? null : h('p', { key: 'loading', className: 'dsh-dr-loadingline', role: 'status' }, t('tmeetLoading')))
+            : [
+                h('div', { key: 'switchrow', className: 'dsh-dr-switchrow' }, [
+                  h('div', { key: 'text', className: 'dsh-dr-switchtext' }, [
+                    h('span', { key: 'l', className: 'dsh-dr-switchlabel' }, t('tmeetEnabledLabel')),
+                    h('span', { key: 'h', className: 'dsh-dr-switchhint' }, tmeetEnabled ? t('tmeetEnabledHint') : t('tmeetDisabledHint')),
+                  ]),
+                  h('button', {
+                    key: 'toggle', type: 'button', role: 'switch', 'aria-checked': tmeetEnabled, 'aria-label': t('tmeetEnabledLabel'),
+                    className: 'dsh-dr-switch' + (tmeetEnabled ? ' is-on' : ''), disabled: busy !== '' || tmeetLoading,
+                    onClick: () => { void saveTmeet(!tmeetEnabled) },
+                  }, h('span', { key: 'knob', className: 'dsh-dr-switchknob' })),
+                ]),
+                h('div', { key: 'status', className: 'dsh-dr-schedstatus dsh-dr-tmeetstatus' }, [
+                  h('span', { key: 'l', className: 'dsh-dr-schedstatuslabel' }, t('tmeetStatusLabel')),
+                  h('span', { key: 'v', className: 'dsh-dr-schedstatusvalue' + (tmeetState.tone === 'ok' ? ' is-ok' : tmeetState.tone === 'bad' ? ' is-bad' : ' is-off') }, tmeetState.text),
+                ]),
+              ],
+        ]),
+      ])
+
       const manageView = h('div', { key: 'manage', className: 'dsh-dr-settings' }, [
         h('div', { key: 'head', className: 'dsh-dr-settingshead' }, [
           h('h1', { key: 'title', className: 'dsh-dr-settingstitle' }, t('settingsTitle')),
@@ -3062,7 +3200,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
             h('span', { key: 'c', className: 'dsh-dr-tabcount' }, String(item.count)),
           ])
         })),
-        activePane.key === 'entries' ? entriesPane : activePane.key === 'repos' ? reposPane : activePane.key === 'targets' ? targetsPane : schedulePane,
+        activePane.key === 'entries' ? entriesPane : activePane.key === 'repos' ? reposPane : activePane.key === 'targets' ? targetsPane : activePane.key === 'tmeet' ? tmeetPane : schedulePane,
       ])
 
       // ----------------------------------------------------------- sheet + root ---

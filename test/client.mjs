@@ -188,6 +188,9 @@ const server = {
   holdEntries: false,
   failEntries: false,
   heldEntries: [],
+  tmeet: { enabled: false, last: null },
+  tmeetFails: false,
+  tmeetPostFails: false,
 }
 
 function reportFor(row) {
@@ -244,6 +247,11 @@ const sandbox = {
         server.holdPost = false
         await new Promise((resolve) => { server.releasePost = resolve })
       }
+      if (path === 'tmeet') {
+        if (server.tmeetPostFails) return reply(500, { ok: false, error: 'tmeet save boom' })
+        server.tmeet = { ...(server.tmeet ?? { last: null }), enabled: payload?.enabled === true }
+        return reply(200, { ok: true, tmeet: server.tmeet })
+      }
       if (path === 'build') {
         if (server.buildAddsReport) {
           const row = { date: payload.date, status: 'ready', updatedAt: Date.now(), stats: { sessions: 2, turns: 3, filesChanged: 4, commits: 1 } }
@@ -291,6 +299,10 @@ const sandbox = {
         return reply(200, { ok: true, config: server.config })
       }
       return reply(200, { ok: true })
+    }
+    if (path === 'tmeet') {
+      if (server.tmeetFails) return reply(500, { ok: false, error: 'tmeet boom' })
+      return reply(200, { ok: true, tmeet: server.tmeet })
     }
     if (path === 'list') {
       if (server.holdList) {
@@ -432,6 +444,9 @@ function baseline(overrides = {}) {
   server.markdown = null
   server.releasePost = null
   server.releaseList = null
+  server.tmeet = { enabled: false, last: null }
+  server.tmeetFails = false
+  server.tmeetPostFails = false
   Object.assign(server, overrides)
   posts.length = 0
   routes.length = 0
@@ -1399,7 +1414,7 @@ console.log('panel: the settings view puts each concern in its own pane')
   await settle(24)
   rows = await rerender()
   check('the settings tab is now selected', tabOf(rows, '设置')?.props?.['aria-selected'] === true)
-  check('the settings heading and subtitle are shown', textsOf(rows).includes('设置') && hasText(rows, '管理每日定时、手动录入、读取的 Git 目录和每日推送地址。'), textsOf(rows).filter((x) => x.includes('管理')).join(' / '))
+  check('the settings heading and subtitle are shown', textsOf(rows).includes('设置') && hasText(rows, '管理每日定时、手动录入、读取的 Git 目录、推送地址和腾讯会议。'), textsOf(rows).filter((x) => x.includes('管理')).join(' / '))
   check('the three panes are counted', ['手动录入', 'Git 目录', '推送地址'].map((name) => `${name}=${tabCount(rows, name)}`).join(' '), tabCount(rows, '手动录入') === '2' && tabCount(rows, 'Git 目录') === '1' && tabCount(rows, '推送地址') === '2')
   check('the settings panes form their own tablist', rows.some((n) => n.props?.role === 'tablist' && n.props?.['aria-label'] === '设置分区'))
   check('the first pane is the manual-entry pane', tabOf(rows, '手动录入')?.props?.['aria-selected'] === true && tabCount(rows, '手动录入') === '2')
@@ -1867,18 +1882,28 @@ console.log('panel: the stylesheet covers the states inline styles cannot expres
     }
     return out
   }
-  /** The inside of the first `@container (max-width: <px>px) { … }` block. */
+  /**
+   * The inside of every `@container (max-width: <px>px) { … }` block at that
+   * width, joined together. The stylesheet may add feature-specific blocks
+   * beside the main responsive one; reading only the first would silently
+   * skip declarations from the others and report false failures.
+   */
   const containerBlock = (source, px) => {
-    const header = new RegExp(`@container\\s*\\(\\s*max-width\\s*:\\s*${px}px\\s*\\)`).exec(source)
-    if (header === null) return ''
-    const open = source.indexOf('{', header.index + header[0].length)
-    if (open < 0) return ''
-    let depth = 0
-    for (let i = open; i < source.length; i += 1) {
-      if (source[i] === '{') depth += 1
-      else if (source[i] === '}') { depth -= 1; if (depth === 0) return source.slice(open + 1, i) }
+    const headers = new RegExp(`@container\\s*\\(\\s*max-width\\s*:\\s*${px}px\\s*\\)`, 'g')
+    const blocks = []
+    for (const header of source.matchAll(headers)) {
+      const open = source.indexOf('{', header.index + header[0].length)
+      if (open < 0) continue
+      let depth = 0
+      for (let i = open; i < source.length; i += 1) {
+        if (source[i] === '{') depth += 1
+        else if (source[i] === '}') {
+          depth -= 1
+          if (depth === 0) { blocks.push(source.slice(open + 1, i)); break }
+        }
+      }
     }
-    return ''
+    return blocks.join('\n')
   }
   /** Normalised `property: value` declarations for every rule whose selector ends in `selector`. */
   const declarationsOf = (block, selector) => {
@@ -1986,6 +2011,112 @@ console.log('panel: the daily schedule can be changed from Settings')
   check('turning the switch off posts enabled=false with the same time', offPost?.body?.enabled === false && offPost?.body?.time === '07:30', JSON.stringify(offPost?.body ?? null))
   check('the tab count says Off and the current status says automatic builds are off', tabCount(rows, '定时') === '关' && hasText(rows, '自动生成已关闭'), `${tabCount(rows, '定时')} / ${textsOf(rows).filter((x) => x.includes('自动生成')).join(' / ')}`)
   check('the time field is disabled while the schedule is off', timeInput()?.props?.disabled === true)
+}
+
+
+console.log('panel: Tencent Meeting can be enabled and its status is shown in Settings')
+{
+  baseline()
+  let rows = await renderTab()
+  rows = await openManagePane('会议')
+  const switchBtn = () => rows.find((n) => n.props?.role === 'switch')
+  const statusValue = () => childList(rowsByClass(rows, 'dsh-dr-tmeetstatus')[0])[1]
+  const tmeetGets = () => routes.filter((r) => r === 'tmeet').length
+  check('the settings bar has a Tencent Meeting tab', tabOf(rows, '会议') !== undefined && tabOf(rows, '会议')?.props?.['aria-selected'] === true)
+  check('a disabled meeting setting shows a short off state as its count', tabCount(rows, '会议') === '关', tabCount(rows, '会议'))
+  check('the pane says what it reads and where the notes go', hasText(rows, '自动读取已结束的腾讯会议') && hasText(rows, '生成日报时写入工作部分的「腾讯会议」'))
+  check('the switch starts off and enabled', switchBtn()?.props?.['aria-checked'] === false && switchBtn()?.props?.disabled === false, JSON.stringify(switchBtn()?.props ?? null))
+  check('a disabled meeting setting says meetings are not read', hasText(rows, '生成日报时不会读取腾讯会议'))
+  check('a never-synced setting shows the not-synced note', statusValue() !== undefined && textOf(statusValue()) === '尚未同步，下次生成日报时自动检测。', textOf(statusValue()))
+  check('the meeting status is asked of the tmeet endpoint once', tmeetGets() === 1, routes.join(' '))
+
+  // A save in flight disables the switch and does not flip it before the reply.
+  server.holdPost = true
+  switchBtn()?.props?.onClick?.()
+  await sleep(10)
+  rows = await rerender()
+  check('turning it on posts the flipped enabled flag', posts.filter((p) => p.path === 'tmeet').pop()?.body?.enabled === true, JSON.stringify(posts.filter((p) => p.path === 'tmeet')))
+  check('the switch is disabled while the save is in flight', switchBtn()?.props?.disabled === true)
+  check('the switch does not show on before the server answered', switchBtn()?.props?.['aria-checked'] === false)
+  server.holdPost = false
+  server.releasePost?.()
+  await settle(60)
+  rows = await rerender()
+  check('after the save the switch reports on and is usable again', switchBtn()?.props?.['aria-checked'] === true && switchBtn()?.props?.disabled === false)
+  check('the meeting tab count says on', tabCount(rows, '会议') === '开', tabCount(rows, '会议'))
+  check('a toast confirms the meeting setting was saved', textOf(toastOf(rows)) === '腾讯会议设置已保存。', textOf(toastOf(rows)))
+  check('the on hint explains meetings are read while building', hasText(rows, '生成日报时会自动读取已结束的会议'))
+
+  // Switching settings tabs and moving to another day keeps the state; no refetch.
+  const getsAfterSave = tmeetGets()
+  rows = await openManagePane('定时')
+  rows = await openManagePane('会议')
+  check('switching settings tabs keeps the on state without refetching', switchBtn()?.props?.['aria-checked'] === true && tmeetGets() === getsAfterSave, `${switchBtn()?.props?.['aria-checked']} ${getsAfterSave}->${tmeetGets()}`)
+  rows = await rerender()
+  tabOf(rows, '看日报')?.props?.onClick?.()
+  await sleep(10)
+  rows = await rerender()
+  iconButton(rows, '前一天')?.props?.onClick?.()
+  await sleep(40)
+  rows = await rerender()
+  rows = await openManagePane('会议')
+  check('moving to another day and back keeps the meeting state', switchBtn()?.props?.['aria-checked'] === true && tmeetGets() === getsAfterSave)
+
+  // A failed save explains itself in a toast and leaves the switch as it was.
+  server.tmeetPostFails = true
+  switchBtn()?.props?.onClick?.()
+  await settle(60)
+  rows = await rerender()
+  check('a failed save posts enabled=false and toasts the reason', posts.filter((p) => p.path === 'tmeet').pop()?.body?.enabled === false && textOf(toastOf(rows)) === '保存失败：tmeet save boom', `${JSON.stringify(posts.filter((p) => p.path === 'tmeet').pop()?.body)} / ${textOf(toastOf(rows))}`)
+  check('a failed save leaves the switch on and usable', switchBtn()?.props?.['aria-checked'] === true && switchBtn()?.props?.disabled === false)
+  server.tmeetPostFails = false
+
+  // Loading failure shows the reason and a retry, never an empty pane.
+  baseline({ tmeetFails: true })
+  rows = await renderTab()
+  rows = await openManagePane('会议')
+  check('a failed status load shows the reason instead of an empty pane', rowsByClass(rows, 'dsh-dr-inlineerror').length === 1 && hasText(rows, '读取腾讯会议状态失败') && hasText(rows, 'tmeet boom'), textsOf(rows).filter((x) => x.includes('失败')).join(' / '))
+  check('no switch is shown while the state is unknown', rows.find((n) => n.props?.role === 'switch') === undefined)
+  server.tmeetFails = false
+  findButton(rows, '重试')?.props?.onClick?.()
+  await settle(60)
+  rows = await rerender()
+  check('retrying loads the setting and shows the switch again', rows.find((n) => n.props?.role === 'switch') !== undefined && tmeetGets() === 2 && !hasText(rows, 'tmeet boom'), routes.join(' '))
+
+  // Top-bar refresh re-reads the meeting status too.
+  iconButton(rows, '刷新')?.props?.onClick?.()
+  await settle(80)
+  rows = await rerender()
+  check('refresh asks the tmeet endpoint again', tmeetGets() === 3, routes.join(' '))
+
+  // Each last-sync shape is rendered on a fresh mount.
+  const withLast = async (last, enabled = true) => {
+    baseline({ tmeet: { enabled, last } })
+    let r = await renderTab()
+    r = await openManagePane('会议')
+    return r
+  }
+  rows = await withLast({ ok: true, code: 'ok', error: '', at: Date.now(), count: 3 })
+  check('a successful sync with a count says how many meetings were read', textOf(statusValue()) === '上次同步成功 · 读取 3 场' && classesOf(statusValue()).includes('is-ok'), textOf(statusValue()))
+
+  rows = await withLast({ ok: true, code: 'ok', error: '', at: new Date(2026, 11, 17, 9, 5).getTime() })
+  check('a successful sync without a count shows connected and the time', textOf(statusValue()) === '连接正常 · 09:05' && classesOf(statusValue()).includes('is-ok'), textOf(statusValue()))
+
+  rows = await withLast({ ok: false, code: 'not-logged-in', error: '', at: Date.now() })
+  check('not being signed in names the tmeet auth login command', textOf(statusValue()) === '未登录腾讯会议，请在终端运行 tmeet auth login' && classesOf(statusValue()).includes('is-bad'), textOf(statusValue()))
+
+  rows = await withLast({ ok: false, code: 'not-installed', error: '', at: Date.now() })
+  check('a missing tmeet binary is explained', textOf(statusValue()) === '未找到 tmeet，请先安装或配置。' && classesOf(statusValue()).includes('is-bad'), textOf(statusValue()))
+
+  rows = await withLast({ ok: false, code: 'auth-expired', error: 'token expired', at: Date.now() })
+  check('any other failure shows its error text', textOf(statusValue()) === '同步失败：token expired' && classesOf(statusValue()).includes('is-bad'), textOf(statusValue()))
+
+  rows = await withLast({ ok: false, code: '', error: '', at: Date.now() })
+  check('a failure without a reason falls back to a generic word', textOf(statusValue()) === '同步失败：未知错误', textOf(statusValue()))
+
+  rows = await withLast({ ok: true, code: 'ok', error: '', at: Date.now(), count: 0 }, false)
+  check('a turned-off meeting setting still shows the last sync result', textOf(statusValue()) === '上次同步成功 · 读取 0 场' && tabCount(rows, '会议') === '关', `${textOf(statusValue())} / ${tabCount(rows, '会议')}`)
+  check('a turned-off pane explains meetings are not read', hasText(rows, '生成日报时不会读取腾讯会议'))
 }
 
 console.log('')

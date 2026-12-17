@@ -1,11 +1,11 @@
 # 日报数据落库与备份方案
 
-状态：v0.3.1 已实现前两节所述落库；v0.3.5 已提供不依赖插件的离线取数命令（见 4-A0）。面板内的一键「导出 / 导入 / 自动快照」仍是待实装方案，按本文档排期。
+状态：v0.3.1 已实现前两节所述落库；v0.3.5 已提供不依赖插件的离线取数命令（见 4-A0）；v0.4.0 新增腾讯会议开关表 `tmeet` 并纳入离线备份。面板内的一键「导出 / 导入 / 自动快照」仍是待实装方案，按本文档排期。
 
 ## 1. 现在已经落在哪里
 
 日报的数据从一开始就不是只放在对话日志或内存里。插件通过 `ctx.storageDomain` 的
-`daily_report` 域读写，DSH 把它存成 `~/.dsh/storages/daily_report.json`。当前共五张表：
+`daily_report` 域读写，DSH 把它存成 `~/.dsh/storages/daily_report.json`。当前（域版本 5）共六张表：
 
 | 表 | 键 | 内容 | 什么时候写 |
 | --- | --- | --- | --- |
@@ -14,6 +14,7 @@
 | `repos` | 记录 id | Git 目录、显示名、类别列表 | 设置 → Git 目录 |
 | `targets` | 记录 id | 推送地址、类型、令牌、启用状态 | 设置 → 推送地址 |
 | `schedule` | `schedule` | 每日定时的开关、时间、更新时间 | 设置 → 定时（0.3.1 新增） |
+| `tmeet` | `tmeet` | 腾讯会议接入开关：`{ enabled, updatedAt }`，没有记录时按开启 | 设置 → 会议（0.4.0 新增） |
 
 所以「记录要落库」这件事在数据层已经成立，面板重启、刷新、重载插件都不会丢掉手写条目和设置。
 手写条目与日报数字分开存：录入只重新渲染报告文字，不重算会话、提交等数字；这些也随 `reports` 一起持久化。
@@ -23,7 +24,7 @@
 「落库」只防忘，不防误删、换机或改坏数据。备份要能做到：
 
 - 一条命令 / 一次点击导出一份能带走的数据；
-- 换电脑或重装后能把日报、手写记录、目录、推送地址和定时设置一起恢复；
+- 换电脑或重装后能把日报、手写记录、目录、推送地址、定时设置和腾讯会议开关一起恢复；
 - 恢复前先验证文件完整、版本兼容并预览会恢复多少条；
 - 恢复前自动留一份当前数据，导错了可以回去；
 - 备份文件按敏感文件对待，默认不把 Webhook 密钥写进随手分享的文件；
@@ -42,16 +43,17 @@ DSH 的 storage 已经是落盘存储；另起数据库需要同步两套数据�
   "format": "dsh-daily-report-backup",
   "formatVersion": 1,
   "pluginVersion": "0.4.0",
-  "createdAt": "2026-12-16T09:30:00.000Z",
-  "domainVersion": 4,
+  "createdAt": "2026-12-17T02:30:00.000Z",
+  "domainVersion": 5,
   "containsSecrets": false,
   "data": {
     "reports": {},
     "entries": {},
     "repos": {},
-    "schedule": {}
+    "schedule": {},
+    "tmeet": { "tmeet": { "enabled": true, "updatedAt": 1765800000000 } }
   },
-  "counts": { "reports": 17, "entries": 8, "repos": 8, "targets": 0, "schedule": 1 },
+  "counts": { "reports": 17, "entries": 8, "repos": 8, "targets": 0, "schedule": 1, "tmeet": 1 },
   "omittedTargets": 2,
   "checksum": "sha256:<对 data 的稳定 JSON 求 sha256>"
 }
@@ -60,6 +62,7 @@ DSH 的 storage 已经是落盘存储；另起数据库需要同步两套数据�
 - 顶层字段可增，但读取时必须校验 `format`、`formatVersion`；不认识的新版本直接拒绝，不猜。
 - `data` 用各表原始 key/value 的浅拷贝（domain 的 export 形态），不再加工；恢复时逐表 `put` 回同一个域。
 - 默认 `containsSecrets: false`：**整个 `targets` 表不写入 `backup.json`**，`counts.targets` 为 0，顶层 `omittedTargets` 记录跳过了多少条推送地址（该字段可缺省，表示 0）。用户明确加 `--include-secrets` / 勾选「包含推送地址」时才把 `targets` 原样放进 `data`，置 `containsSecrets: true`，并在导出界面和文件名旁写明。恢复时 `data.targets` 不存在就保留当前推送地址不动。
+- 0.4.0 起 `data` 和 `counts` 都包含 `tmeet`（开关表的行数，通常为 1；旧存储没有该表时导出 `data.tmeet: {}`、`counts.tmeet: 0`）。**缺少 `data.tmeet` 的旧备份（如 v0.3.5 导出的 `domainVersion: 4` 备份）恢复时保留当前 `tmeet` 设置不动**，与缺少 `data.targets` 一样是「不覆盖」，不能把缺表理解成关闭会议。备份里不另存会议网页全文，已写入的会议块只在 `reports` 的原文与快照中。
 - `checksum` 覆盖 `data`（不含 checksum 自身）；导入时重算对比，文件被截断或手改立即报错。
 - 导出时间用 UTC ISO；文件本身是 UTF-8，不因系统地区变化。
 
@@ -76,17 +79,17 @@ node tools/export-report-data.mjs --out <目录> --include-secrets
 ```
 
 - 默认读 `$DSH_HOME/storages/daily_report.json`，没有设置 `DSH_HOME` 时读 `~/.dsh/storages/daily_report.json`。
-- 产出 `reports/<日期>.md`（每天的原文）、`entries.csv`（UTF-8 BOM；表头 `日期,类型,类别,内容,创建时间`）、`backup.json`（本文档的 v1 信封）和中文 `README.txt`。这也是设置页「备份与恢复」将来要用的同一份格式。
+- 产出 `reports/<日期>.md`（每天的原文，含已写入的会议块）、`entries.csv`（UTF-8 BOM；表头 `日期,类型,类别,内容,创建时间`）、`backup.json`（本文档的 v1 信封，0.4.0 起 `domainVersion` 为 5、带 `data.tmeet` 与 `counts.tmeet`）和中文 `README.txt`。这也是设置页「备份与恢复」将来要用的同一份格式。
 - 默认 `containsSecrets: false`，不写 `targets` 表；加 `--include-secrets` 才带上，属于敏感文件。
 - 写文件前不修改任何表；缺文件、非 JSON、缺少 `tables` 都给出中文错误并以非零退出。
 - 测试见 `test/export-data.mjs`。
 
-### A. 手动导出（待实装，v0.4 第一步）
+### A. 手动导出（待实装，后续排期）
 
 「设置 → 备份与恢复」新增页签：一张概览卡列出当前有多少天日报、多少条手写记录、多少目录 / 推送地址 /
 定时设置，两个按钮：
 
-1. **导出备份** — 收集五张表 → 生成上面格式 → 通过浏览器下载到本机；不联网、不经第三方。
+1. **导出备份** — 收集六张表 → 生成上面格式 → 通过浏览器下载到本机；不联网、不经第三方。
 2. **导出备份（含推送地址）** — 同上但包含 Webhook 密钥；按钮旁常驻红字提醒，导出成功后 toast 提示把文件放安全位置。
 
 后端新增 `GET /daily-report/api/backup?secrets=0|1`，返回 JSON 文本与 `Content-Disposition` 文件名。
@@ -97,12 +100,13 @@ node tools/export-report-data.mjs --out <目录> --include-secrets
 「备份与恢复」页签里的 **从备份恢复**：
 
 1. 选文件 → 客户端读文本 POST 给 Host，不在浏览器里直接写存储；限制 10 MB。
-2. Host 校验 JSON、`format`、`formatVersion`、`domainVersion`（1–4 接受，走现有迁移）、`checksum`、各表形状。
+2. Host 校验 JSON、`format`、`formatVersion`、`domainVersion`（1–5 接受，走现有迁移）、`checksum`、各表形状。v0.3.5 及更早的备份没有 `tmeet` 表：它是合法的旧备份，不拒收。
 3. 先返回 dry-run 结果：`将恢复 17 天日报 / 8 条录入 / 8 个目录 / …；当前 17 / 8 / 8；没有冲突的键：…`，
    以及「本文件不含推送地址，恢复后现有推送地址保持不变」这样的说明。
-4. 用户点「确认恢复」后，Host 先把当前五张表导出一份 `pre-restore` 内存快照并落同目录自动备份；
+4. 用户点「确认恢复」后，Host 先把当前六张表导出一份 `pre-restore` 内存快照并落同目录自动备份；
    再按备份覆盖 `reports`、`entries`、`repos`、`schedule`；`targets` 仅在 `containsSecrets` 或带有目标时覆盖，
-   否则保留现有。写入后重排定时器、清空 / 重取面板状态。任何一步失败就回滚到 pre-restore。
+   否则保留现有；`tmeet` 仅在备份带 `data.tmeet` 时覆盖，旧备份缺这张表就保留当前会议开关，不重置为默认开启或关闭。
+   写入后重排定时器、清空 / 重取面板状态。任何一步失败就回滚到 pre-restore。
 5. 恢复成功后 toast 显示条数，并请求一次 `list` 刷新界面。
 
 **冲突策略（v1）**：整套替换（restore），不做逐条合并。理由：恢复的目标是回到备份那一刻，
@@ -130,12 +134,12 @@ node tools/export-report-data.mjs --out <目录> --include-secrets
 
 ## 6. 实施顺序与验收
 
-1. **v0.4.0-a 导出**：`lib/backup.js` + GET backup + 设置里「导出备份」。验收：导出文件可在另一台机器解析，checksum 通过；
+1. **下一阶段-a 导出**：`lib/backup.js` + GET backup + 设置里「导出备份」。验收：导出文件可在另一台机器解析，checksum 通过；
    不含密钥模式不出现任何 token/URL；大小 10 MB 上限。
-2. **v0.4.0-b 恢复**：dry-run + 原子替换 + pre-restore 快照。验收：导出→改数据→恢复→数据逐表一致；中途抛错回滚；
-   关闭定时恢复后仍是关闭；旧 `domainVersion` 1–3 的备份可恢复。
-3. **v0.4.0-c 自动快照**：启动前/生成前/恢复前触发 + 保留策略。验收：写入原子、轮转数量正确、失败不阻塞主流程。
-4. **可选 v0.4.1**：备份目录直接指向网盘（`backupDir` 配置），与手动导出同一格式；加一个「立即快照」按钮。
+2. **下一阶段-b 恢复**：dry-run + 原子替换 + pre-restore 快照。验收：导出→改数据→恢复→数据逐表一致；中途抛错回滚；
+   关闭定时恢复后仍是关闭；旧 `domainVersion` 1–4 的备份可恢复，缺 `tmeet` 的 v0.3.5 备份保留当前会议开关。
+3. **下一阶段-c 自动快照**：启动前/生成前/恢复前触发 + 保留策略。验收：写入原子、轮转数量正确、失败不阻塞主流程。
+4. **可选后续版本**：备份目录直接指向网盘（`backupDir` 配置），与手动导出同一格式；加一个「立即快照」按钮。
 
 不在本方案内：云端同步、多端冲突合并、加密备份（如以后要做，建议用户侧对导出文件加密并自行保存口令，插件不存口令）。
 
