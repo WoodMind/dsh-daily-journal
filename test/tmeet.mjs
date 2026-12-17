@@ -24,7 +24,6 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 
 import { dayWindow } from '../lib/dates.js'
-import { browserOpenerArgv } from '../lib/tmeet-login.js'
 import { buildBackup } from '../tools/export-report-data.mjs'
 
 // Keep resolution on the fake capability: a developer machine may have TMEET_BIN.
@@ -824,7 +823,7 @@ async function main() {
       check('login: malformed JSON is 400', (await api(loginHost, 'POST', 'tmeet-login', '{not json', true, headers)).status, 400)
       check('login: non-object and unknown action are 400', [
         (await api(loginHost, 'POST', 'tmeet-login', [], false, headers)).status,
-        (await api(loginHost, 'POST', 'tmeet-login', { action: 'logout' }, false, headers)).status,
+        (await api(loginHost, 'POST', 'tmeet-login', { action: 'logout-all' }, false, headers)).status,
       ], [400, 400])
       check('login: invalid bodies leave the state idle', (await api(loginHost, 'GET', 'tmeet-login')).json?.login, emptyLogin)
 
@@ -845,12 +844,14 @@ async function main() {
       proc.push(`authorize url: ${url}\n`)
       const captured = await waitForLogin(loginHost, (login) => login?.url === url)
       check('login: stdout authorize url is captured while pending', captured.json?.login, { state: 'pending', url, code: null, error: null })
-      const openerCalls = () => loginSub.calls.filter((call) => call.argv?.[0] === browserOpenerArgv('x', process.platform)[0])
-      check('login: the system browser opener is asked to open the URL exactly once', openerCalls().map((call) => call.argv), [browserOpenerArgv(url, process.platform)])
-      check('login: opener argv contains no shell', openerCalls()[0]?.argv?.length, browserOpenerArgv(url, process.platform).length)
+      const openerCalls = () => loginSub.calls.filter((call) => call.argv?.[0] !== STUB_EXE)
+      check('login: the URL never spawns a system browser opener', openerCalls().length, 0)
+      check('login: the only subprocess is the auth login CLI', loginSub.calls.every((call) => call.argv?.[1] === 'auth'), true)
       proc.push(`authorize url: ${url}\n`)
       await sleep(80)
-      check('login: a repeated URL line does not spawn another opener', openerCalls().length, 1)
+      check('login: a repeated URL line leaves state and spawn count unchanged', {
+        state: (await api(loginHost, 'GET', 'tmeet-login')).json?.login?.state, logins: loginSub.logins.length, openers: openerCalls().length,
+      }, { state: 'pending', logins: 1, openers: 0 })
       proc.pushErr('\u001b[31mwarning\u001b[0m')
       proc.exit(0)
       const done = await waitForLogin(loginHost, (login) => login?.state === 'done')
@@ -866,7 +867,7 @@ async function main() {
       second.pushErr(`\u001b[32mauthorize url: ${url2}\u001b[0m`)
       const captured2 = await waitForLogin(loginHost, (login) => login?.url === url2)
       check('login: ANSI-colored stderr URL without a newline is captured', captured2.json?.login?.url, url2)
-      check('login: the second attempt gets its own opener', openerCalls().length, 2)
+      check('login: the second attempt gets its URL without spawning an opener', [loginSub.logins.length, openerCalls().length], [2, 0])
       const cancelled = await api(loginHost, 'POST', 'tmeet-login', { action: 'cancel' }, false, headers)
       check('login: cancel becomes cancelled with a null URL', cancelled.json, { ok: true, login: { state: 'cancelled', url: null, code: null, error: null } })
       check('login: cancel terminates the login process and aborts its signal', { terminated: second.terminateCalls >= 1, aborted: second.aborted }, { terminated: true, aborted: true })
@@ -889,6 +890,18 @@ async function main() {
       check('login: GET still answers while disabled', (await api(loginHost, 'GET', 'tmeet-login')).json?.ok, true)
       await api(loginHost, 'POST', 'tmeet', { enabled: true })
       check('login: re-enabling the switch keeps GET healthy', (await api(loginHost, 'GET', 'tmeet')).json?.tmeet?.enabled, true)
+
+      const spawnsBeforeLogout = loginSub.calls.length
+      const logoutRes = await api(loginHost, 'POST', 'tmeet-login', { action: 'logout' }, false, headers)
+      check('login: POST logout returns 200 with the idle snapshot after the CLI exits 0', [logoutRes.status, logoutRes.json], [200, { ok: true, login: emptyLogin }])
+      check('login: POST logout runs the CLI auth logout without an opener', [loginSub.calls.length - spawnsBeforeLogout, loginSub.calls.at(-1)?.argv], [1, [STUB_EXE, 'auth', 'logout']])
+      const afterLogout = await api(loginHost, 'GET', 'tmeet')
+      check('login: logout marks the in-memory last state as not-logged-in', {
+        enabled: afterLogout.json?.tmeet?.enabled,
+        last: afterLogout.json?.tmeet?.last && { ...afterLogout.json.tmeet.last, at: typeof afterLogout.json.tmeet.last.at },
+      }, { enabled: true, last: { ok: false, code: 'not-logged-in', error: 'tmeet 未登录，请在「设置 → 会议」登录', at: 'number' } })
+      check('login: login state is idle after logout', (await api(loginHost, 'GET', 'tmeet-login')).json?.login, emptyLogin)
+      check('login: logout never persists to the store', JSON.stringify([...loginBacking].map(([name, table]) => [name, [...table]])).includes('not-logged-in'), false)
 
       loginSub.failNextSpawn(Object.assign(new Error('spawn tmeet ENOENT'), { code: 'ENOENT' }))
       const enoent = await api(loginHost, 'POST', 'tmeet-login', { action: 'start' }, false, headers)

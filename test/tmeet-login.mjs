@@ -4,7 +4,7 @@
  * Host/API side: copies the plugin to a scratch directory, applies it against
  * a fake Host, captures the prefix route and drives the real handler with an
  * injected fake subprocess. No real `tmeet`, browser, network or user storage
- * is touched; every login/probe/opener request is recorded verbatim.
+ * is touched; every login/probe/logout/opener request is recorded verbatim.
  *
  * Client side lives at the bottom of this file: client.js is evaluated in a vm
  * against a tiny hooks implementation and a scripted fetch so the login block
@@ -21,7 +21,7 @@ import { spawnSync } from 'node:child_process'
 import vm from 'node:vm'
 
 import {
-  browserOpenerArgv,
+  DEFAULT_LOGOUT_TIMEOUT_MS,
   DEFAULT_LOGIN_TIMEOUT_MS,
   DEFAULT_POLL_DELAY_MS,
   DEFAULT_POLL_MS,
@@ -36,7 +36,9 @@ import {
   STATUS_TIMEOUT_ENV,
   POLL_ENV,
   POLL_DELAY_ENV,
+  LOGOUT_TIMEOUT_ENV,
 } from '../lib/tmeet-login.js'
+import * as loginModule from '../lib/tmeet-login.js'
 
 delete process.env.TMEET_BIN
 
@@ -132,23 +134,27 @@ function storageDump(backing) {
 }
 
 /**
- * Fake subprocess capability: opener, `auth status` probes and the long-lived
- * login process are routed by argv. Login stdout/stderr are live byte buffers
- * that `readFrom(offset)` reads incrementally, mirroring the real provider.
+ * Fake subprocess capability: opener lookalikes, `auth status` probes,
+ * `auth logout` and the long-lived login process are routed by argv. Login
+ * stdout/stderr are live byte buffers that `readFrom(offset)` reads
+ * incrementally, mirroring the real provider.
  */
 function makeSub() {
-  const calls = { all: [], logins: [], probes: [], openers: [], resolve: [] }
+  const calls = { all: [], logins: [], logouts: [], probes: [], openers: [], resolve: [] }
   const loginHandles = []
+  const logoutHandles = []
   const probeHandles = []
   const options = {
     executable: STUB_EXE,
     loginSpawnError: null,
+    logoutSpawnError: null,
     statusReply: () => ({ exitCode: 1, stdout: 'Not logged in\n', stderr: '' }),
     terminateSettles: true,
   }
   const sub = {
     calls,
     loginHandles,
+    logoutHandles,
     probeHandles,
     options,
     async resolveExecutable(name) {
@@ -225,13 +231,20 @@ function makeSub() {
       loginHandles.push(handle)
       return handle
     }
+    if (argv[1] === 'auth' && argv[2] === 'logout') {
+      if (options.logoutSpawnError) throw options.logoutSpawnError
+      const handle = makeLiveHandle(request)
+      calls.logouts.push(request)
+      logoutHandles.push(handle)
+      return handle
+    }
     throw new Error(`unexpected subprocess argv: ${show(argv)}`)
   }
   return sub
 }
 
 const ENV_KEYS = [
-  LOGIN_TIMEOUT_ENV, URL_TIMEOUT_ENV, STATUS_INTERVAL_ENV, STATUS_TIMEOUT_ENV, POLL_ENV, POLL_DELAY_ENV,
+  LOGIN_TIMEOUT_ENV, URL_TIMEOUT_ENV, STATUS_INTERVAL_ENV, STATUS_TIMEOUT_ENV, POLL_ENV, POLL_DELAY_ENV, LOGOUT_TIMEOUT_ENV,
 ]
 
 function fastEnv(overrides = {}) {
@@ -242,6 +255,7 @@ function fastEnv(overrides = {}) {
     [STATUS_TIMEOUT_ENV]: '300',
     [POLL_ENV]: '10',
     [POLL_DELAY_ENV]: '60',
+    [LOGOUT_TIMEOUT_ENV]: '3000',
     ...overrides,
   }
 }
@@ -406,7 +420,8 @@ async function main() {
   check('default status probe timeout is 1.5s', DEFAULT_STATUS_TIMEOUT_MS, 1500)
   check('default stream poll is 40ms', DEFAULT_POLL_MS, 40)
   check('default unterminated-url quiet beat is 150ms', DEFAULT_POLL_DELAY_MS, 150)
-  check('opener argv is a direct, shell-free open', browserOpenerArgv('https://meeting.tencent.com/x', 'darwin'), ['open', 'https://meeting.tencent.com/x'])
+  check('default logout timeout is 15s', DEFAULT_LOGOUT_TIMEOUT_MS, 15000)
+  check('no browser-opener argv helper is exported any more', 'browserOpenerArgv' in loginModule, false)
   check('findAuthorizeUrl tolerates ANSI and extra spacing', findAuthorizeUrl('\u001b[36mAuthorize  URL : https://meeting.tencent.com/dm/pure?x=1\u001b[0m\n'), { url: 'https://meeting.tencent.com/dm/pure?x=1', terminated: true })
   check('findAuthorizeUrl joins a wrapped continuation', findAuthorizeUrl('authorize url: https://meeting.tencent.com/dm/pure-\n  rest?x=1\n'), { url: 'https://meeting.tencent.com/dm/pure-rest?x=1', terminated: true })
 
@@ -442,16 +457,15 @@ async function main() {
       const handle = sub.loginHandles[0]
       const authUrl = 'https://meeting.tencent.com/dm/AbC-123?x=1&y=2'
       handle.writeStdout('\u001b[36mnotice: hello\u001b[0m\nauthorize url: ' + authUrl + '\u001b[0m\n')
-      await waitFor(() => sub.calls.openers.length === 1, 'system opener spawn')
+      await waitFor(async () => (await getLogin(host))?.url === authUrl, 'authorize URL in the pending snapshot')
       res = await loginGet(host)
       check('pending GET exposes the exact authorize URL', res.json, { ok: true, login: { state: 'pending', url: authUrl, code: null, error: null } })
-      check('system browser is opened once with the exact argv', sub.calls.openers.length === 1 && isDeepStrictEqual(sub.calls.openers[0].argv, browserOpenerArgv(authUrl)), true)
-      check('opener is detached from the login signal', sub.calls.openers[0].signal, undefined)
-      check('opener has ignore stdio', sub.calls.openers[0].stdio, { stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' })
+      check('URL arrival never spawns a system browser opener', sub.calls.openers.length, 0)
+      check('the only subprocess is the auth login CLI', [sub.calls.all.length, sub.calls.logins.length, sub.calls.openers.length, sub.calls.logouts.length], [1, 1, 0, 0])
 
       res = await loginPost(host, { action: 'start' })
       check('double start while pending is 200 with identical pending snapshot', [res.status, res.json], [200, { ok: true, login: { state: 'pending', url: authUrl, code: null, error: null } }])
-      check('double start neither respawns nor reopens the browser', [sub.calls.logins.length, sub.calls.openers.length], [1, 1])
+      check('double start neither respawns nor opens a browser', [sub.calls.logins.length, sub.calls.openers.length, sub.calls.all.length], [1, 0, 1])
       scanSecrets(host, backing, { 'authorize URL': authUrl })
 
       handle.exit(0)
@@ -459,7 +473,7 @@ async function main() {
       res = await loginGet(host)
       check('exit 0 becomes done, URL cleared immediately', res.json, { ok: true, login: { state: 'done', url: null, code: null, error: null } })
       check('natural exit is not treated as a cancel (no terminate)', handle.terminateCalls, 0)
-      check('GET after done does not spawn', [sub.calls.logins.length, sub.calls.openers.length], [1, 1])
+      check('GET after done does not spawn', [sub.calls.logins.length, sub.calls.openers.length], [1, 0])
       scanSecrets(host, backing, { 'authorize URL': authUrl })
       check('done state does not echo the URL', res.body.includes(authUrl), false)
 
@@ -469,11 +483,11 @@ async function main() {
 
       res = await loginPost(host, { action: 'start' })
       check('done→start starts a fresh attempt', [res.status, res.json], [200, { ok: true, login: { state: 'pending', url: null, code: null, error: null } }])
-      check('done→start spawns a second login process', [sub.calls.logins.length, sub.calls.openers.length], [2, 1])
+      check('done→start spawns a second login process', [sub.calls.logins.length, sub.calls.openers.length], [2, 0])
       const secondUrl = 'https://meeting.tencent.com/dm/second-round?round=2'
       sub.loginHandles[1].writeStdout('authorize url: ' + secondUrl + '\n')
       await waitFor(async () => (await getLogin(host))?.url === secondUrl, 'second URL')
-      check('the new round gets its own URL and opener', [sub.calls.openers.length, sub.calls.openers[1]?.argv?.[1]], [2, secondUrl])
+      check('the new round exposes its own URL and spawns no opener', [(await getLogin(host))?.url, sub.calls.openers.length], [secondUrl, 0])
       sub.loginHandles[1].exit(0)
       await waitFor(async () => (await getLogin(host))?.state === 'done', 'second done')
       check('second round also clears its URL', await getLogin(host), { state: 'done', url: null, code: null, error: null })
@@ -550,7 +564,7 @@ async function main() {
       await sleep(40)
       res = await loginGet(host)
       check('non-https / javascript hints do not become a URL', res.json?.login, { state: 'pending', url: null, code: null, error: null })
-      check('non-https / javascript hints never open a browser', sub.calls.openers.length, 0)
+      check('non-https / javascript hints never spawn an opener', sub.calls.openers.length, 0)
       await waitFor(async () => (await getLogin(host))?.state !== 'pending', 'no-url failure')
       res = await loginGet(host)
       check('missing valid URL times out as failed/no-url (not timeout)', res.json, { ok: true, login: { state: 'failed', url: null, code: 'no-url', error: null } })
@@ -580,7 +594,8 @@ async function main() {
       check('failed/auth-failed → start opens another attempt', [res.status, res.json?.login?.state], [200, 'pending'])
       check('retry after failed spawns login #3', sub.calls.logins.length, 3)
       sub.loginHandles[2].writeStdout('authorize url: https://meeting.tencent.com/dm/recovered\n')
-      await waitFor(() => sub.calls.openers.length === 1, 'recovered opener')
+      await waitFor(async () => (await getLogin(host))?.url === 'https://meeting.tencent.com/dm/recovered', 'recovered URL')
+      check('the recovered URL never spawns an opener', sub.calls.openers.length, 0)
       sub.loginHandles[2].exit(0)
       await waitFor(async () => (await getLogin(host))?.state === 'done', 'recovered done')
       check('retry can succeed after a failure', await getLogin(host), { state: 'done', url: null, code: null, error: null })
@@ -603,7 +618,7 @@ async function main() {
       const authUrl = 'https://meeting.tencent.com/dm/status-probe?token=PROBE_URL_SECRET'
       const h = sub.loginHandles[0]
       h.writeStdout('authorize url: ' + authUrl + '\n')
-      await waitFor(() => sub.calls.openers.length === 1, 'probe attempt opener')
+      await waitFor(async () => (await getLogin(host))?.url === authUrl, 'probe attempt URL')
       await waitFor(async () => (await getLogin(host))?.state === 'done', 'status-probe done')
       res = await loginGet(host)
       check('auth status "Login successful." ends as done with URL cleared', res.json, { ok: true, login: { state: 'done', url: null, code: null, error: null } })
@@ -748,8 +763,8 @@ async function main() {
       h = sub.loginHandles[1]
       const u2 = 'https://meeting.tencent.com/dm/relogin'
       h.writeStdout('authorize url: ' + u2 + '\n')
-      await waitFor(() => sub.calls.openers.length === 2, 'relogin opener')
-      check('relogin captures URL and opens it', (await getLogin(host)).url, u2)
+      await waitFor(async () => (await getLogin(host))?.url === u2, 'relogin URL')
+      check('relogin captures the URL without spawning an opener', [(await getLogin(host)).url, sub.calls.openers.length], [u2, 0])
       res = await loginPost(host, { action: 'start' })
       check('double start after relogin is idempotent', [res.json?.login?.url, sub.calls.logins.length], [u2, 2])
       h.exit(0)
@@ -913,7 +928,7 @@ async function main() {
       const u = 'https://meeting.tencent.com/dm/dispose-me?token=DISPOSE_SECRET'
       h.writeStdout('authorize url: ' + u + '\n')
       await waitFor(async () => (await getLogin(host))?.url === u, 'dispose URL')
-      await waitFor(() => sub.calls.openers.length === 1, 'dispose opener')
+      check('the pending URL spawned no opener before dispose', sub.calls.openers.length, 0)
       await host.dispose()
       check('dispose aborts and terminates the login CLI', [h.request.signal.aborted, h.terminateCalls >= 1, h.signal], [true, true, 'SIGTERM'])
       res = await loginGet(host)
@@ -922,7 +937,7 @@ async function main() {
       check('start after dispose stays cancelled and spawns nothing', [res.json?.login, sub.calls.logins.length], [{ state: 'cancelled', url: null, code: null, error: null }, 1])
       const probesAtDispose = sub.calls.probes.length
       await sleep(180)
-      check('no probes/opener/login occur after dispose', [sub.calls.probes.length, sub.calls.logins.length, sub.calls.openers.length], [probesAtDispose, 1, 1])
+      check('no probes/opener/login occur after dispose', [sub.calls.probes.length, sub.calls.logins.length, sub.calls.openers.length], [probesAtDispose, 1, 0])
       scanSecrets(host, backing, { 'dispose URL': u, 'dispose token': 'DISPOSE_SECRET' })
     } finally {
       await host.dispose()
@@ -1037,6 +1052,166 @@ async function main() {
       check('valid cancel ends the pending attempt', [res.status, res.json], [200, { ok: true, login: { state: 'cancelled', url: null, code: null, error: null } }])
       check('valid cancel terminates once', h.terminateCalls >= 1, true)
       scanSecrets(host, backing, { 'validation URL': u, 'validation token': 'VALIDATION_SECRET' })
+    } finally {
+      await host.dispose()
+    }
+  })
+
+  // -------------------------------------------------------------- logout ------
+  await group('logout', async () => {
+    console.log('tmeet-login: auth logout, pending cancel, single-flight, in-flight guard, failure mapping')
+    const backing = new Map()
+    const sub = makeSub()
+    const host = await openHost(backing, sub, { env: fastEnv() })
+    try {
+      const idle = { state: 'idle', url: null, code: null, error: null }
+      const publicTmeet = async () => (await api(host, 'GET', 'tmeet')).json?.tmeet
+      let res = await loginGet(host)
+      check('logout: idle before any logout', res.json, { ok: true, login: idle })
+
+      const idleLogout = loginPost(host, { action: 'logout' })
+      await waitFor(() => sub.calls.logouts.length === 1, 'idle logout CLI')
+      const lh1 = sub.logoutHandles[0]
+      check('logout: CLI argv is auth logout with collected streams, home cwd and a live signal', {
+        argv: lh1.request.argv, cwd: lh1.request.cwd, stdin: lh1.request.stdio?.stdin,
+        out: lh1.request.stdio?.stdout?.maxBytes, err: lh1.request.stdio?.stderr?.maxBytes,
+        graceMs: lh1.request.graceMs, live: lh1.request.signal instanceof AbortSignal && !lh1.request.signal.aborted,
+      }, { argv: [STUB_EXE, 'auth', 'logout'], cwd: homedir(), stdin: 'ignore', out: 8192, err: 8192, graceMs: 2000, live: true })
+      check('logout: in-flight snapshot keeps the state at entry (idle) and spawns nothing else', [await getLogin(host), sub.calls.logins.length, sub.calls.openers.length], [idle, 0, 0])
+
+      res = await loginPost(host, { action: 'start' })
+      check('logout: start during an in-flight logout is 409 logout-in-progress', [res.status, res.json], [409, { ok: false, code: 'logout-in-progress' }])
+      checkNoStore('409 logout-in-progress', res)
+      check('logout: the rejected start changed nothing', [await getLogin(host), sub.calls.logins.length, sub.calls.logouts.length], [idle, 0, 1])
+
+      res = await loginPost(host, { action: 'cancel' })
+      check('logout: cancel during logout is a no-op 200 returning the unchanged snapshot', [res.status, res.json, lh1.terminateCalls], [200, { ok: true, login: idle }, 0])
+
+      lh1.writeStdout('logout output SECRET_LOGOUT_OUT\n')
+      lh1.writeStderr('raw path /private/alice/token SECRET_LOGOUT_ERR\n')
+      lh1.exit(0)
+      res = await idleLogout
+      check('logout: exit 0 from idle is 200 with the idle snapshot', [res.status, res.json], [200, { ok: true, login: idle }])
+      checkNoStore('POST logout success', res)
+      check('logout: success body never echoes CLI output or paths', [res.body.includes('SECRET_LOGOUT'), res.body.includes('/private/alice')], [false, false])
+      let tmeet = await publicTmeet()
+      check('logout: success writes in-memory last=not-logged-in', {
+        enabled: tmeet?.enabled, ok: tmeet?.last?.ok, code: tmeet?.last?.code, error: tmeet?.last?.error, at: Number.isFinite(tmeet?.last?.at),
+      }, { enabled: true, ok: false, code: 'not-logged-in', error: 'tmeet 未登录，请在「设置 → 会议」登录', at: true })
+      check('logout: success never persists the state', JSON.stringify([...backing.entries()].map(([name, table]) => [name, [...table.entries()]])).includes('not-logged-in'), false)
+      check('logout: a natural exit is not terminated', lh1.terminateCalls, 0)
+
+      res = await loginPost(host, { action: 'start' })
+      check('logout: start after success opens a fresh pending attempt', [res.status, res.json], [200, { ok: true, login: { state: 'pending', url: null, code: null, error: null } }])
+      check('logout: that start spawned only a login CLI', [sub.calls.logins.length, sub.calls.logouts.length, sub.calls.openers.length], [1, 1, 0])
+      const h1 = sub.loginHandles[0]
+      const u1 = 'https://meeting.tencent.com/dm/logout-pending?token=LOGOUT_PENDING_SECRET'
+      h1.writeStdout('authorize url: ' + u1 + '\n')
+      await waitFor(async () => (await getLogin(host))?.url === u1, 'pending URL before logout')
+      const pendingLogout = loginPost(host, { action: 'logout' })
+      await waitFor(async () => (await getLogin(host))?.state === 'cancelled', 'pending cancelled by logout')
+      await waitFor(() => sub.calls.logouts.length === 2, 'logout CLI after cancelling pending')
+      const lh2 = sub.logoutHandles[1]
+      check('logout: entering from pending first cancels it (kill, abort, URL cleared)', [h1.terminateCalls >= 1, h1.request.signal.aborted, await getLogin(host)], [true, true, { state: 'cancelled', url: null, code: null, error: null }])
+      check('logout: the cancelling logout runs one auth logout CLI and spawned no opener', [lh2.request.argv, sub.calls.logouts.length, sub.calls.openers.length], [[STUB_EXE, 'auth', 'logout'], 2, 0])
+      check('logout: in-flight snapshot while cancelling login is cancelled (no new state value)', await getLogin(host), { state: 'cancelled', url: null, code: null, error: null })
+
+      res = await loginPost(host, { action: 'start' })
+      check('logout: start during the pending→logout is 409', [res.status, res.json], [409, { ok: false, code: 'logout-in-progress' }])
+      lh2.writeStderr('fatal: token=SECRET_PENDING_LOGOUT\n')
+      lh2.exit(0)
+      res = await pendingLogout
+      check('logout: pending→logout success returns 200 idle', [res.status, res.json], [200, { ok: true, login: idle }])
+      check('logout: pending→logout body never leaks raw stderr', res.body.includes('SECRET_PENDING_LOGOUT'), false)
+      check('logout: the cancelled login attempt is idle once logout succeeds', await getLogin(host), idle)
+      check('logout: login #1 was terminated exactly once by the cancel path', [h1.terminateCalls, sub.calls.logins.length], [1, 1])
+
+      const lastBeforeFail = await publicTmeet()
+      const failFromIdle = loginPost(host, { action: 'logout' })
+      await waitFor(() => sub.calls.logouts.length === 3, 'failing logout CLI')
+      const lh3 = sub.logoutHandles[2]
+      lh3.writeStderr('FATAL stderr secret=FAIL_LOGOUT_SECRET path=/private/alice\n')
+      lh3.exit(1)
+      res = await failFromIdle
+      check('logout: non-zero exit is 502 with only the fixed safe code', [res.status, res.json, res.body.includes('FAIL_LOGOUT_SECRET'), res.body.includes('/private/alice')], [502, { ok: false, code: 'logout-failed' }, false, false])
+      checkNoStore('502 logout-failed', res)
+      check('logout: failure keeps the in-memory last untouched', await publicTmeet(), lastBeforeFail)
+      check('logout: failure from idle leaves the login snapshot idle', await getLogin(host), idle)
+
+      res = await loginPost(host, { action: 'start' })
+      check('logout: start after a failed logout works', [res.status, res.json?.login?.state], [200, 'pending'])
+      const h2 = sub.loginHandles[1]
+      h2.exit(0)
+      await waitFor(async () => (await getLogin(host))?.state === 'done', 'done before failing logout')
+      check('logout: start after failure was login #2 and no opener ran', [sub.calls.logins.length, sub.calls.openers.length], [2, 0])
+      const doneState = { state: 'done', url: null, code: null, error: null }
+      const failFromDone = loginPost(host, { action: 'logout' })
+      await waitFor(() => sub.calls.logouts.length === 4, 'logout CLI from done')
+      sub.logoutHandles[3].exit(1)
+      res = await failFromDone
+      check('logout: failure from done keeps the done snapshot and returns 502', [res.status, res.json, await getLogin(host)], [502, { ok: false, code: 'logout-failed' }, doneState])
+      check('logout: failed logout did not rewrite the not-logged-in timestamp', (await publicTmeet())?.last?.at, lastBeforeFail?.last?.at)
+
+      const first = loginPost(host, { action: 'logout' })
+      const second = loginPost(host, { action: 'logout' })
+      await waitFor(() => sub.calls.logouts.length === 5, 'single-flight logout CLI')
+      const lh4 = sub.logoutHandles[4]
+      await sleep(50)
+      check('logout: two concurrent logout requests share one CLI run', [sub.calls.logouts.length, sub.calls.openers.length], [5, 0])
+      check('logout: in-flight snapshot keeps done while the shared logout runs', await getLogin(host), doneState)
+      lh4.exit(0)
+      const [r1, r2] = await Promise.all([first, second])
+      check('logout: both concurrent requests get the same 200 idle result', [r1.status, r1.json, r2.status, r2.json], [200, { ok: true, login: idle }, 200, { ok: true, login: idle }])
+      const afterShared = await publicTmeet()
+      check('logout: shared success writes not-logged-in', [afterShared?.last?.code, typeof afterShared?.last?.at], ['not-logged-in', 'number'])
+
+      sub.options.logoutSpawnError = Object.assign(new Error('spawn tmeet ENOENT'), { code: 'ENOENT' })
+      res = await loginPost(host, { action: 'logout' })
+      check('logout: spawn ENOENT is 502 not-installed and leaks no path', [res.status, res.json, res.body.includes(STUB_EXE)], [502, { ok: false, code: 'not-installed' }, false])
+      checkNoStore('502 logout not-installed', res)
+      sub.options.logoutSpawnError = new Error('spawn exploded: secret boot detail')
+      res = await loginPost(host, { action: 'logout' })
+      check('logout: generic spawn error is 502 logout-failed and leaks no text', [res.status, res.json, res.body.includes('secret boot detail')], [502, { ok: false, code: 'logout-failed' }, false])
+      sub.options.logoutSpawnError = null
+      check('logout: spawn failures preserve last and idle snapshot', [(await publicTmeet())?.last?.code, await getLogin(host)], ['not-logged-in', idle])
+
+      await api(host, 'POST', 'tmeet', { body: { enabled: false } })
+      const disabledLogout = loginPost(host, { action: 'logout' })
+      await waitFor(() => sub.calls.logouts.length === 6, 'logout CLI while switch disabled')
+      sub.logoutHandles[5].exit(0)
+      res = await disabledLogout
+      check('logout: logout still works while the meeting switch is off', [res.status, res.json], [200, { ok: true, login: idle }])
+      check('logout: no system opener was ever spawned by the backend', sub.calls.openers.length, 0)
+      scanSecrets(host, backing, { 'pending logout token': 'SECRET_PENDING_LOGOUT', 'fail logout secret': 'FAIL_LOGOUT_SECRET', 'logout out': 'SECRET_LOGOUT_OUT' })
+    } finally {
+      await host.dispose()
+    }
+  })
+
+  // ------------------------------------------------------- logout timeout -----
+  await group('logout timeout', async () => {
+    console.log('tmeet-login: a hung auth logout is terminated at the configured deadline')
+    const backing = new Map()
+    const sub = makeSub()
+    const host = await openHost(backing, sub, { env: fastEnv({ [LOGOUT_TIMEOUT_ENV]: '140' }) })
+    try {
+      const started = Date.now()
+      const pending = loginPost(host, { action: 'logout' })
+      await waitFor(() => sub.calls.logouts.length === 1, 'hung logout CLI')
+      const lh = sub.logoutHandles[0]
+      let settled = null
+      pending.then((value) => { settled = value })
+      await waitFor(() => settled !== null, 'logout timeout response', 3000)
+      let res = settled
+      const elapsed = Date.now() - started
+      check('logout: a hung CLI resolves as 502 timeout', [res.status, res.json], [502, { ok: false, code: 'timeout' }])
+      check('logout: timeout is bounded by the configured deadline', elapsed >= 100 && elapsed < 1500, true)
+      checkNoStore('502 logout timeout', res)
+      check('logout: timeout aborts the signal and terminates the CLI', [lh.request.signal.aborted, lh.terminateCalls >= 1], [true, true])
+      check('logout: timeout leaves the snapshot idle and preserves last', [await getLogin(host), (await api(host, 'GET', 'tmeet')).json?.tmeet?.last, sub.calls.logins.length], [{ state: 'idle', url: null, code: null, error: null }, null, 0])
+      res = await loginPost(host, { action: 'start' })
+      check('logout: a new login can start after a logout timeout', [res.status, res.json?.login?.state], [200, 'pending'])
+      check('logout: logout timeout never spawns an opener', sub.calls.openers.length, 0)
     } finally {
       await host.dispose()
     }

@@ -2,6 +2,22 @@
 
 版本号与 `package.json` 的 `version` 保持一致，封版时打 `v<version>` 标签。
 
+## 0.4.2 — 2026-12-17
+
+**腾讯会议授权改在 DSH 右侧内置 Browser 中完成，并支持取消本机授权（只清本机凭证）。**
+
+### 新增
+
+- **内置 Browser 登录。** 授权页不再由插件拉起系统浏览器。等待授权期间，客户端通过 `ctx.get('sidebarRight').openTab('browser', { params: { url } })` 把临时 HTTPS 授权链接交给 DSH Desktop 右侧的内置 Browser 标签，并提示「授权页已在右侧浏览器中打开，完成后回到这里即可。」。每个登录尝试只自动打开一次，轮询刷新、重渲染、顶部刷新或切换设置页签后回来都不重复开标签，也不会重新开始轮询；还没拿到链接时显示「正在获取授权链接…」。若宿主没有 `sidebarRight` / `openTab`、调用同步抛错或 Promise 被拒绝，则显示「无法在面板内打开授权页」，给出在新窗口打开的原生外链「打开腾讯会议授权页面」，并可点「在右侧浏览器中打开授权页」重试；等待期间始终可「取消登录」。内嵌授权依赖 DSH Desktop 的右侧内置 Browser（Electron `<webview>`，不受页面 iframe 嵌入策略限制）；Web 环境的内置 Browser 使用 iframe，授权页拒绝嵌入时可能无法完成。插件无法感知 Browser 内部页面加载失败。
+- **取消授权（只清本机凭证）。** 「设置 → 会议」的登录区在当前登录会话 `done` 或上次同步成功（`lastOk`）且不在等待授权时显示「取消授权」，下方常驻说明「会清除本机 tmeet 的登录凭证，不会撤销腾讯会议账号侧的授权。」。点击后直接调用本机 `tmeet auth logout`（不弹二次确认，默认超时 15 秒，可用 `DSH_DAILY_REPORT_TMEET_LOGOUT_TIMEOUT_MS` 覆盖），不撤销腾讯会议账号侧授权，不删除已有日报、会议快照、设置或备份。请求在飞时按钮显示「正在取消授权…」并禁用登录、重试和取消类控件；成功 toast「已清除本机授权凭证。」，Host 内存中的最近读取状态变为未登录、登录区回到「登录腾讯会议」；失败 toast「取消授权没有成功，请稍后重试。」并保留原登录区与可用按钮。取消授权不会删除已写入日报的会议；即使重新生成，失败时仍保留上次成功采集的会议。
+- **登录接口与 Host 合同。** `POST /daily-report/api/tmeet-login` 的 `action` 增加 `logout`：与 `start` / `cancel` 一样要求同源 JSON（415 / 403 / 400）；读取开关关闭时 `start` 400，`logout` 在途时 `start` 409 `logout-in-progress`，`logout` 成功回 200 + `idle` 登录快照，失败回 502 `{ ok:false, code:'not-installed'|'logout-failed'|'timeout' }`（不回传原始 CLI 输出）。`lib/tmeet-login.js` 的 `createTmeetLogin` 返回新增 `logout` / `isLoggingOut`；若登录仍在 `pending`，`logout` 先取消登录子进程与探测再执行 CLI；并发 logout 共享一次运行，成功后才回 `idle`。Host 已完全移除系统 opener 及其 helper，只返回临时授权链接；客户端仍每秒轮询登录状态，取消、超时、关闭开关或卸载时终止子进程并清空链接。登录会话与链接仍只在内存，不落库、不进备份。
+
+### 文档与测试
+
+- 更新 `test/tmeet-login.mjs`、`test/tmeet.mjs`、`test/client.mjs` 覆盖内置 Browser 打开成功/缺失/抛错/异步拒绝、每次尝试只自动打开一次、手动重试与外链兜底、`logout` 的 HTTP/CLI 合同、并发与取消，以及设置页「取消授权」可见性、忙碌、成功/失败与轮询清理；独立验收脚本 `test/tmeet-logout.mjs` 同时覆盖取消授权端到端检查，已接入 `npm test`（紧跟 `test/tmeet-login.mjs` 之后）。
+- **测试结果：** `npm test` exit 0，17 个子测试脚本全部通过；分组结果为 `tmeet-logout 105/105`（Host 59 + UI 46）、`tmeet-login 363/363`、`tmeet 127/127`、`client 577 项` + `layout 780 项`、`locale 219/219`（整套没有总计数字）。
+- `README.md`、`docs/TMEET.md`、`docs/DETAIL.md`、`docs/BACKUP.md` 同步内置 Browser 登录与兜底、取消授权的语义/文案/失败处理、接口和 Host 合同、存储与备份边界。0.4.2 的真实桌面内嵌授权与取消授权路径尚未在本机真机验证；已验证的是 0.4.1 的真机登录读取路径与 0.4.2 的离线模拟。各说明页仍保留 `docs/preview-tmeet*.png`（0.4.0 会议读取成功态），它们不是内嵌登录/取消授权截图。
+
 ## 0.4.1 — 2026-12-17
 
 **腾讯会议在设置页内完成登录，不再要求先开终端。**

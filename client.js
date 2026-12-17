@@ -189,7 +189,14 @@ window.__ModuleLoader__.load({
       tmeetLoginAgain: '重新登录',
       tmeetLoginRetry: '重新登录',
       tmeetLoginCancel: '取消登录',
-      tmeetLoginPending: '已尝试打开浏览器授权页面。若没有弹出，请点下面的链接打开。',
+      tmeetLoginPending: '授权页已在右侧浏览器中打开，完成后回到这里即可。',
+      tmeetLoginOpenInline: '在右侧浏览器中打开授权页',
+      tmeetLoginOpenFailed: '无法在面板内打开授权页',
+      tmeetLogout: '取消授权',
+      tmeetLogoutWorking: '正在取消授权…',
+      tmeetLogoutHint: '会清除本机 tmeet 的登录凭证，不会撤销腾讯会议账号侧的授权。',
+      tmeetLogoutFailed: '取消授权没有成功，请稍后重试。',
+      tmeetLogoutDone: '已清除本机授权凭证。',
       tmeetLoginWaiting: '正在获取授权链接…',
       tmeetLoginOpenLink: '打开腾讯会议授权页面',
       tmeetLoginDone: '已登录腾讯会议。重新生成日报后会把本次会议写入日报。',
@@ -403,7 +410,14 @@ window.__ModuleLoader__.load({
       tmeetLoginAgain: 'Sign in again',
       tmeetLoginRetry: 'Sign in again',
       tmeetLoginCancel: 'Cancel sign-in',
-      tmeetLoginPending: 'Tried to open the authorization page in your browser. If no window appeared, use the link below.',
+      tmeetLoginPending: 'The authorization page is open in the browser on the right. Come back here when you are done.',
+      tmeetLoginOpenInline: 'Open the authorization page in the right sidebar',
+      tmeetLoginOpenFailed: 'Could not open the authorization page in the panel',
+      tmeetLogout: 'Remove authorization',
+      tmeetLogoutWorking: 'Removing authorization…',
+      tmeetLogoutHint: 'Clears the local tmeet credentials. It does not revoke the authorization granted to your Tencent Meeting account.',
+      tmeetLogoutFailed: 'Could not remove the authorization. Please try again.',
+      tmeetLogoutDone: 'Cleared the local authorization credentials.',
       tmeetLoginWaiting: 'Fetching the authorization link…',
       tmeetLoginOpenLink: 'Open the Tencent Meeting authorization page',
       tmeetLoginDone: 'Signed in to Tencent Meeting. Rebuild the report to include this meeting.',
@@ -1976,6 +1990,8 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
 .dsh-dr-loginbtn { appearance: none; display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 34px; padding: 0 14px; border: 1px solid var(--drj-accent-border); border-radius: 10px; background: var(--drj-blue-soft); color: var(--drj-accent-ink); cursor: pointer; font-size: 12.5px; font-weight: 600; line-height: 1.2; white-space: nowrap; }
 .dsh-dr-loginbtn:hover:not(:disabled) { border-color: var(--drj-accent-ink); background: var(--drj-blue-soft-border); }
 .dsh-dr-loginbtn:disabled { opacity: .45; cursor: default; }
+.dsh-dr-login .dsh-dr-linkbtn { min-height: 32px; padding-left: 6px; padding-right: 6px; }
+.dsh-dr-loginhint { margin: 0; font-size: 11.5px; line-height: 1.6; color: var(--drj-second); }
 .dsh-dr-schedactions { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 8px; }
 @media (min-width: 760px) { .dsh-dr-settings .dsh-dr-tabs { font-size: 13.5px; } }
 `
@@ -2018,6 +2034,9 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
     function Panel(props) {
       const t = props.t
       const inPage = props.inPage === true
+      // Soft-probed in `apply`: opens the host-issued authorization page in
+      // DSH's own right-side browser tab, never in the system browser.
+      const openAuthPage = typeof props.openAuthPage === 'function' ? props.openAuthPage : null
       const [uid] = useState(() => `drj-${++instanceSeq}`)
 
       const [date, setDate] = useState('')
@@ -2049,6 +2068,14 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
       const [tmeetLogin, setTmeetLogin] = useState(undefined)
       const [tmeetLoginError, setTmeetLoginError] = useState('')
       const [tmeetLoginBusy, setTmeetLoginBusy] = useState('')
+      // Clearing credentials is its own request: never shares the start/cancel
+      // busy slot, and remembers the auth url it could not open inline.
+      const [tmeetLogoutBusy, setTmeetLogoutBusy] = useState(false)
+      // One automatic sidebar open per pending attempt: `tmeetLoginAttempt`
+      // survives polls, url refreshes and pane switches, and is reset only
+      // when the attempt leaves `pending`.
+      const [tmeetLoginAttempt] = useState(() => ({ attempted: false, live: false, seq: 0 }))
+      const [tmeetLoginOpenFailed, setTmeetLoginOpenFailed] = useState(false)
       const [view, setView] = useState('read')
       const [pane, setPane] = useState('entries')
       const [detailTab, setDetailTab] = useState('')
@@ -2210,7 +2237,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
       }, [t])
 
       const startTmeetLogin = async () => {
-        if (busy !== '' || tmeetLoginBusy !== '') return
+        if (busy !== '' || tmeetLoginBusy !== '' || tmeetLogoutBusy) return
         setTmeetLoginBusy('start')
         setTmeetLoginError('')
         try {
@@ -2226,7 +2253,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
       }
 
       const cancelTmeetLogin = async () => {
-        if (tmeetLoginBusy !== '') return
+        if (tmeetLoginBusy !== '' || tmeetLogoutBusy) return
         setTmeetLoginBusy('cancel')
         setTmeetLoginError('')
         try {
@@ -2238,6 +2265,32 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
           setTmeetLoginError(t('tmeetLoginCancelFailed'))
         } finally {
           setTmeetLoginBusy((current) => (current === 'cancel' ? '' : current))
+        }
+      }
+
+      // Clear the local tmeet credentials. The host answers with an idle
+      // snapshot; the last sync becomes "not logged in" and is re-read so the
+      // status row and the settings tab agree with the host again.
+      const logoutTmeetLogin = async () => {
+        if (!tmeetEnabled) return
+        if (busy !== '' || tmeetLoginBusy !== '' || tmeetLogoutBusy) return
+        setTmeetLogoutBusy(true)
+        setTmeetLoginError('')
+        try {
+          const result = await call('tmeet-login', { action: 'logout' })
+          const login = normalizeTmeetLogin(result?.login)
+          if (login === null) throw new Error('unexpected response')
+          setTmeetLogin(login)
+          setTmeetLoginOpenFailed(false)
+          // Re-read the whole tmeet state: the host has already marked the
+          // last sync `not-logged-in`, so the status row and the tab badge
+          // agree with it before we announce the fixed result.
+          await loadTmeet()
+          notify(t('tmeetLogoutDone'))
+        } catch {
+          notify(t('tmeetLogoutFailed'))
+        } finally {
+          setTmeetLogoutBusy(false)
         }
       }
 
@@ -2271,6 +2324,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
       // off tears the timer down and aborts any in-flight read. Every tick
       // schedules the next one only after it has finished.
       const tmeetLoginState = tmeetLogin === undefined ? 'idle' : tmeetLogin.state
+      const tmeetLoginUrl = tmeetLogin !== undefined && typeof tmeetLogin.url === 'string' && /^https:\/\//i.test(tmeetLogin.url) ? tmeetLogin.url : null
       const tmeetPaneVisible = view === 'manage' && pane === 'tmeet'
       const tmeetEnabled = tmeet !== undefined && tmeet.enabled === true
       useEffect(() => {
@@ -2304,6 +2358,59 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
           if (controller !== null) { try { controller.abort() } catch {} }
         }
       }, [tmeetLoginState, tmeetEnabled, tmeetPaneVisible, t])
+
+      // Hand the normalized https url to the host's sidebar browser. The
+      // helper may answer synchronously or return a promise: a throw and a
+      // rejection both mean "show the manual fallback", and neither may
+      // escape as an unhandled rejection or interrupt the poll.
+      const attemptOpenTmeetAuth = (url) => {
+        const seq = tmeetLoginAttempt.seq
+        const settle = (opened) => {
+          if (tmeetLoginAttempt.seq !== seq || tmeetLoginAttempt.live !== true) return
+          setTmeetLoginOpenFailed(opened !== true)
+        }
+        let outcome = false
+        if (openAuthPage !== null) {
+          try { outcome = openAuthPage(url) } catch { outcome = false }
+        }
+        if (outcome !== null && typeof outcome === 'object' && typeof outcome.then === 'function') {
+          try {
+            outcome.then((opened) => settle(opened === true), () => settle(false))
+          } catch {
+            settle(false)
+          }
+          return
+        }
+        settle(outcome === true)
+      }
+
+      // One automatic inline open per pending attempt, in DSH's right-hand
+      // browser tab. `tmeetLoginAttempt` remembers that this attempt already
+      // tried, so polls, url refreshes, re-renders and leaving/re-entering
+      // the pane never open a second tab; leaving `pending` resets it for
+      // the next attempt. A missing/failing helper only flips the fallback
+      // on — never the system browser, never the poll.
+      useEffect(() => {
+        tmeetLoginAttempt.live = tmeetLoginState === 'pending'
+        if (tmeetLoginState !== 'pending') {
+          tmeetLoginAttempt.attempted = false
+          tmeetLoginAttempt.seq += 1
+          setTmeetLoginOpenFailed(false)
+          return
+        }
+        if (!tmeetEnabled || !tmeetPaneVisible) return
+        if (tmeetLoginUrl === null || tmeetLoginAttempt.attempted) return
+        tmeetLoginAttempt.attempted = true
+        attemptOpenTmeetAuth(tmeetLoginUrl)
+      }, [tmeetLoginState, tmeetLoginUrl, tmeetEnabled, tmeetPaneVisible, openAuthPage, tmeetLoginAttempt])
+
+      // The explicit "open it in the right-side browser" control. Same helper
+      // as the automatic path, so a helper that is missing or refuses shows
+      // the manual fallback instead of silently doing nothing.
+      const openTmeetAuth = () => {
+        if (tmeetLoginUrl === null) return
+        attemptOpenTmeetAuth(tmeetLoginUrl)
+      }
 
       const today = dateKey(Date.now())
       const yesterday = dateKey(Date.now() - 86400000)
@@ -3340,49 +3447,64 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         const state = tmeetLoginState
         const last = tmeet?.last && typeof tmeet.last === 'object' ? tmeet.last : null
         const notLogged = last !== null && last.code === 'not-logged-in'
+        const lastOk = last !== null && last.ok === true && last.code !== 'not-logged-in'
         const active = state === 'pending' || state === 'done' || state === 'failed' || state === 'timeout'
-        const show = active || (notLogged && (state === 'idle' || state === 'cancelled'))
+        const resting = state === 'idle' || state === 'cancelled'
+        const show = active || (resting && (notLogged || lastOk))
         if (!show) return null
-        const url = tmeetLogin !== undefined && tmeetLogin.url !== null ? tmeetLogin.url : null
+        const url = tmeetLoginUrl
+        // The host-side authorization can be cleared whenever the last sync
+        // proves a working login — even on a resting/failed attempt row.
+        const canLogout = state !== 'pending' && (state === 'done' || lastOk)
         const children = []
+        const actions = []
         if (tmeetLoginError.length > 0) children.push(h('p', { key: 'lerr', className: 'dsh-dr-loginerror' }, tmeetLoginError))
+        const startButton = (key, label, className, disabled) => h('button', {
+          key, type: 'button', className, disabled: disabled || tmeetLogoutBusy, onClick: () => { void startTmeetLogin() },
+        }, label)
+        const logoutButton = () => h('button', {
+          key: 'logout', type: 'button', className: 'dsh-dr-linkbtn dsh-dr-loginlogout',
+          disabled: tmeetLogoutBusy || tmeetLoginBusy !== '' || busy !== '',
+          onClick: () => { void logoutTmeetLogin() },
+        }, tmeetLogoutBusy ? t('tmeetLogoutWorking') : t('tmeetLogout'))
+        const pushLogout = () => { if (canLogout) actions.push(logoutButton()) }
+
         if (state === 'pending') {
           if (url !== null) {
-            children.push(h('p', { key: 'msg', className: 'dsh-dr-loginstatus' }, t('tmeetLoginPending')))
-            children.push(h('a', { key: 'url', className: 'dsh-dr-loginlink', href: url, target: '_blank', rel: 'noopener noreferrer' }, t('tmeetLoginOpenLink')))
+            children.push(h('p', { key: 'msg', className: 'dsh-dr-loginstatus' }, tmeetLoginOpenFailed ? t('tmeetLoginOpenFailed') : t('tmeetLoginPending')))
+            if (tmeetLoginOpenFailed) {
+              // The safe manual fallback: the https link only the user can click.
+              children.push(h('a', { key: 'url', className: 'dsh-dr-loginlink', href: url, target: '_blank', rel: 'noopener noreferrer' }, t('tmeetLoginOpenLink')))
+            }
+            actions.push(h('button', {
+              key: 'open', type: 'button', className: 'dsh-dr-linkbtn dsh-dr-loginopen', disabled: tmeetLoginBusy !== '',
+              onClick: () => { openTmeetAuth() },
+            }, t('tmeetLoginOpenInline')))
           } else {
             children.push(h('p', { key: 'msg', className: 'dsh-dr-loginstatus' }, t('tmeetLoginWaiting')))
           }
-          children.push(h('div', { key: 'actions', className: 'dsh-dr-loginactions' }, [
-            h('button', {
-              key: 'cancel', type: 'button', className: 'dsh-dr-linkbtn dsh-dr-logincancel', disabled: tmeetLoginBusy !== '',
-              onClick: () => { void cancelTmeetLogin() },
-            }, t('tmeetLoginCancel')),
-          ]))
+          actions.push(h('button', {
+            key: 'cancel', type: 'button', className: 'dsh-dr-linkbtn dsh-dr-logincancel', disabled: tmeetLoginBusy !== '',
+            onClick: () => { void cancelTmeetLogin() },
+          }, t('tmeetLoginCancel')))
         } else if (state === 'done') {
-          children.push(h('div', { key: 'actions', className: 'dsh-dr-loginactions' }, [
-            h('button', {
-              key: 'again', type: 'button', className: 'dsh-dr-linkbtn dsh-dr-loginagain', disabled: tmeetLoginBusy !== '',
-              onClick: () => { void startTmeetLogin() },
-            }, t('tmeetLoginAgain')),
-          ]))
+          actions.push(startButton('again', t('tmeetLoginAgain'), 'dsh-dr-linkbtn dsh-dr-loginagain', tmeetLoginBusy !== ''))
+          pushLogout()
         } else if (state === 'failed' || state === 'timeout') {
           children.push(h('p', { key: 'msg', className: 'dsh-dr-loginstatus is-bad' }, tmeetLoginFailureText(tmeetLogin ?? { state, code: null }, t)))
-          children.push(h('div', { key: 'actions', className: 'dsh-dr-loginactions' }, [
-            h('button', {
-              key: 'retry', type: 'button', className: 'dsh-dr-loginbtn dsh-dr-loginretry', disabled: tmeetLoginBusy !== '' || busy !== '',
-              onClick: () => { void startTmeetLogin() },
-            }, t('tmeetLoginRetry')),
-          ]))
+          actions.push(startButton('retry', t('tmeetLoginRetry'), 'dsh-dr-loginbtn dsh-dr-loginretry', tmeetLoginBusy !== '' || busy !== ''))
+          pushLogout()
         } else if (notLogged) {
-          children.push(h('div', { key: 'actions', className: 'dsh-dr-loginactions' }, [
-            h('button', {
-              key: 'login', type: 'button', className: 'dsh-dr-loginbtn', disabled: tmeetLoginBusy !== '' || busy !== '',
-              onClick: () => { void startTmeetLogin() },
-            }, t('tmeetLoginButton')),
-          ]))
+          actions.push(startButton('login', t('tmeetLoginButton'), 'dsh-dr-loginbtn', tmeetLoginBusy !== '' || busy !== ''))
+        } else if (lastOk) {
+          // Resting on a healthy login: offer re-authorization and clearing it.
+          actions.push(startButton('again', t('tmeetLoginAgain'), 'dsh-dr-linkbtn dsh-dr-loginagain', tmeetLoginBusy !== ''))
+          pushLogout()
         }
+        if (actions.length > 0) children.push(h('div', { key: 'actions', className: 'dsh-dr-loginactions' }, actions))
+        if (canLogout) children.push(h('p', { key: 'hint', className: 'dsh-dr-loginhint' }, t('tmeetLogoutHint')))
         if (children.length === 0) return null
+
         return h('div', {
           key: 'login', className: 'dsh-dr-login', role: 'group', 'aria-label': t('tmeetLoginRegion'),
           'data-login-state': state, 'aria-live': 'polite',
@@ -3599,6 +3721,30 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         }
       }
 
+      /**
+       * Open the host-issued https authorization page in DSH's own right-hand
+       * sidebar browser tab. `sidebarRight` is not part of this bundle's
+       * required services, so a host without it simply gets `false`.
+       * Returns a boolean, or a Promise<boolean> when `openTab` is async — a
+       * throw and a rejected promise both mean "use the manual fallback" and
+       * must never become an unhandled rejection.
+       */
+      const openAuthPage = (url) => {
+        try {
+          const sidebar = ctx.get('sidebarRight')
+          if (sidebar && typeof sidebar.openTab === 'function') {
+            const result = sidebar.openTab('browser', { params: { url } })
+            if (result !== null && typeof result === 'object' && typeof result.then === 'function') {
+              return Promise.resolve(result).then(() => true, () => false)
+            }
+            return true
+          }
+        } catch {
+          // No sidebar browser: the panel offers the manual link instead.
+        }
+        return false
+      }
+
       ctx.effect(() => {
         const offZh = ctx.locale.register(NS, 'zh', zh)
         const offEn = ctx.locale.register(NS, 'en', en)
@@ -3637,7 +3783,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
             name: 'main',
             key: KIND,
             locale: NS,
-            inject: () => ({ t, backToConversation }),
+            inject: () => ({ t, backToConversation, openAuthPage }),
           },
           Page,
         ),
@@ -3676,7 +3822,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
                 {
                   name: 'sidebar.right.pane.tab',
                   key: KIND,
-                  inject: (sessionId) => ({ t, sessionId }),
+                  inject: (sessionId) => ({ t, sessionId, openAuthPage }),
                 },
                 Panel,
               ),

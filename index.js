@@ -1255,8 +1255,8 @@ export async function apply(ctx, config) {
                 }
                 const body = await readJsonObject(req)
                 const action = body?.action
-                if (body === null || (action !== 'start' && action !== 'cancel')) {
-                  sendJson(res, 400, { ok: false, error: 'action must be "start" or "cancel"' })
+                if (body === null || (action !== 'start' && action !== 'cancel' && action !== 'logout')) {
+                  sendJson(res, 400, { ok: false, error: 'action must be "start", "cancel" or "logout"' })
                   return
                 }
                 if (action === 'start') {
@@ -1264,10 +1264,26 @@ export async function apply(ctx, config) {
                     sendJson(res, 400, { ok: false, code: 'disabled' })
                     return
                   }
+                  if (tmeetLogin.isLoggingOut()) {
+                    sendJson(res, 409, { ok: false, code: 'logout-in-progress' })
+                    return
+                  }
                   sendJson(res, 200, { ok: true, login: await tmeetLogin.start() })
                   return
                 }
-                sendJson(res, 200, { ok: true, login: tmeetLogin.cancel() })
+                if (action === 'cancel') {
+                  sendJson(res, 200, { ok: true, login: tmeetLogin.cancel() })
+                  return
+                }
+                const loggedOut = await tmeetLogin.logout()
+                if (!loggedOut.ok) {
+                  sendJson(res, 502, { ok: false, code: loggedOut.code })
+                  return
+                }
+                // The CLI logout succeeded: the report snapshot is in-memory only
+                // and the next meeting read will refresh it from the CLI state.
+                tmeetState.last = { ok: false, code: 'not-logged-in', error: meetingErrorText('not-logged-in'), at: Date.now() }
+                sendJson(res, 200, { ok: true, login: tmeetLogin.snapshot() })
                 return
               }
               if (method === 'targets' && req.method === 'GET') {
