@@ -104,6 +104,15 @@ const localDate = (time) => {
 }
 const TODAY = localDate(Date.now())
 const YESTERDAY = localDate(Date.now() - 86400000)
+/** A pin-able clock: the panel sees this Date so heat windows can be checked around New Year. */
+let fakeNow = null
+class TestDate extends Date {
+  constructor(...args) {
+    if (args.length === 0) super(fakeNow ?? Date.now())
+    else super(...args)
+  }
+  static now() { return fakeNow ?? Date.now() }
+}
 /** The short form the build button uses. */
 const shortDateOf = (date) => date.slice(5)
 const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六']
@@ -466,7 +475,7 @@ const sandbox = {
     if (path === 'config') return reply(200, { ok: true, config: server.config })
     return reply(404, { ok: false, error: 'not found' })
   },
-  console, URL, JSON, Date, String, Number, Array, Object, Set, Promise, Math,
+  console, URL, JSON, Date: TestDate, String, Number, Array, Object, Set, Promise, Math,
 }
 sandbox.globalThis = sandbox
 vm.createContext(sandbox)
@@ -811,6 +820,100 @@ console.log('panel: clicking a heatmap day opens that day')
   check('clicking an unrecorded past day opens its empty state', selectNamed(rows, '选择日期')?.props?.value === fourDaysAgo && hasText(rows, '这一天还没有日报'))
   check('an unrecorded past day still says so on hover', String(cellOf(heatGrids(rows)[1], fourDaysAgo)?.props?.title).includes('没有记录'))
   check('the freshly picked day owns the tab stop now', cellOf(heatGrids(rows)[1], fourDaysAgo)?.props?.tabIndex === 0 && cellOf(heatGrids(rows)[1], YESTERDAY)?.props?.tabIndex === -1)
+}
+
+console.log('panel: the heatmap follows its own calendar window')
+{
+  // Pin the clock just after New Year so the rolling 27-week window straddles two years.
+  fakeNow = new Date(2027, 0, 2, 12, 0, 0).getTime()
+  const report = (date, sessions) => ({ date, status: 'ready', updatedAt: fakeNow, stats: { sessions, commits: 0 } })
+  baseline({ reports: [
+    report('2026-06-01', 3), // before the start of the rolling 27-week window
+    report('2026-12-30', 1), report('2026-12-31', 1), report('2027-01-01', 1), report('2027-01-02', 1),
+    report('2025-12-31', 2),
+  ] })
+  let rows = await renderTab()
+  let grids = heatGrids(rows)
+  let sums = rowsByClass(rows, 'dsh-dr-heatsum').map(textOf)
+  const monthLabels = (variant) => flatten(rowsByClass(rows, 'dsh-dr-heat-' + variant)[0]).filter((n) => classesOf(n).includes('dsh-dr-heatmonth')).map(textOf)
+  const wholeYear = ['1月', '2月', '3月', '4月', '5月', '6月', '7月', '8月', '9月', '10月', '11月', '12月']
+  check('the narrow streak runs across New Year and counts only its own 27 weeks', sums[0] === '已记录 4 天 · 最长连续 4 天', sums.join(' / '))
+  check('the narrow heading names the range year, not the selected year', flatten(rowsByClass(rows, 'dsh-dr-heat-narrow')[0]).map(textOf).includes('近 27 周 · 2026–2027'), flatten(rowsByClass(rows, 'dsh-dr-heat-narrow')[0]).map(textOf).slice(0, 6).join(' / '))
+  check('the wide card counts only the natural year of the selected day', sums[1] === '已记录 2 天 · 最长连续 2 天', sums.join(' / '))
+  check('the wide heading names the selected year', flatten(rowsByClass(rows, 'dsh-dr-heat-wide')[0]).map(textOf).includes('2027 年'))
+  check('the wide months are the twelve months of the selected year, January included', JSON.stringify(monthLabels('wide')) === JSON.stringify(wholeYear), monthLabels('wide').join(','))
+  check('the narrow grid spans 27 weeks and the wide one 53', heatCellsOf(grids[0]).length === 189 && heatCellsOf(grids[1]).length === 371)
+
+  selectNamed(rows, '选择日期')?.props?.onChange?.({ target: { value: '2025-12-31' } })
+  await sleep(30)
+  rows = await rerender({ passes: 4 })
+  grids = heatGrids(rows)
+  sums = rowsByClass(rows, 'dsh-dr-heatsum').map(textOf)
+  const cellOf = (grid, day) => heatCellsOf(grid).find((n) => n.props?.['data-date'] === day)
+  const wide = grids[1]
+  check('choosing 2025-12-31 shows the 2025 calendar, starting on the Monday before Jan 1', String(wide?.props?.style?.gridTemplateColumns ?? '').includes('repeat(53,') && heatCellsOf(wide).length === 371 && heatCellsOf(wide)[0]?.props?.['data-date'] === '2024-12-30', heatCellsOf(wide)[0]?.props?.['data-date'])
+  check('days outside 2025 are inert placeholders, not buttons', cellOf(wide, '2024-12-30')?.type === 'span' && classesOf(cellOf(wide, '2024-12-30')).includes('is-outyear') && cellOf(wide, '2024-12-30')?.props?.onClick === undefined && cellOf(wide, '2024-12-30')?.props?.['aria-hidden'] === 'true')
+  check('the year’s own days stay real buttons and the last one is selected', cellOf(wide, '2025-01-01')?.type === 'button' && cellOf(wide, '2025-12-31')?.type === 'button' && classesOf(cellOf(wide, '2025-12-31')).includes('is-selected'))
+  check('the January 2026 cells on the tail of the grid are placeholders too', cellOf(wide, '2026-01-01')?.type === 'span' && classesOf(cellOf(wide, '2026-01-01')).includes('is-outyear') && cellOf(wide, '2026-01-04')?.type === 'span')
+  check('the wide heading and months follow the selected 2025 year', flatten(rowsByClass(rows, 'dsh-dr-heat-wide')[0]).map(textOf).includes('2025 年') && JSON.stringify(monthLabels('wide')) === JSON.stringify(wholeYear), monthLabels('wide').join(','))
+  check('wide stats count only 2025 reports', sums[1] === '已记录 1 天 · 最长连续 1 天', sums.join(' / '))
+  check('the narrow card keeps today’s window while another year is selected', sums[0] === '已记录 4 天 · 最长连续 4 天' && flatten(rowsByClass(rows, 'dsh-dr-heat-narrow')[0]).map(textOf).includes('近 27 周 · 2026–2027'), sums.join(' / '))
+  check('in a past-year wide grid the selected day owns the only tab stop', heatCellsOf(wide).filter((n) => n.props?.tabIndex === 0).length === 1 && cellOf(wide, '2025-12-31')?.props?.tabIndex === 0)
+  fakeNow = null
+}
+
+console.log('panel: a recorded day without activity is visible and counted')
+{
+  fakeNow = null
+  const three = localDate(Date.now() - 3 * 86400000)
+  const two = localDate(Date.now() - 2 * 86400000)
+  const four = localDate(Date.now() - 4 * 86400000)
+  baseline({ reports: [
+    { date: YESTERDAY, status: 'ready', stats: { sessions: 4, commits: 1 } },
+    { date: two, status: 'ready', stats: { sessions: 1, commits: 0 } },
+    { date: three, status: 'ready', stats: { sessions: 0, commits: 0 } },
+  ] })
+  const rows = await renderTab()
+  const grids = heatGrids(rows)
+  const cellOf = (grid, day) => heatCellsOf(grid).find((n) => n.props?.['data-date'] === day)
+  const quiet = cellOf(grids[0], three)
+  const tipped = `${three} · 已记录 · 当天没有活动`
+  check('a recorded zero-activity day keeps level 0 but carries is-recorded', quiet?.props?.['data-level'] === '0' && classesOf(quiet).includes('is-recorded'), classesOf(quiet).join(' '))
+  check('its tooltip explains it is recorded with no activity', String(quiet?.props?.title).startsWith(tipped) && String(quiet?.props?.title).endsWith('点击查看这一天'), quiet?.props?.title)
+  check('its aria-label matches the tooltip', quiet?.props?.['aria-label'] === tipped, quiet?.props?.['aria-label'])
+  check('the recorded count includes it even though the cell is not coloured', rowsByClass(rows, 'dsh-dr-heatsum').map(textOf)[0] === '已记录 3 天 · 最长连续 3 天' && heatCellsOf(grids[0]).filter((n) => ['1', '2', '3', '4'].includes(n.props?.['data-level'])).length === 2, `${rowsByClass(rows, 'dsh-dr-heatsum').map(textOf)[0]} / ${heatCellsOf(grids[0]).filter((n) => ['1', '2', '3', '4'].includes(n.props?.['data-level'])).length} coloured cells`)
+  check('a grey cell without a report does not claim to be recorded', !classesOf(cellOf(grids[0], four)).includes('is-recorded') && String(cellOf(grids[0], four)?.props?.title).includes('没有记录'))
+}
+
+console.log('panel: month labels never double up in one week column')
+{
+  fakeNow = new Date(2026, 0, 26, 12, 0, 0).getTime()
+  baseline({ reports: [{ date: '2026-01-26', status: 'ready', updatedAt: fakeNow, stats: { sessions: 2, commits: 0 } }] })
+  const rows = await renderTab()
+  const narrow = rowsByClass(rows, 'dsh-dr-heat-narrow')[0]
+  const months = flatten(narrow).filter((n) => classesOf(n).includes('dsh-dr-heatmonth'))
+  const cols = months.map((n) => String(n.props?.style?.gridColumn))
+  check('no two month labels share a week column or a key', new Set(cols).size === cols.length && new Set(months.map((n) => n.props?.key)).size === months.length, cols.join(','))
+  check('the opening July label stays; the August label in the same column is dropped', months[0] && textOf(months[0]) === '7月' && cols.filter((col) => col === '1').length === 1 && !months.some((n) => textOf(n) === '8月'), months.map(textOf).join(','))
+  check('the window still labels its later months through January', ['9月', '10月', '11月', '12月', '1月'].every((label) => months.some((n) => textOf(n) === label)), months.map(textOf).join(','))
+  fakeNow = null
+}
+
+console.log('panel: the first paint before the date is known still picks a real year')
+{
+  fakeNow = null
+  baseline({})
+  const year = TODAY.slice(0, 4)
+  const rows = await renderTab({ fresh: true, passes: 1 })
+  const wide = rowsByClass(rows, 'dsh-dr-heat-wide')[0]
+  const cells = heatCellsOf(wide)
+  const dates = cells.map((n) => String(n.props?.['data-date'] ?? ''))
+  const texts = flatten(wide).map(textOf)
+  check('the very first render, before any effect, already draws a wide grid', wide !== undefined && cells.length >= 371, String(cells.length))
+  check('its heading falls back to today’s natural year and never reads a bare 年', texts.includes(`${year} 年`) && !texts.some((text) => text.trim() === '年'), texts.slice(0, 8).join(' / '))
+  check('every first-paint cell date is a real calendar day and the year is fully covered', dates.every((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)) && dates.includes(`${year}-01-01`) && dates.includes(`${year}-12-31`) && cells.filter((n) => n.type === 'button').length > 300, `${dates[0]}…${dates[dates.length - 1]}`)
+  check('before the date arrives today owns the roving tab stop', cells.find((n) => n.props?.tabIndex === 0)?.props?.['data-date'] === TODAY)
+  await rerender({ passes: 4 })
 }
 
 // --- the daily overview card --------------------------------------------

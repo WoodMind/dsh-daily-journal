@@ -23,8 +23,8 @@
       "icon": "https://raw.githubusercontent.com/WoodMind/dsh-daily-journal/main/icon.svg",
       "versions": [
         {
-          "version": "0.5.1",
-          "publishTimestamp": 1797498963,
+          "version": "0.5.2",
+          "publishTimestamp": 1797500013,
           "source": {
             "type": "npm"
           }

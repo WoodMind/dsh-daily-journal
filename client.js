@@ -236,6 +236,8 @@ window.__ModuleLoader__.load({
       heatLess: '少',
       heatMore: '多',
       heatNoRecord: '没有记录',
+      heatRecorded: '已记录',
+      heatNoActivity: '当天没有活动',
       heatFuture: '尚未到来',
       heatOpenHint: '点击查看这一天',
       heatWeekdays: ['一', '', '三', '', '五', '', ''],
@@ -503,6 +505,8 @@ window.__ModuleLoader__.load({
       heatLess: 'Less',
       heatMore: 'More',
       heatNoRecord: 'No record',
+      heatRecorded: 'Recorded',
+      heatNoActivity: 'No activity that day',
       heatFuture: 'Upcoming',
       heatOpenHint: 'Open this day',
       heatWeekdays: ['Mon', '', 'Wed', '', 'Fri', '', ''],
@@ -2226,11 +2230,23 @@ window.__ModuleLoader__.load({
       return 4
     }
 
-    /** Days with a report count as recorded; longest streak runs over those days. */
-    function buildHeatModel(reports, today) {
+    /** Whole days between two local calendar dates, immune to DST shifts. */
+    function heatDaysBetween(fromKey, toKey) {
+      const from = parseDayKey(fromKey)
+      const to = parseDayKey(toKey)
+      if (!from || !to) return 0
+      return Math.round((Date.UTC(to.getFullYear(), to.getMonth(), to.getDate()) - Date.UTC(from.getFullYear(), from.getMonth(), from.getDate())) / 86400000)
+    }
+
+    /**
+     * Days inside one visible grid only. `start` and `end` are inclusive
+     * calendar keys; a day with a report counts as recorded, and the longest
+     * streak runs over those days across month and year boundaries.
+     */
+    function buildHeatModel(reports, start, end) {
       const rowsByDate = new Map()
       for (const row of Array.isArray(reports) ? reports : []) {
-        if (row && typeof row.date === 'string' && parseDayKey(row.date) !== null && row.date <= today) rowsByDate.set(row.date, row)
+        if (row && typeof row.date === 'string' && parseDayKey(row.date) !== null && row.date >= start && row.date <= end) rowsByDate.set(row.date, row)
       }
       let recorded = 0
       let best = 0
@@ -2249,16 +2265,38 @@ window.__ModuleLoader__.load({
       return addDays(mondayOf(today), -(weeks - 1) * 7)
     }
 
-    function heatCells(heat, today, weeks) {
-      const start = heatStart(today, weeks)
+    /** The narrow grid: the rolling 27 weeks that end with today's week. */
+    function heatNarrowSpec(today) {
+      return { start: heatStart(today, 27), weeks: 27, year: '', end: today }
+    }
+
+    /**
+     * The wide grid: Monday-aligned columns around the natural year of the
+     * selected day. 53 columns hold an ordinary year; only a leap year that
+     * begins on a Sunday needs one more so that 12-31 is not dropped from the
+     * grid. Days before 01-01 and after 12-31 are rendered as empty placeholders.
+     */
+    function heatWideSpec(day, today) {
+      const year = day.slice(0, 4)
+      const jan1 = `${year}-01-01`
+      const dec31 = `${year}-12-31`
+      const start = mondayOf(jan1)
+      const lead = heatDaysBetween(start, jan1)
+      const days = heatDaysBetween(jan1, `${Number(year) + 1}-01-01`)
+      const weeks = Math.max(53, Math.ceil((lead + days) / 7))
+      return { start, weeks, year, end: dec31 < today ? dec31 : today }
+    }
+
+    function heatCells(heat, spec, today) {
       const cells = []
-      for (let i = 0; i < weeks * 7; i += 1) {
-        const key = addDays(start, i)
+      for (let i = 0; i < spec.weeks * 7; i += 1) {
+        const key = addDays(spec.start, i)
         const future = key > today
-        const row = future ? undefined : heat.rowsByDate.get(key)
+        const outOfYear = spec.year.length > 0 && key.slice(0, 4) !== spec.year
+        const row = future || outOfYear ? undefined : heat.rowsByDate.get(key)
         const activity = row ? heatActivity(row) : { sessions: 0, commits: 0, score: 0 }
         cells.push({
-          key, future, row,
+          key, future, outOfYear, row,
           level: heatLevel(activity.score),
           sessions: activity.sessions,
           commits: activity.commits,
@@ -2267,23 +2305,32 @@ window.__ModuleLoader__.load({
       return cells
     }
 
-    /** Month labels aligned to Monday-start week columns. */
-    function heatMonths(startKey, weeks, today, months) {
+    /**
+     * Month labels aligned to Monday-start week columns. Narrow grids name the
+     * month the window opens in and then every month first; the wide grid
+     * names only the selected year, so Jan..Dec are all labelled.
+     */
+    function heatMonths(startKey, weeks, months, year) {
       const labels = []
+      const usedCols = new Set()
       let lastMonth = -1
+      const inYear = typeof year === 'string' && year.length > 0 ? year : ''
       for (let i = 0; i < weeks * 7; i += 1) {
         const key = addDays(startKey, i)
         const d = parseDayKey(key)
         if (!d) continue
+        if (inYear.length > 0 && key.slice(0, 4) !== inYear) continue
         const first = i === 0
         if (!first && d.getDate() !== 1) continue
-        // The leading spill of the wide 53-week range (December of last year)
-        // is not labelled, matching the usual contribution-graph convention.
-        if (first && key.slice(0, 4) !== today.slice(0, 4)) continue
         const month = d.getMonth()
         if (month === lastMonth) continue
+        const col = Math.floor(i / 7) + 1
+        // A month that starts in the same week column as the month before it
+        // cannot have its own label: the earlier (opening) month keeps the col.
+        if (usedCols.has(col)) continue
+        usedCols.add(col)
         lastMonth = month
-        labels.push({ col: Math.floor(i / 7) + 1, text: months[month] ?? String(month + 1) })
+        labels.push({ col, text: months[month] ?? String(month + 1) })
       }
       return labels
     }
@@ -2370,6 +2417,8 @@ window.__ModuleLoader__.load({
   --drj-hm2: #8fb4f5;
   --drj-hm3: #4f86ee;
   --drj-hm4: #2563eb;
+  --drj-hm-rec: #5f84c7;
+  --drj-hm-rec0: #dbe6f8;
   --drj-hm-future: #eef1f6;
   --drj-shadow: 0 1px 2px rgba(16, 24, 40, .04), 0 8px 24px -18px rgba(16, 24, 40, .18);
   --drj-sheet-shadow: 0 -16px 48px rgba(15, 23, 42, .22);
@@ -2438,6 +2487,8 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
   --drj-hm2: #2457b3;
   --drj-hm3: #3b82f6;
   --drj-hm4: #93c5fd;
+  --drj-hm-rec: #7a9ac9;
+  --drj-hm-rec0: #2e3b50;
   --drj-hm-future: #1b1e22;
   --drj-shadow: 0 1px 2px rgba(0, 0, 0, .25), 0 12px 30px -22px rgba(0, 0, 0, .6);
   --drj-sheet-shadow: 0 -16px 48px rgba(0, 0, 0, .5);
@@ -2631,8 +2682,11 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
 .dsh-dr-hm[data-level="3"] { background: var(--drj-hm3); }
 .dsh-dr-hm[data-level="4"] { background: var(--drj-hm4); }
 .dsh-dr-hm.is-future { background: transparent; box-shadow: inset 0 0 0 1px var(--drj-hm-future); cursor: default; }
+.dsh-dr-hm.is-outyear { background: transparent; box-shadow: none; cursor: default; }
+.dsh-dr-hm.is-recorded { background-color: var(--drj-hm-rec0); box-shadow: inset 0 0 0 1.5px var(--drj-hm-rec); }
 .dsh-dr-hm.is-today { box-shadow: 0 0 0 1.5px var(--drj-card), 0 0 0 3px var(--drj-primary); }
 .dsh-dr-hm.is-selected { box-shadow: 0 0 0 1.5px var(--drj-card), 0 0 0 3px var(--drj-primary); }
+.dsh-dr-hm.is-recorded.is-today, .dsh-dr-hm.is-recorded.is-selected { box-shadow: inset 0 0 0 1.5px var(--drj-hm-rec), 0 0 0 1.5px var(--drj-card), 0 0 0 3px var(--drj-primary); }
 .dsh-dr-heatfoot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 9px; font-size: 11px; color: var(--drj-second); }
 .dsh-dr-heatfootnote { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dsh-dr-heatlegend { display: inline-flex; align-items: center; gap: 3px; flex: none; font-size: 10.5px; color: var(--drj-second); }
@@ -4186,33 +4240,53 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         ? h('div', { key: 'busy', className: 'dsh-dr-loadingline', role: 'status' }, BUSY_LABEL[busy] ? BUSY_LABEL[busy](t) : t('loading'))
         : null
 
-      const renderHeatBlock = (weeks, variant) => {
-        const heat = buildHeatModel(reports, today)
-        const start = heatStart(today, weeks)
-        const cells = heatCells(heat, today, weeks)
-        const months = heatMonths(start, weeks, today, t('months'))
-        const modeClass = variant === 'narrow' ? 'dsh-dr-heat-narrow' : 'dsh-dr-heat-wide'
-        const grammar = variant === 'narrow' ? t('heatRecent') : t('heatYear')
-        const fillValue = variant === 'narrow' ? { n: weeks, year } : { year }
+      const renderHeatBlock = (variant) => {
+        const narrow = variant === 'narrow'
+        // Before bootstrap the selected date is still empty: the wide grid
+        // then follows today's natural year rather than an empty one.
+        const wideDay = parseDayKey(date) === null ? today : date
+        const spec = narrow ? heatNarrowSpec(today) : heatWideSpec(wideDay, today)
+        // The wide grid starts on the Monday before Jan 1, but its counts
+        // are the natural year's alone.
+        const countedFrom = narrow ? spec.start : `${spec.year}-01-01`
+        const heat = buildHeatModel(reports, countedFrom, spec.end)
+        const cells = heatCells(heat, spec, today)
+        const months = heatMonths(spec.start, spec.weeks, t('months'), spec.year)
+        const grammar = narrow ? t('heatRecent') : t('heatYear')
+        // The narrow card spans a rolling window, so its year is a range and
+        // must not follow the selected day; the wide card is the selected year.
+        const startYear = spec.start.slice(0, 4)
+        const rangeYear = startYear === today.slice(0, 4) ? today.slice(0, 4) : `${startYear}–${today.slice(0, 4)}`
+        const fillValue = narrow ? { n: spec.weeks, year: rangeYear } : { year: spec.year }
         return h('div', { key: variant, className: `dsh-dr-heat-${variant}` }, [
           h('div', { key: 'head', className: 'dsh-dr-heathead' }, [
             h('h2', { key: 'title', className: 'dsh-dr-heattitle' }, [h(Icon, { key: 'i', name: 'calendar', size: 14 }), t('heatTitle')]),
             h('span', { key: 'meta', className: 'dsh-dr-heatmeta' }, fill(grammar, fillValue)),
           ]),
           h('p', { key: 'sum', className: 'dsh-dr-heatsum' }, fill(t('heatSummary'), { n: heat.recorded, m: heat.best })),
-          h('div', { key: 'months', className: 'dsh-dr-heatmonths', 'aria-hidden': 'true', style: { gridTemplateColumns: `repeat(${weeks}, minmax(0, 1fr))` } },
+          h('div', { key: 'months', className: 'dsh-dr-heatmonths', 'aria-hidden': 'true', style: { gridTemplateColumns: `repeat(${spec.weeks}, minmax(0, 1fr))` } },
             months.map((month) => h('span', { key: month.col, className: 'dsh-dr-heatmonth', style: { gridColumn: String(month.col) } }, month.text))),
           h('div', { key: 'body', className: 'dsh-dr-heatbody' }, [
             h('div', { key: 'days', className: 'dsh-dr-heatdays', 'aria-hidden': 'true' },
               t('heatWeekdays').map((label, i) => h('span', { key: i, className: 'dsh-dr-heatday' }, label))),
             h('div', {
               key: 'grid', className: 'dsh-dr-heatgrid', role: 'group', 'aria-label': fill(t('heatSummary'), { n: heat.recorded, m: heat.best }),
-              style: { gridTemplateColumns: `repeat(${weeks}, minmax(0, 1fr))` },
+              style: { gridTemplateColumns: `repeat(${spec.weeks}, minmax(0, 1fr))` },
             }, cells.map((cell, index) => {
+              // The spill of the wide calendar outside its natural year is a
+              // blank placeholder: nothing to read, click or tab to.
+              if (cell.outOfYear) {
+                return h('span', {
+                  key: cell.key, className: 'dsh-dr-hm is-outyear',
+                  'data-date': cell.key, 'aria-hidden': 'true',
+                })
+              }
               const tip = cell.future
                 ? `${cell.key} · ${t('heatFuture')}`
                 : cell.row
-                  ? `${cell.key} · ${t('statsSessions')} ${cell.sessions} · ${t('statsCommits')} ${cell.commits}`
+                  ? cell.level === 0
+                    ? `${cell.key} · ${t('heatRecorded')} · ${t('heatNoActivity')}`
+                    : `${cell.key} · ${t('statsSessions')} ${cell.sessions} · ${t('statsCommits')} ${cell.commits}`
                   : `${cell.key} · ${t('heatNoRecord')}`
               if (cell.future) {
                 return h('span', {
@@ -4221,12 +4295,17 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
                 })
               }
               // A roving tab stop keeps the dense grid to one key stop; the
-              // other days stay one click or one arrow key away.
-              const hasSelected = cells.some((item) => item.key === date)
-              const tabStopKey = hasSelected ? date : today
+              // other days stay one click or one arrow key away. When the
+              // selected day is outside the wide grid (another year), fall
+              // back to today if it is on the grid, else to the first open day.
+              const hasSelected = cells.some((item) => item.key === date && !item.outOfYear)
+              const hasToday = cells.some((item) => item.key === today && !item.outOfYear && !item.future)
+              const firstOpen = cells.find((item) => !item.outOfYear && !item.future)
+              const tabStopKey = hasSelected ? date : hasToday ? today : firstOpen ? firstOpen.key : ''
+              const idleRecorded = cell.row !== undefined && cell.level === 0
               return h('button', {
                 key: cell.key, type: 'button', id: `${uid}-heat-${variant}-${cell.key}`,
-                className: 'dsh-dr-hm' + (cell.key === today ? ' is-today' : '') + (cell.key === date ? ' is-selected' : ''),
+                className: 'dsh-dr-hm' + (cell.key === today ? ' is-today' : '') + (cell.key === date ? ' is-selected' : '') + (idleRecorded ? ' is-recorded' : ''),
                 'data-level': String(cell.level), 'data-date': cell.key, title: `${tip} · ${t('heatOpenHint')}`, 'aria-label': tip,
                 tabIndex: cell.key === tabStopKey ? 0 : -1,
                 'aria-current': cell.key === date ? 'date' : undefined,
@@ -4238,7 +4317,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
                   const target = index + step
                   if (target < 0 || target >= cells.length) return
                   if ((key === 'ArrowUp' || key === 'ArrowDown') && Math.floor(target / 7) !== Math.floor(index / 7)) return
-                  if (cells[target].future) return
+                  if (cells[target].future || cells[target].outOfYear) return
                   if (event && typeof event.preventDefault === 'function') event.preventDefault()
                   focusEl(`${uid}-heat-${variant}-${cells[target].key}`)
                 },
@@ -4260,8 +4339,8 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         loaded
           ? null
           : h('p', { key: 'pending', className: 'dsh-dr-loadingline', role: 'status' }, t('loading')),
-        renderHeatBlock(27, 'narrow'),
-        renderHeatBlock(53, 'wide'),
+        renderHeatBlock('narrow'),
+        renderHeatBlock('wide'),
       ])
 
       const stats = hasReport && record?.stats ? record.stats : {}
