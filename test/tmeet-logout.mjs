@@ -381,7 +381,7 @@ async function clientTests() {
   const LOGGED_OUT = { ok: false, code: 'not-logged-in', error: '', at: Date.now() }
   const LAST_OK = { ok: true, code: 'ok', error: '', at: Date.now(), count: 2 }
   const TXT = {
-    pending: '授权页已在右侧浏览器中打开，完成后回到这里即可。',
+    pending: '用手机扫一扫下面的二维码，在手机上完成授权。',
     openFailed: '无法在面板内打开授权页',
     manual: '在右侧浏览器中打开授权页',
     cancelLogin: '取消登录',
@@ -652,6 +652,7 @@ async function clientTests() {
       server, calls, open, timers, finishLogout, loginPosts, logoutPosts, getsOf,
       button: (label) => button(rows, label), allButtons: () => buttonList(rows),
       row: (name) => byClass(rows, name), link: () => rows.find((n) => n.type === 'a' && cls(n).includes('dsh-dr-loginlink')),
+      qr: () => rows.find((n) => n.type === 'svg' && n.props?.['data-tmeet-qr'] === '1'),
       hasText: (needle) => hasText(rows, needle), text: () => allText(rows),
       settle, openMeeting, meetingView, firePoll, pollTimers, unmount, clickTab,
       get rows() { return rows },
@@ -664,22 +665,27 @@ async function clientTests() {
     return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
   }
 
-  // A. Pending opens the embedded browser exactly once, survives URL refresh,
-  //    pauses while away and stops for good on done.
-  await scenario('UI: auto-open once per pending attempt', async () => {
+  // A. Pending is QR-first: nothing opens until the explicit manual button.
+  //    The manual tab opens once, URL refresh only redraws the QR, pausing
+  //    while away tears down the poll, and done stops everything.
+  await scenario('UI: QR-first pending, manual browser open, refresh, pause and done', async () => {
     const app = await boot({ tmeet: { enabled: true, last: { ...LOGGED_OUT } }, login: { ...IDLE } })
     await app.openMeeting()
     check('UI idle signed-out: no auto tab, no clear-auth, sign-in offered', [app.open.calls.length, app.button(TXT.logout), app.button(TXT.signIn)?.props?.disabled, app.pollTimers().length], [0, undefined, false, 0])
     check('UI idle signed-out: no logout POST is ever sent on its own', app.logoutPosts().length, 0)
     app.button(TXT.signIn)?.props?.onClick?.()
     await app.settle(14)
-    check('UI pending: one browser open with the normalized https URL', [app.open.calls.length, app.open.calls[0]?.kind, app.open.calls[0]?.payload?.params?.url, app.row('dsh-dr-login')?.props?.['data-login-state']], [1, 'browser', AUTH, 'pending'])
-    check('UI pending: success hint is shown, raw anchor is not, clear-auth is hidden', [app.hasText(TXT.pending), app.link(), app.button(TXT.logout), app.button(TXT.cancelLogin) !== undefined, app.pollTimers().length], [true, undefined, undefined, true, 1])
+    check('UI pending: QR-first with zero automatic browser open, state pending, one poll', [app.open.calls.length, app.qr() !== undefined, app.row('dsh-dr-login')?.props?.['data-login-state'], app.pollTimers().length], [0, true, 'pending', 1])
+    check('UI pending: scan hint is shown, raw anchor is not, cancel is offered, clear-auth is hidden', [app.hasText(TXT.pending), app.link(), app.button(TXT.logout), app.button(TXT.cancelLogin) !== undefined, app.button(TXT.manual) !== undefined], [true, undefined, undefined, true, true])
     check('UI pending: clicks only post start once and never logout', [app.loginPosts().map((p) => p.body), app.calls.posts.length], [[{ action: 'start' }], 1])
+    const hashBefore = app.qr()?.props?.['data-qr-url-hash']
+    app.button(TXT.manual)?.props?.onClick?.()
+    await app.settle(16)
+    check('UI pending manual open: one browser call with the normalized https URL and the QR remains', [app.open.calls.length, app.open.calls[0]?.kind, app.open.calls[0]?.payload?.params?.url, app.qr() !== undefined, app.qr()?.props?.['data-qr-url-hash'], app.row('dsh-dr-login')?.props?.['data-login-state']], [1, 'browser', AUTH, true, hashBefore, 'pending'])
 
     app.server.login = PENDING(AUTH2)
     await app.firePoll()
-    check('UI poll URL refresh: no second tab, original URL stays the only open, still pending', [app.open.calls.length, app.open.calls[0].payload.params.url, app.row('dsh-dr-login')?.props?.['data-login-state'], app.hasText(TXT.pending), app.pollTimers().length], [1, AUTH, 'pending', true, 1])
+    check('UI poll URL refresh: no second tab, QR hash redraws, original URL stays the only manual open, still pending', [app.open.calls.length, app.open.calls[0].payload.params.url, app.qr()?.props?.['data-qr-url-hash'] !== hashBefore, app.row('dsh-dr-login')?.props?.['data-login-state'], app.hasText(TXT.pending), app.pollTimers().length], [1, AUTH, true, 'pending', true, 1])
     await app.clickTab('定时')
     check('UI away from meeting pane: polling is torn down, no extra tab', [app.pollTimers().length, app.open.calls.length], [0, 1])
     await app.clickTab('会议')
@@ -701,18 +707,24 @@ async function clientTests() {
     app.unmount()
   })
 
-  // C. No sidebarRight API: safe manual https fallback. A refreshed URL never
-  //    triggers a second automatic open; the manual button uses the new URL.
-  await scenario('UI: missing sidebar gives safe manual fallback', async () => {
+  // C. No sidebarRight API: QR-first stays pending; only the explicit manual
+  //    button produces the safe https fallback. A refreshed URL redraws the QR,
+  //    clears the stale fallback, never auto-retries, and the next manual click
+  //    hands the new URL to the helper.
+  await scenario('UI: missing sidebar gives safe manual fallback only on demand', async () => {
     const app = await boot({ tmeet: { enabled: true, last: { ...LOGGED_OUT } }, login: { ...IDLE }, sidebarMode: 'missing' })
     await app.openMeeting()
     app.button(TXT.signIn)?.props?.onClick?.()
     await app.settle(16)
+    check('UI missing sidebar: QR pending, no auto open and no fallback before manual action', [app.hasText(TXT.pending), app.hasText(TXT.openFailed), app.link(), app.qr() !== undefined, app.button(TXT.manual) !== undefined, app.button(TXT.cancelLogin) !== undefined, app.open.calls.length, app.pollTimers().length], [true, false, undefined, true, true, true, 0, 1])
+    const hashBefore = app.qr()?.props?.['data-qr-url-hash']
+    app.button(TXT.manual)?.props?.onClick?.()
+    await app.settle(16)
     const fallback = app.link()
-    check('UI missing sidebar: fallback sentence, safe anchor, cancel + manual opener, no tab', [app.hasText(TXT.openFailed), app.hasText(TXT.pending), fallback?.props?.href, fallback?.props?.target, fallback?.props?.rel, app.button(TXT.cancelLogin) !== undefined, app.button(TXT.manual) !== undefined, app.open.calls.length, app.pollTimers().length], [true, false, AUTH, '_blank', 'noopener noreferrer', true, true, 0, 1])
+    check('UI missing sidebar manual action: fallback sentence, safe anchor, QR + cancel + manual opener, no tab', [app.hasText(TXT.openFailed), app.hasText(TXT.pending), fallback?.props?.href, fallback?.props?.target, fallback?.props?.rel, app.qr() !== undefined, app.button(TXT.cancelLogin) !== undefined, app.button(TXT.manual) !== undefined, app.open.calls.length, app.pollTimers().length], [true, true, AUTH, '_blank', 'noopener noreferrer', true, true, true, 0, 1])
     app.server.login = PENDING(AUTH2)
     await app.firePoll()
-    check('UI missing sidebar: URL refresh updates the fallback link but still does not auto-retry', [app.link()?.props?.href, app.open.calls.length, app.hasText(TXT.openFailed), app.pollTimers().length], [AUTH2, 0, true, 1])
+    check('UI missing sidebar: URL refresh redraws QR, clears stale fallback, still no automatic open', [app.link(), app.open.calls.length, app.hasText(TXT.openFailed), app.hasText(TXT.pending), app.qr()?.props?.['data-qr-url-hash'] !== hashBefore, app.pollTimers().length], [undefined, 0, false, true, true, 1])
     app.open.mode = 'async-ok'
     app.button(TXT.manual)?.props?.onClick?.()
     await app.settle(16)
@@ -723,22 +735,28 @@ async function clientTests() {
     app.unmount()
   })
 
-  // D. A late rejection from attempt #1 must not poison attempt #2, whose own
-  //    open is still unresolved. This is the deferred-promise race the
-  //    single-attempt flag can miss if the sequence guard regresses.
+  // D. QR-first and explicit manual open: a late rejection from the deferred
+  //    manual open of attempt #1 must not poison attempt #2, whose own manual
+  //    open is still unresolved.
   await scenario('UI: late opener rejection cannot corrupt a newer attempt', async () => {
     const app = await boot({ tmeet: { enabled: true, last: { ...LOGGED_OUT } }, login: { ...IDLE }, sidebarMode: 'async-defer' })
     await app.openMeeting()
     app.button(TXT.signIn)?.props?.onClick?.()
     await app.settle(14)
-    check('UI deferred opener #1: pending and parked', [app.row('dsh-dr-login')?.props?.['data-login-state'], app.open.calls.length, app.open.deferred.length], ['pending', 1, 1])
+    check('UI deferred opener #1: pending QR, nothing opens before the manual click', [app.row('dsh-dr-login')?.props?.['data-login-state'], app.qr() !== undefined, app.open.calls.length, app.open.deferred.length], ['pending', true, 0, 0])
+    app.button(TXT.manual)?.props?.onClick?.()
+    await app.settle(12)
+    check('UI deferred opener #1 after manual click: pending and parked', [app.row('dsh-dr-login')?.props?.['data-login-state'], app.qr() !== undefined, app.open.calls.length, app.open.deferred.length], ['pending', true, 1, 1])
     app.server.login = { ...CANCELLED }
     await app.firePoll()
     check('UI cancelled after attempt #1: idle signed-out sign-in is back, no poll', [app.row('dsh-dr-login')?.props?.['data-login-state'], app.button(TXT.signIn) !== undefined, app.pollTimers().length], ['cancelled', true, 0])
     app.server.startLogin = PENDING(AUTH2)
     app.button(TXT.signIn)?.props?.onClick?.()
     await app.settle(14)
-    check('UI attempt #2 pending: opens its own refreshed URL', [app.row('dsh-dr-login')?.props?.['data-login-state'], app.open.calls.length, app.open.calls[1]?.payload?.params?.url, app.open.deferred.length], ['pending', 2, AUTH2, 2])
+    check('UI attempt #2 pending: new QR, still no automatic open', [app.row('dsh-dr-login')?.props?.['data-login-state'], app.qr() !== undefined, app.open.calls.length, app.open.deferred.length], ['pending', true, 1, 1])
+    app.button(TXT.manual)?.props?.onClick?.()
+    await app.settle(12)
+    check('UI attempt #2 after manual click: opens its own refreshed URL', [app.row('dsh-dr-login')?.props?.['data-login-state'], app.open.calls.length, app.open.calls[1]?.payload?.params?.url, app.open.deferred.length], ['pending', 2, AUTH2, 2])
     app.open.deferred[0].reject(new Error('RAW_STALE_OPEN_REJECTION'))
     await app.settle(12)
     check('UI attempt #2: stale rejection from #1 is ignored (no fallback, still pending success)', [app.hasText(TXT.openFailed), app.link(), app.hasText(TXT.pending), app.row('dsh-dr-login')?.props?.['data-login-state']], [false, undefined, true, 'pending'])

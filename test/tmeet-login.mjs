@@ -1450,9 +1450,9 @@ async function clientTests() {
     await app.settle()
     const start = app.calls.posts.filter((p) => p.path === 'tmeet-login').at(-1)
     check('QA UI: sign-in click sends only {"action":"start"} as JSON', [start?.body, start?.headers?.['content-type']], [{ action: 'start' }, 'application/json'])
-    const link = app.rows.find((n) => n.type === 'a' && cls(n).includes('dsh-dr-loginlink'))
-    check('QA UI: pending shows a real https anchor with safe target/rel and action text', [link?.props?.href, link?.props?.target, link?.props?.rel, textOf(link)], [AUTH, '_blank', 'noopener noreferrer', '打开腾讯会议授权页面'])
-    check('QA UI: the one-time ticket is only in the anchor href, never in visible text', [app.rows.filter((n) => String(n.props?.href ?? '').includes('QA_ONLY_ONE_TIME_TICKET')).length, hasText(app.rows, 'QA_ONLY_ONE_TIME_TICKET')], [1, false])
+    const qr = app.rows.find((n) => n.type === 'svg' && n.props?.['data-tmeet-qr'] === '1')
+    check('QA UI: pending is QR-first with no automatic authorization anchor', [qr !== undefined, app.rows.some((n) => n.type === 'a' && cls(n).includes('dsh-dr-loginlink')), Number(qr?.props?.['data-qr-modules']) > 0, /^[0-9a-f]{8}$/.test(String(qr?.props?.['data-qr-url-hash'] ?? ''))], [true, false, true, true])
+    check('QA UI: the one-time ticket is not embedded in the pending QR markup or visible text', [String(qr?.props?.['data-qr-url-hash'] ?? '').includes('QA_ONLY_ONE_TIME_TICKET'), hasText(app.rows, 'QA_ONLY_ONE_TIME_TICKET'), app.rows.some((n) => String(n.props?.href ?? '').includes('QA_ONLY_ONE_TIME_TICKET'))], [false, false, false])
     check('QA UI: pending state swaps sign-in for one cancel control and one poll', [rowByClass(app.rows, 'dsh-dr-login')?.props?.['data-login-state'], button(app.rows, '登录腾讯会议'), button(app.rows, '取消登录') !== undefined, app.pollTimers().length], ['pending', undefined, true, 1])
 
     // ---- chained polls: no-url waiting -> done, then the chain stops ----

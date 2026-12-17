@@ -189,7 +189,10 @@ window.__ModuleLoader__.load({
       tmeetLoginAgain: '重新登录',
       tmeetLoginRetry: '重新登录',
       tmeetLoginCancel: '取消登录',
-      tmeetLoginPending: '授权页已在右侧浏览器中打开，完成后回到这里即可。',
+      tmeetLoginPending: '用手机扫一扫下面的二维码，在手机上完成授权。',
+      tmeetLoginQrNote: '二维码在本机生成，不上传、不写入磁盘或日志。',
+      tmeetLoginQrLabel: '腾讯会议授权二维码',
+      tmeetLoginQrFailed: '二维码生成失败，请改用浏览器打开授权页。',
       tmeetLoginOpenInline: '在右侧浏览器中打开授权页',
       tmeetLoginOpenFailed: '无法在面板内打开授权页',
       tmeetLogout: '取消授权',
@@ -410,7 +413,10 @@ window.__ModuleLoader__.load({
       tmeetLoginAgain: 'Sign in again',
       tmeetLoginRetry: 'Sign in again',
       tmeetLoginCancel: 'Cancel sign-in',
-      tmeetLoginPending: 'The authorization page is open in the browser on the right. Come back here when you are done.',
+      tmeetLoginPending: 'Scan the QR code below with your phone to finish signing in.',
+      tmeetLoginQrNote: 'The QR code is generated on this device — nothing is uploaded, saved to disk, or logged.',
+      tmeetLoginQrLabel: 'Tencent Meeting authorization QR code',
+      tmeetLoginQrFailed: 'Could not generate a QR code. Open the authorization page in a browser instead.',
       tmeetLoginOpenInline: 'Open the authorization page in the right sidebar',
       tmeetLoginOpenFailed: 'Could not open the authorization page in the panel',
       tmeetLogout: 'Remove authorization',
@@ -706,6 +712,837 @@ window.__ModuleLoader__.load({
 
     // ---------------------------------------------------------------- design ---
 
+    // ------------------------------------------------------- QR encoding ---
+    //
+    // Vendored compact copy of the Nayuki QR Code generator for TypeScript.
+    // https://www.nayuki.io/page/qr-code-generator-library
+    //
+    // Copyright (c) Project Nayuki. (MIT License)
+    //
+    // Permission is hereby granted, free of charge, to any person obtaining a copy of
+    // this software and associated documentation files (the "Software"), to deal in
+    // the Software without restriction, including without limitation the rights to
+    // use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+    // the Software, and to permit persons to whom the Software is furnished to do so,
+    // subject to the following conditions:
+    //
+    // The above copyright notice and this permission notice shall be included in all
+    // copies or substantial portions of the Software.
+    //
+    // THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    // IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+    // FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+    // COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+    // IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+    // CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+    // Only encoding is used: the authorization URL is turned into a matrix on
+    // this machine, so no third-party QR renderer or network request is needed.
+
+    const QR_QUIET_ZONE = 4
+
+    function appendBits(val, len, bb) {
+      if (len < 0 || len > 31 || val >>> len != 0) {
+        throw new RangeError('Value out of range');
+      }
+      for (let i = len - 1; i >= 0; i--
+      ) {
+        bb.push(val >>> i & 1);
+      }
+    }
+
+    function getBit(x, i) {
+      return (x >>> i & 1) != 0;
+    }
+
+    function assert(cond) {
+      if (!cond) {
+        throw new Error('Assertion error');
+      }
+    }
+
+    class Mode {
+
+      static NUMERIC = new Mode(0x1, [10, 12, 14])
+      static ALPHANUMERIC = new Mode(0x2, [9, 11, 13])
+      static BYTE = new Mode(0x4, [8, 16, 16])
+      static KANJI = new Mode(0x8, [8, 10, 12])
+      static ECI = new Mode(0x7, [0, 0, 0])
+
+      modeBits;
+
+      numBitsCharCount;
+      constructor(modeBits, numBitsCharCount) {
+        this.modeBits = modeBits;
+        this.numBitsCharCount = numBitsCharCount;
+      }
+
+      numCharCountBits(ver) {
+        return this.numBitsCharCount[Math.floor((ver + 7) / 17)];
+      }
+    }
+
+    class Ecc {
+
+      static LOW = new Ecc(0, 1)
+      static MEDIUM = new Ecc(1, 0)
+      static QUARTILE = new Ecc(2, 3)
+      static HIGH = new Ecc(3, 2)
+
+      ordinal;
+
+      formatBits;
+      constructor(ordinal, formatBits) {
+        this.ordinal = ordinal;
+        this.formatBits = formatBits;
+      }
+    }
+
+    class QrSegment {
+
+      static makeBytes(data) {
+        const bb = [];
+        for (const b of data) {
+          appendBits(b, 8, bb);
+        }
+        return new QrSegment(Mode.BYTE, data.length, bb);
+      }
+
+      static makeNumeric(digits) {
+        if (!QrSegment.isNumeric(digits)) {
+          throw new RangeError('String contains non-numeric characters');
+        }
+        const bb = [];
+        for (let i = 0; i < digits.length;) {
+
+          const n = Math.min(digits.length - i, 3);
+          appendBits(parseInt(digits.substring(i, i + n), 10), n * 3 + 1, bb);
+          i += n;
+        }
+        return new QrSegment(Mode.NUMERIC, digits.length, bb);
+      }
+
+      static makeAlphanumeric(text) {
+        if (!QrSegment.isAlphanumeric(text)) {
+          throw new RangeError('String contains unencodable characters in alphanumeric mode');
+        }
+        const bb = [];
+        let i;
+        for (i = 0; i + 2 <= text.length; i += 2) {
+
+          let temp = QrSegment.ALPHANUMERIC_CHARSET.indexOf(text.charAt(i)) * 45;
+          temp += QrSegment.ALPHANUMERIC_CHARSET.indexOf(text.charAt(i + 1));
+          appendBits(temp, 11, bb);
+        }
+        if (i < text.length) {
+
+          appendBits(QrSegment.ALPHANUMERIC_CHARSET.indexOf(text.charAt(i)), 6, bb);
+        }
+        return new QrSegment(Mode.ALPHANUMERIC, text.length, bb);
+      }
+
+      static makeSegments(text) {
+
+        if (text == '') {
+          return [];
+        } else if (QrSegment.isNumeric(text)) {
+          return [QrSegment.makeNumeric(text)];
+        } else if (QrSegment.isAlphanumeric(text)) {
+          return [QrSegment.makeAlphanumeric(text)];
+        } else {
+          return [QrSegment.makeBytes(QrSegment.toUtf8ByteArray(text))];
+        }
+      }
+
+      static makeEci(assignVal) {
+        const bb = [];
+        if (assignVal < 0) {
+          throw new RangeError('ECI assignment value out of range');
+        } else if (assignVal < 1 << 7) {
+          appendBits(assignVal, 8, bb);
+        } else if (assignVal < 1 << 14) {
+          appendBits(0b10, 2, bb);
+          appendBits(assignVal, 14, bb);
+        } else if (assignVal < 1000000) {
+          appendBits(0b110, 3, bb);
+          appendBits(assignVal, 21, bb);
+        } else {
+          throw new RangeError('ECI assignment value out of range');
+        }
+        return new QrSegment(Mode.ECI, 0, bb);
+      }
+
+      static isNumeric(text) {
+        return QrSegment.NUMERIC_REGEX.test(text);
+      }
+
+      static isAlphanumeric(text) {
+        return QrSegment.ALPHANUMERIC_REGEX.test(text);
+      }
+
+      mode;
+
+      numChars;
+
+      bitData;
+
+      constructor(mode, numChars, bitData) {
+        this.mode = mode;
+        this.numChars = numChars;
+        this.bitData = bitData;
+        if (numChars < 0) {
+          throw new RangeError('Invalid argument');
+        }
+        this.bitData = bitData.slice();
+      }
+
+      getData() {
+        return this.bitData.slice();
+      }
+
+      static getTotalBits(segs, version) {
+        let result = 0;
+        for (const seg of segs) {
+          const ccbits = seg.mode.numCharCountBits(version);
+          if (seg.numChars >= 1 << ccbits) {
+            return Infinity;
+          }
+          result += 4 + ccbits + seg.bitData.length;
+        }
+        return result;
+      }
+
+      static toUtf8ByteArray(input) {
+        const str = encodeURI(input);
+        const result = [];
+        for (let i = 0; i < str.length; i++) {
+          if (str.charAt(i) != '%') {
+            result.push(str.charCodeAt(i));
+          } else {
+            result.push(parseInt(str.substring(i + 1, i + 3), 16));
+            i += 2;
+          }
+        }
+        return result;
+      }
+
+      static NUMERIC_REGEX = /^[0-9]*$/;
+
+      static ALPHANUMERIC_REGEX = /^[A-Z0-9 $%*+.\/:-]*$/;
+
+      static ALPHANUMERIC_CHARSET = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ $%*+-./:';
+    }
+
+    class QrCode {
+
+      static encodeText(text, ecl) {
+        const segs = QrSegment.makeSegments(text);
+        return QrCode.encodeSegments(segs, ecl);
+      }
+
+      static encodeBinary(data, ecl) {
+        const seg = QrSegment.makeBytes(data);
+        return QrCode.encodeSegments([seg], ecl);
+      }
+
+      static encodeSegments(segs, oriEcl, minVersion = 1, maxVersion = 40, mask = -1, boostEcl = true) {
+        if (!(QrCode.MIN_VERSION <= minVersion && minVersion <= maxVersion && maxVersion <= QrCode.MAX_VERSION) || mask < -1 || mask > 7) {
+          throw new RangeError('Invalid value');
+        }
+
+        let version;
+        let dataUsedBits;
+        for (version = minVersion;; version++) {
+          const dataCapacityBits = QrCode.getNumDataCodewords(version, oriEcl) * 8;
+          const usedBits = QrSegment.getTotalBits(segs, version);
+          if (usedBits <= dataCapacityBits) {
+            dataUsedBits = usedBits;
+            break;
+          }
+          if (version >= maxVersion) {
+
+            throw new RangeError('Data too long');
+          }
+        }
+        let ecl = oriEcl;
+
+        for (const newEcl of [Ecc.MEDIUM, Ecc.QUARTILE, Ecc.HIGH]) {
+
+          if (boostEcl && dataUsedBits <= QrCode.getNumDataCodewords(version, newEcl) * 8) {
+            ecl = newEcl;
+          }
+        }
+
+        const bb = [];
+        for (const seg of segs) {
+          appendBits(seg.mode.modeBits, 4, bb);
+          appendBits(seg.numChars, seg.mode.numCharCountBits(version), bb);
+          for (const b of seg.getData()) {
+            bb.push(b);
+          }
+        }
+        assert(bb.length == dataUsedBits);
+
+        const dataCapacityBits = QrCode.getNumDataCodewords(version, ecl) * 8;
+        assert(bb.length <= dataCapacityBits);
+        appendBits(0, Math.min(4, dataCapacityBits - bb.length), bb);
+        appendBits(0, (8 - bb.length % 8) % 8, bb);
+        assert(bb.length % 8 == 0);
+
+        for (let padByte = 0xec; bb.length < dataCapacityBits; padByte ^= 0xec ^ 0x11) {
+          appendBits(padByte, 8, bb);
+        }
+
+        const dataCodewords = [];
+        while (dataCodewords.length * 8 < bb.length) {
+          dataCodewords.push(0);
+        }
+        bb.forEach((b, i) => {
+          dataCodewords[i >>> 3] |= b << 7 - (i & 7);
+        });
+
+        return new QrCode(version, ecl, dataCodewords, mask);
+      }
+
+      size;
+
+      mask;
+
+      modules = [];
+
+      isFunction = [];
+
+      version;
+
+      errorCorrectionLevel;
+
+      constructor(
+
+      version,
+
+      errorCorrectionLevel, dataCodewords, oriMsk) {
+        let msk = oriMsk;
+        this.version = version;
+        this.errorCorrectionLevel = errorCorrectionLevel;
+
+        if (version < QrCode.MIN_VERSION || version > QrCode.MAX_VERSION) {
+          throw new RangeError('Version value out of range');
+        }
+        if (msk < -1 || msk > 7) {
+          throw new RangeError('Mask value out of range');
+        }
+        this.size = version * 4 + 17;
+
+        const row = [];
+        for (let i = 0; i < this.size; i++) {
+          row.push(false);
+        }
+        for (let i = 0; i < this.size; i++) {
+          this.modules.push(row.slice());
+          this.isFunction.push(row.slice());
+        }
+
+        this.drawFunctionPatterns();
+        const allCodewords = this.addEccAndInterleave(dataCodewords);
+        this.drawCodewords(allCodewords);
+
+        if (msk == -1) {
+
+          let minPenalty = 1000000000;
+          for (let i = 0; i < 8; i++) {
+            this.applyMask(i);
+            this.drawFormatBits(i);
+            const penalty = this.getPenaltyScore();
+            if (penalty < minPenalty) {
+              msk = i;
+              minPenalty = penalty;
+            }
+            this.applyMask(i);
+          }
+        }
+        assert(0 <= msk && msk <= 7);
+        this.mask = msk;
+        this.applyMask(msk);
+        this.drawFormatBits(msk);
+
+        this.isFunction = [];
+      }
+
+      getModule(x, y) {
+        return 0 <= x && x < this.size && 0 <= y && y < this.size && this.modules[y][x];
+      }
+
+      getModules() {
+        return this.modules;
+      }
+
+      drawFunctionPatterns() {
+
+        for (let i = 0; i < this.size; i++) {
+          this.setFunctionModule(6, i, i % 2 == 0);
+          this.setFunctionModule(i, 6, i % 2 == 0);
+        }
+
+        this.drawFinderPattern(3, 3);
+        this.drawFinderPattern(this.size - 4, 3);
+        this.drawFinderPattern(3, this.size - 4);
+
+        const alignPatPos = this.getAlignmentPatternPositions();
+        const numAlign = alignPatPos.length;
+        for (let i = 0; i < numAlign; i++) {
+          for (let j = 0; j < numAlign; j++) {
+
+            if (!(i == 0 && j == 0 || i == 0 && j == numAlign - 1 || i == numAlign - 1 && j == 0)) {
+              this.drawAlignmentPattern(alignPatPos[i], alignPatPos[j]);
+            }
+          }
+        }
+
+        this.drawFormatBits(0);
+        this.drawVersion();
+      }
+
+      drawFormatBits(mask) {
+
+        const data = this.errorCorrectionLevel.formatBits << 3 | mask;
+        let rem = data;
+        for (let i = 0; i < 10; i++) {
+          rem = rem << 1 ^ (rem >>> 9) * 0x537;
+        }
+        const bits = (data << 10 | rem) ^ 0x5412;
+        assert(bits >>> 15 == 0);
+
+        for (let i = 0; i <= 5; i++) {
+          this.setFunctionModule(8, i, getBit(bits, i));
+        }
+        this.setFunctionModule(8, 7, getBit(bits, 6));
+        this.setFunctionModule(8, 8, getBit(bits, 7));
+        this.setFunctionModule(7, 8, getBit(bits, 8));
+        for (let i = 9; i < 15; i++) {
+          this.setFunctionModule(14 - i, 8, getBit(bits, i));
+        }
+
+        for (let i = 0; i < 8; i++) {
+          this.setFunctionModule(this.size - 1 - i, 8, getBit(bits, i));
+        }
+        for (let i = 8; i < 15; i++) {
+          this.setFunctionModule(8, this.size - 15 + i, getBit(bits, i));
+        }
+        this.setFunctionModule(8, this.size - 8, true);
+      }
+
+      drawVersion() {
+        if (this.version < 7) {
+          return;
+        }
+
+        let rem = this.version;
+        for (let i = 0; i < 12; i++) {
+          rem = rem << 1 ^ (rem >>> 11) * 0x1f25;
+        }
+        const bits = this.version << 12 | rem;
+        assert(bits >>> 18 == 0);
+
+        for (let i = 0; i < 18; i++) {
+          const color = getBit(bits, i);
+          const a = this.size - 11 + i % 3;
+          const b = Math.floor(i / 3);
+          this.setFunctionModule(a, b, color);
+          this.setFunctionModule(b, a, color);
+        }
+      }
+
+      drawFinderPattern(x, y) {
+        for (let dy = -4; dy <= 4; dy++) {
+          for (let dx = -4; dx <= 4; dx++) {
+            const dist = Math.max(Math.abs(dx), Math.abs(dy));
+            const xx = x + dx;
+            const yy = y + dy;
+            if (0 <= xx && xx < this.size && 0 <= yy && yy < this.size) {
+              this.setFunctionModule(xx, yy, dist != 2 && dist != 4);
+            }
+          }
+        }
+      }
+
+      drawAlignmentPattern(x, y) {
+        for (let dy = -2; dy <= 2; dy++) {
+          for (let dx = -2; dx <= 2; dx++) this.setFunctionModule(x + dx, y + dy, Math.max(Math.abs(dx), Math.abs(dy)) != 1);
+        }
+      }
+
+      setFunctionModule(x, y, isDark) {
+        this.modules[y][x] = isDark;
+        this.isFunction[y][x] = true;
+      }
+
+      addEccAndInterleave(data) {
+        const ver = this.version;
+        const ecl = this.errorCorrectionLevel;
+        if (data.length != QrCode.getNumDataCodewords(ver, ecl)) {
+          throw new RangeError('Invalid argument');
+        }
+
+        const numBlocks = QrCode.NUM_ERROR_CORRECTION_BLOCKS[ecl.ordinal][ver];
+        const blockEccLen = QrCode.ECC_CODEWORDS_PER_BLOCK[ecl.ordinal][ver];
+        const rawCodewords = Math.floor(QrCode.getNumRawDataModules(ver) / 8);
+        const numShortBlocks = numBlocks - rawCodewords % numBlocks;
+        const shortBlockLen = Math.floor(rawCodewords / numBlocks);
+
+        const blocks = [];
+        const rsDiv = QrCode.reedSolomonComputeDivisor(blockEccLen);
+        for (let i = 0, k = 0; i < numBlocks; i++) {
+          const dat = data.slice(k, k + shortBlockLen - blockEccLen + (i < numShortBlocks ? 0 : 1));
+          k += dat.length;
+          const ecc = QrCode.reedSolomonComputeRemainder(dat, rsDiv);
+          if (i < numShortBlocks) {
+            dat.push(0);
+          }
+          blocks.push(dat.concat(ecc));
+        }
+
+        const result = [];
+        for (let i = 0; i < blocks[0].length; i++) {
+          blocks.forEach((block, j) => {
+
+            if (i != shortBlockLen - blockEccLen || j >= numShortBlocks) {
+              result.push(block[i]);
+            }
+          });
+        }
+        assert(result.length == rawCodewords);
+        return result;
+      }
+
+      drawCodewords(data) {
+        if (data.length != Math.floor(QrCode.getNumRawDataModules(this.version) / 8)) {
+          throw new RangeError('Invalid argument');
+        }
+        let i = 0;
+
+        for (let right = this.size - 1; right >= 1; right -= 2) {
+
+          if (right == 6) {
+            right = 5;
+          }
+          for (let vert = 0; vert < this.size; vert++) {
+
+            for (let j = 0; j < 2; j++) {
+              const x = right - j;
+              const upward = (right + 1 & 2) == 0;
+              const y = upward ? this.size - 1 - vert : vert;
+              if (!this.isFunction[y][x] && i < data.length * 8) {
+                this.modules[y][x] = getBit(data[i >>> 3], 7 - (i & 7));
+                i++;
+              }
+
+            }
+          }
+        }
+        assert(i == data.length * 8);
+      }
+
+      applyMask(mask) {
+        if (mask < 0 || mask > 7) {
+          throw new RangeError('Mask value out of range');
+        }
+        for (let y = 0; y < this.size; y++) {
+          for (let x = 0; x < this.size; x++) {
+            let invert;
+            switch (mask) {
+              case 0:
+                invert = (x + y) % 2 == 0;
+                break;
+              case 1:
+                invert = y % 2 == 0;
+                break;
+              case 2:
+                invert = x % 3 == 0;
+                break;
+              case 3:
+                invert = (x + y) % 3 == 0;
+                break;
+              case 4:
+                invert = (Math.floor(x / 3) + Math.floor(y / 2)) % 2 == 0;
+                break;
+              case 5:
+                invert = x * y % 2 + x * y % 3 == 0;
+                break;
+              case 6:
+                invert = (x * y % 2 + x * y % 3) % 2 == 0;
+                break;
+              case 7:
+                invert = ((x + y) % 2 + x * y % 3) % 2 == 0;
+                break;
+              default:
+                throw new Error('Unreachable');
+            }
+            if (!this.isFunction[y][x] && invert) {
+              this.modules[y][x] = !this.modules[y][x];
+            }
+          }
+        }
+      }
+
+      getPenaltyScore() {
+        let result = 0;
+
+        for (let y = 0; y < this.size; y++) {
+          let runColor = false;
+          let runX = 0;
+          const runHistory = [0, 0, 0, 0, 0, 0, 0];
+          for (let x = 0; x < this.size; x++) {
+            if (this.modules[y][x] == runColor) {
+              runX++;
+              if (runX == 5) {
+                result += QrCode.PENALTY_N1;
+              } else if (runX > 5) {
+                result++;
+              }
+            } else {
+              this.finderPenaltyAddHistory(runX, runHistory);
+              if (!runColor) {
+                result += this.finderPenaltyCountPatterns(runHistory) * QrCode.PENALTY_N3;
+              }
+              runColor = this.modules[y][x];
+              runX = 1;
+            }
+          }
+          result += this.finderPenaltyTerminateAndCount(runColor, runX, runHistory) * QrCode.PENALTY_N3;
+        }
+
+        for (let x = 0; x < this.size; x++) {
+          let runColor = false;
+          let runY = 0;
+          const runHistory = [0, 0, 0, 0, 0, 0, 0];
+          for (let y = 0; y < this.size; y++) {
+            if (this.modules[y][x] == runColor) {
+              runY++;
+              if (runY == 5) {
+                result += QrCode.PENALTY_N1;
+              } else if (runY > 5) {
+                result++;
+              }
+            } else {
+              this.finderPenaltyAddHistory(runY, runHistory);
+              if (!runColor) {
+                result += this.finderPenaltyCountPatterns(runHistory) * QrCode.PENALTY_N3;
+              }
+              runColor = this.modules[y][x];
+              runY = 1;
+            }
+          }
+          result += this.finderPenaltyTerminateAndCount(runColor, runY, runHistory) * QrCode.PENALTY_N3;
+        }
+
+        for (let y = 0; y < this.size - 1; y++) {
+          for (let x = 0; x < this.size - 1; x++) {
+            const color = this.modules[y][x];
+            if (color == this.modules[y][x + 1] && color == this.modules[y + 1][x] && color == this.modules[y + 1][x + 1]) {
+              result += QrCode.PENALTY_N2;
+            }
+          }
+        }
+
+        let dark = 0;
+        for (const row of this.modules) {
+          dark = row.reduce((sum, color) => sum + (color ? 1 : 0), dark);
+        }
+        const total = this.size * this.size;
+
+        const k = Math.ceil(Math.abs(dark * 20 - total * 10) / total) - 1;
+        assert(0 <= k && k <= 9);
+        result += k * QrCode.PENALTY_N4;
+        assert(0 <= result && result <= 2568888);
+        return result;
+      }
+
+      getAlignmentPatternPositions() {
+        if (this.version == 1) {
+          return [];
+        } else {
+          const numAlign = Math.floor(this.version / 7) + 2;
+          const step = this.version == 32 ? 26 : Math.ceil((this.version * 4 + 4) / (numAlign * 2 - 2)) * 2;
+          const result = [6];
+          for (let pos = this.size - 7; result.length < numAlign; pos -= step) {
+            result.splice(1, 0, pos);
+          }
+          return result;
+        }
+      }
+
+      static getNumRawDataModules(ver) {
+        if (ver < QrCode.MIN_VERSION || ver > QrCode.MAX_VERSION) {
+          throw new RangeError('Version number out of range');
+        }
+        let result = (16 * ver + 128) * ver + 64;
+        if (ver >= 2) {
+          const numAlign = Math.floor(ver / 7) + 2;
+          result -= (25 * numAlign - 10) * numAlign - 55;
+          if (ver >= 7) {
+            result -= 36;
+          }
+        }
+        assert(208 <= result && result <= 29648);
+        return result;
+      }
+
+      static getNumDataCodewords(ver, ecl) {
+        return Math.floor(QrCode.getNumRawDataModules(ver) / 8) - QrCode.ECC_CODEWORDS_PER_BLOCK[ecl.ordinal][ver] * QrCode.NUM_ERROR_CORRECTION_BLOCKS[ecl.ordinal][ver];
+      }
+
+      static reedSolomonComputeDivisor(degree) {
+        if (degree < 1 || degree > 255) {
+          throw new RangeError('Degree out of range');
+        }
+
+        const result = [];
+        for (let i = 0; i < degree - 1; i++) {
+          result.push(0);
+        }
+        result.push(1);
+
+        let root = 1;
+        for (let i = 0; i < degree; i++) {
+
+          for (let j = 0; j < result.length; j++) {
+            result[j] = QrCode.reedSolomonMultiply(result[j], root);
+            if (j + 1 < result.length) {
+              result[j] ^= result[j + 1];
+            }
+          }
+          root = QrCode.reedSolomonMultiply(root, 0x02);
+        }
+        return result;
+      }
+
+      static reedSolomonComputeRemainder(data, divisor) {
+        const result = divisor.map(() => 0);
+        for (const b of data) {
+
+          const factor = b ^ result.shift();
+          result.push(0);
+          divisor.forEach((coef, i) => {
+            result[i] ^= QrCode.reedSolomonMultiply(coef, factor);
+          });
+        }
+        return result;
+      }
+
+      static reedSolomonMultiply(x, y) {
+        if (x >>> 8 != 0 || y >>> 8 != 0) {
+          throw new RangeError('Byte out of range');
+        }
+
+        let z = 0;
+        for (let i = 7; i >= 0; i--) {
+          z = z << 1 ^ (z >>> 7) * 0x11d;
+          z ^= (y >>> i & 1) * x;
+        }
+        assert(z >>> 8 == 0);
+        return z;
+      }
+
+      finderPenaltyCountPatterns(runHistory) {
+        const n = runHistory[1];
+        assert(n <= this.size * 3);
+        const core = n > 0 && runHistory[2] == n && runHistory[3] == n * 3 && runHistory[4] == n && runHistory[5] == n;
+        return (core && runHistory[0] >= n * 4 && runHistory[6] >= n ? 1 : 0) + (core && runHistory[6] >= n * 4 && runHistory[0] >= n ? 1 : 0);
+      }
+
+      finderPenaltyTerminateAndCount(currentRunColor, oriCurrentRunLength, runHistory) {
+        let currentRunLength = oriCurrentRunLength;
+        if (currentRunColor) {
+
+          this.finderPenaltyAddHistory(currentRunLength, runHistory);
+          currentRunLength = 0;
+        }
+        currentRunLength += this.size;
+        this.finderPenaltyAddHistory(currentRunLength, runHistory);
+        return this.finderPenaltyCountPatterns(runHistory);
+      }
+
+      finderPenaltyAddHistory(oriCurrentRunLength, runHistory) {
+        let currentRunLength = oriCurrentRunLength;
+        if (runHistory[0] == 0) {
+          currentRunLength += this.size;
+        }
+        runHistory.pop();
+        runHistory.unshift(currentRunLength);
+      }
+
+      static MIN_VERSION = 1;
+
+      static MAX_VERSION = 40;
+
+      static PENALTY_N1 = 3;
+      static PENALTY_N2 = 3;
+      static PENALTY_N3 = 40;
+      static PENALTY_N4 = 10;
+      static ECC_CODEWORDS_PER_BLOCK = [
+
+      [-1, 7, 10, 15, 20, 26, 18, 20, 24, 30, 18, 20, 24, 26, 30, 22, 24, 28, 30, 28, 28, 28, 28, 30, 30, 26, 28, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30],
+
+      [-1, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24, 24, 28, 28, 26, 26, 26, 26, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28],
+
+      [-1, 13, 22, 18, 26, 18, 24, 18, 22, 20, 24, 28, 26, 24, 20, 30, 24, 28, 28, 26, 30, 28, 30, 30, 30, 30, 28, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30],
+
+      [-1, 17, 28, 22, 16, 22, 28, 26, 26, 24, 28, 24, 28, 22, 24, 24, 30, 28, 28, 26, 28, 30, 24, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30, 30]
+      ];
+      static NUM_ERROR_CORRECTION_BLOCKS = [
+
+      [-1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 4, 4, 4, 4, 4, 6, 6, 6, 6, 7, 8, 8, 9, 9, 10, 12, 12, 12, 13, 14, 15, 16, 17, 18, 19, 19, 20, 21, 22, 24, 25],
+
+      [-1, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5, 5, 8, 9, 9, 10, 10, 11, 13, 14, 16, 17, 17, 18, 20, 21, 23, 25, 26, 28, 29, 31, 33, 35, 37, 38, 40, 43, 45, 47, 49],
+
+      [-1, 1, 1, 2, 2, 4, 4, 6, 6, 8, 8, 8, 10, 12, 16, 12, 17, 16, 18, 21, 20, 23, 23, 25, 27, 29, 34, 34, 35, 38, 40, 43, 45, 48, 51, 53, 56, 59, 62, 65, 68],
+
+      [-1, 1, 1, 2, 4, 4, 4, 5, 6, 8, 8, 11, 11, 16, 16, 18, 16, 19, 21, 25, 25, 25, 34, 30, 32, 35, 37, 40, 42, 45, 48, 51, 54, 57, 60, 63, 66, 70, 74, 77, 81]
+      ];
+    }
+
+    // A single non-reversible fingerprint of the encoded text, exposed on the
+    // svg so callers can tell one matrix from another without printing the URL.
+    function qrUrlHash(text) {
+      let hash = 0x811c9dc5
+      for (let i = 0; i < text.length; i++) {
+        hash ^= text.charCodeAt(i)
+        hash = Math.imul(hash, 0x01000193) >>> 0
+      }
+      return ('0000000' + hash.toString(16)).slice(-8)
+    }
+
+    // Paint the URL as an inline SVG QR code (dark modules on white, 4-module
+    // quiet zone included in the viewBox). Returns null when the URL does not
+    // fit a QR code, so the pane can fall back to a plain link instead of
+    // breaking. The matrix is generated locally, in this process only.
+    function qrSvg(text, label) {
+      let qr
+      try { qr = QrCode.encodeText(String(text), Ecc.MEDIUM) } catch { return null }
+      const size = qr.size
+      const total = size + QR_QUIET_ZONE * 2
+      const runs = []
+      for (let y = 0; y < size; y++) {
+        let x = 0
+        while (x < size) {
+          if (!qr.getModule(x, y)) { x += 1; continue }
+          let run = 1
+          while (x + run < size && qr.getModule(x + run, y)) run += 1
+          runs.push('M' + (x + QR_QUIET_ZONE) + ' ' + (y + QR_QUIET_ZONE) + 'h' + run + 'v1h-' + run + 'z')
+          x += run
+        }
+      }
+      if (runs.length === 0) return null
+      return h('svg', {
+        key: 'qr', className: 'dsh-dr-qr dsh-dr-loginqr', xmlns: 'http://www.w3.org/2000/svg',
+        viewBox: '0 0 ' + total + ' ' + total, width: 176, height: 176,
+        role: 'img', 'aria-label': label, focusable: 'false',
+        'data-tmeet-qr': '1', 'data-qr-url-hash': qrUrlHash(text), 'data-qr-modules': String(size),
+      }, [
+        h('rect', { key: 'bg', x: 0, y: 0, width: total, height: total, fill: '#ffffff' }),
+        h('path', { key: 'mods', d: runs.join(''), fill: '#000000' }),
+      ])
+    }
+
     const CATEGORY_ORDER = ['work', 'study', 'research']
     const CATEGORY_LOCALE = { work: 'categoryWork', study: 'categoryStudy', research: 'categoryResearch' }
     const KIND_ORDER = [['done', 'kindDone'], ['doing', 'kindDoing'], ['note', 'kindNote']]
@@ -716,8 +1553,8 @@ window.__ModuleLoader__.load({
     // The backend runs `tmeet auth login --no-browser` itself and exposes the
     // attempt over /tmeet-login. Only four plain fields cross the wire; every
     // human sentence is chosen here by `code`, so a raw server error string is
-    // never put on screen, and the one-time authorization URL never leaves the
-    // href of its own link.
+    // never put on screen. The one-time authorization URL is only ever placed
+    // in the QR matrix or a fallback link's href — never in visible text.
     const TMEET_LOGIN_STATES = ['idle', 'pending', 'done', 'failed', 'timeout', 'cancelled']
     const TMEET_LOGIN_POLL_MS = 1000
     function normalizeTmeetLogin(info) {
@@ -1992,6 +2829,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
 .dsh-dr-loginbtn:disabled { opacity: .45; cursor: default; }
 .dsh-dr-login .dsh-dr-linkbtn { min-height: 32px; padding-left: 6px; padding-right: 6px; }
 .dsh-dr-loginhint { margin: 0; font-size: 11.5px; line-height: 1.6; color: var(--drj-second); }
+.dsh-dr-qr { display: block; width: 176px; height: 176px; max-width: 100%; margin: 2px 0 0; border-radius: 10px; background: #ffffff; box-shadow: 0 0 0 1px var(--drj-hairline); shape-rendering: crispEdges; image-rendering: pixelated; flex: none; }
 .dsh-dr-schedactions { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 8px; }
 @media (min-width: 760px) { .dsh-dr-settings .dsh-dr-tabs { font-size: 13.5px; } }
 `
@@ -2071,10 +2909,10 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
       // Clearing credentials is its own request: never shares the start/cancel
       // busy slot, and remembers the auth url it could not open inline.
       const [tmeetLogoutBusy, setTmeetLogoutBusy] = useState(false)
-      // One automatic sidebar open per pending attempt: `tmeetLoginAttempt`
-      // survives polls, url refreshes and pane switches, and is reset only
-      // when the attempt leaves `pending`.
-      const [tmeetLoginAttempt] = useState(() => ({ attempted: false, live: false, seq: 0 }))
+      // Sign-in is QR-first: nothing opens a browser on its own. The counter
+      // only guards a late promise from an earlier explicit "open in browser"
+      // press so its answer cannot repaint the notice of a newer press.
+      const [tmeetOpen] = useState(() => ({ seq: 0, url: null }))
       const [tmeetLoginOpenFailed, setTmeetLoginOpenFailed] = useState(false)
       const [view, setView] = useState('read')
       const [pane, setPane] = useState('entries')
@@ -2359,14 +3197,20 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         }
       }, [tmeetLoginState, tmeetEnabled, tmeetPaneVisible, t])
 
-      // Hand the normalized https url to the host's sidebar browser. The
-      // helper may answer synchronously or return a promise: a throw and a
-      // rejection both mean "show the manual fallback", and neither may
-      // escape as an unhandled rejection or interrupt the poll.
-      const attemptOpenTmeetAuth = (url) => {
-        const seq = tmeetLoginAttempt.seq
+      // The secondary path: hand the https authorization url to the host's
+      // sidebar browser, only when the user asks for it. The helper may answer
+      // synchronously or return a promise: a throw and a rejection both mean
+      // "show the manual link fallback", and neither may escape as an
+      // unhandled rejection or interrupt the poll.
+      const openTmeetAuth = () => {
+        const url = tmeetLoginUrl
+        if (url === null) return
+        const seq = tmeetOpen.seq + 1
+        tmeetOpen.seq = seq
+        tmeetOpen.url = url
+        setTmeetLoginOpenFailed(false)
         const settle = (opened) => {
-          if (tmeetLoginAttempt.seq !== seq || tmeetLoginAttempt.live !== true) return
+          if (tmeetOpen.seq !== seq || tmeetOpen.url !== url) return
           setTmeetLoginOpenFailed(opened !== true)
         }
         let outcome = false
@@ -2384,33 +3228,14 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         settle(outcome === true)
       }
 
-      // One automatic inline open per pending attempt, in DSH's right-hand
-      // browser tab. `tmeetLoginAttempt` remembers that this attempt already
-      // tried, so polls, url refreshes, re-renders and leaving/re-entering
-      // the pane never open a second tab; leaving `pending` resets it for
-      // the next attempt. A missing/failing helper only flips the fallback
-      // on — never the system browser, never the poll.
+      // A new attempt, or a refreshed authorization URL, starts the pending
+      // block clean: any fallback notice of a previous press is dropped and a
+      // late answer from that press can no longer repaint the block.
       useEffect(() => {
-        tmeetLoginAttempt.live = tmeetLoginState === 'pending'
-        if (tmeetLoginState !== 'pending') {
-          tmeetLoginAttempt.attempted = false
-          tmeetLoginAttempt.seq += 1
-          setTmeetLoginOpenFailed(false)
-          return
-        }
-        if (!tmeetEnabled || !tmeetPaneVisible) return
-        if (tmeetLoginUrl === null || tmeetLoginAttempt.attempted) return
-        tmeetLoginAttempt.attempted = true
-        attemptOpenTmeetAuth(tmeetLoginUrl)
-      }, [tmeetLoginState, tmeetLoginUrl, tmeetEnabled, tmeetPaneVisible, openAuthPage, tmeetLoginAttempt])
-
-      // The explicit "open it in the right-side browser" control. Same helper
-      // as the automatic path, so a helper that is missing or refuses shows
-      // the manual fallback instead of silently doing nothing.
-      const openTmeetAuth = () => {
-        if (tmeetLoginUrl === null) return
-        attemptOpenTmeetAuth(tmeetLoginUrl)
-      }
+        tmeetOpen.seq += 1
+        tmeetOpen.url = null
+        setTmeetLoginOpenFailed(false)
+      }, [tmeetLoginState, tmeetLoginUrl, tmeetOpen])
 
       const today = dateKey(Date.now())
       const yesterday = dateKey(Date.now() - 86400000)
@@ -3471,8 +4296,21 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
 
         if (state === 'pending') {
           if (url !== null) {
-            children.push(h('p', { key: 'msg', className: 'dsh-dr-loginstatus' }, tmeetLoginOpenFailed ? t('tmeetLoginOpenFailed') : t('tmeetLoginPending')))
+            // QR-first: the https authorization url becomes a local SVG matrix,
+            // redrawn whenever the host hands a refreshed url.
+            const qr = qrSvg(url, t('tmeetLoginQrLabel'))
+            if (qr !== null) {
+              children.push(qr)
+              children.push(h('p', { key: 'msg', className: 'dsh-dr-loginstatus' }, t('tmeetLoginPending')))
+              children.push(h('p', { key: 'qrnote', className: 'dsh-dr-loginhint' }, t('tmeetLoginQrNote')))
+            } else {
+              // Too much data for a QR code: say so and keep the plain link below.
+              children.push(h('p', { key: 'msg', className: 'dsh-dr-loginstatus' }, t('tmeetLoginQrFailed')))
+            }
             if (tmeetLoginOpenFailed) {
+              children.push(h('p', { key: 'openfail', className: 'dsh-dr-loginerror' }, t('tmeetLoginOpenFailed')))
+            }
+            if (tmeetLoginOpenFailed || qr === null) {
               // The safe manual fallback: the https link only the user can click.
               children.push(h('a', { key: 'url', className: 'dsh-dr-loginlink', href: url, target: '_blank', rel: 'noopener noreferrer' }, t('tmeetLoginOpenLink')))
             }

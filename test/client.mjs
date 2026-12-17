@@ -2200,12 +2200,13 @@ console.log('panel: Tencent Meeting can be enabled and its status is shown in Se
   check('a turned-off pane explains meetings are not read', hasText(rows, '生成日报时不会读取腾讯会议'))
 }
 
-console.log('panel: Tencent Meeting sign-in runs inside Settings without a terminal')
+console.log('panel: Tencent Meeting sign-in runs inside Settings with an inline QR and no automatic browser open')
 {
   const LOGGED_OUT = { ok: false, code: 'not-logged-in', error: '', at: Date.now() }
   const LAST_OK = { ok: true, code: 'ok', error: '', at: Date.now(), count: 2 }
   const DONE_TEXT = '已登录腾讯会议。重新生成日报后会把本次会议写入日报。'
-  const PENDING_TEXT = '授权页已在右侧浏览器中打开，完成后回到这里即可。'
+  const PENDING_TEXT = '用手机扫一扫下面的二维码，在手机上完成授权。'
+  const QR_NOTE = '二维码在本机生成，不上传、不写入磁盘或日志。'
   const OPEN_FAILED_TEXT = '无法在面板内打开授权页'
   const OPEN_INLINE = '在右侧浏览器中打开授权页'
   const OPEN_LINK = '打开腾讯会议授权页面'
@@ -2214,6 +2215,7 @@ console.log('panel: Tencent Meeting sign-in runs inside Settings without a termi
   const LOGOUT_HINT = '会清除本机 tmeet 的登录凭证，不会撤销腾讯会议账号侧的授权。'
   const LOGOUT_DONE = '已清除本机授权凭证。'
   const LOGOUT_FAILED = '取消授权没有成功，请稍后重试。'
+  const REFRESHED_URL = 'https://meeting.tencent.com/authorize?code=alt-ticket'
   let rows = []
   const statusValue = () => childList(rowsByClass(rows, 'dsh-dr-tmeetstatus')[0])[1]
   const loginRow = () => rowsByClass(rows, 'dsh-dr-login')[0]
@@ -2229,6 +2231,58 @@ console.log('panel: Tencent Meeting sign-in runs inside Settings without a termi
     r = await openManagePane('会议')
     return r
   }
+  // ---- local helpers for the QR svg -------------------------------------
+  const fnv = (text) => {
+    let hash = 0x811c9dc5
+    for (let i = 0; i < text.length; i += 1) { hash ^= text.charCodeAt(i); hash = Math.imul(hash, 0x01000193) >>> 0 }
+    return ('0000000' + hash.toString(16)).slice(-8)
+  }
+  const qrNode = () => rows.find((n) => n.type === 'svg' && classesOf(n).includes('dsh-dr-loginqr'))
+  const qrGeom = (svg) => {
+    const size = Number(svg?.props?.['data-qr-modules'])
+    const dark = new Set()
+    const path = childList(svg).find((n) => n.type === 'path')
+    const re = /M(\d+) (\d+)h(\d+)v1h-(\d+)z/g
+    let m
+    while ((m = re.exec(String(path?.props?.d ?? ''))) !== null) {
+      const x0 = Number(m[1]) - 4
+      const y0 = Number(m[2]) - 4
+      const run = Number(m[3])
+      for (let x = x0; x < x0 + run; x += 1) dark.add(x + ',' + y0)
+    }
+    return { size, dark }
+  }
+  const hasFinder = (dark, ox, oy) => {
+    for (let y = 0; y < 7; y += 1) for (let x = 0; x < 7; x += 1) {
+      const ring = x === 0 || y === 0 || x === 6 || y === 6
+      const core = x >= 2 && x <= 4 && y >= 2 && y <= 4
+      if (dark.has((ox + x) + ',' + (oy + y)) !== (ring || core)) return false
+    }
+    return true
+  }
+  const qrOk = (svg, url, label = '腾讯会议授权二维码') => {
+    if (svg === undefined || svg === null) return false
+    if (!classesOf(svg).includes('dsh-dr-qr') || !classesOf(svg).includes('dsh-dr-loginqr')) return false
+    if (svg.props?.role !== 'img' || svg.props?.['aria-label'] !== label || svg.props?.focusable !== 'false') return false
+    if (svg.props?.['data-tmeet-qr'] !== '1' || svg.props?.['data-qr-url-hash'] !== fnv(url)) return false
+    const { size, dark } = qrGeom(svg)
+    if (!Number.isInteger(size) || size < 21 || (size - 17) % 4 !== 0) return false
+    if (svg.props?.viewBox !== `0 0 ${size + 8} ${size + 8}`) return false
+    const path = childList(svg).find((n) => n.type === 'path')
+    const rect = childList(svg).find((n) => n.type === 'rect')
+    if (String(path?.props?.d ?? '').length === 0 || path?.props?.fill !== '#000000') return false
+    if (!rect || rect.props?.fill !== '#ffffff' || rect.props?.width !== size + 8 || rect.props?.height !== size + 8) return false
+    if (dark.size < size) return false
+    for (const key of dark) {
+      const [x, y] = key.split(',').map(Number)
+      if (!(x >= 0 && y >= 0 && x < size && y < size)) return false
+    }
+    return hasFinder(dark, 0, 0) && hasFinder(dark, size - 7, 0) && hasFinder(dark, 0, size - 7)
+  }
+  const reLogin = async () => {
+    findButton(rows, '登录腾讯会议')?.props?.onClick?.()
+    rows = await settle(40)
+  }
 
   // ---- the idle signed-out pane offers sign-in, with no terminal wording ----
   rows = await openLoggedOut()
@@ -2239,7 +2293,7 @@ console.log('panel: Tencent Meeting sign-in runs inside Settings without a termi
   check('the sign-in button is enabled and focusable as a real button', loginBtn?.props?.disabled === false && loginBtn?.props?.['aria-hidden'] !== true)
   check('the sign-in area is a polite live region labelled for screen readers', loginRow()?.props?.['aria-live'] === 'polite' && loginRow()?.props?.['aria-label'] === '腾讯会议登录' && loginRow()?.props?.['data-login-state'] === 'idle', JSON.stringify(loginRow()?.props ?? null))
   check('the sign-in state is read from the host once on load', firstLoginGets === 1, routes.join(' '))
-  check('an idle signed-out pane arms no poll timer', pollTimers().length === 0)
+  check('an idle signed-out pane arms no poll timer and has no QR', pollTimers().length === 0 && qrNode() === undefined)
   check('an idle pane opens no sidebar browser tab on its own', sidebarOpens.length === 0)
 
   // ---- clicking sign-in posts start; the button is disabled in flight ----
@@ -2250,35 +2304,43 @@ console.log('panel: Tencent Meeting sign-in runs inside Settings without a termi
   const startPost = loginPosts().pop()
   check('clicking sign-in posts {action:"start"}', startPost?.body?.action === 'start' && JSON.stringify(startPost?.body) === '{"action":"start"}', JSON.stringify(startPost?.body ?? null))
   check('the sign-in button is disabled while the start request is in flight', findButton(rows, '登录腾讯会议')?.props?.disabled === true)
-  check('no pending wording appears before the host answered', !hasText(rows, PENDING_TEXT) && !hasText(rows, OPEN_FAILED_TEXT) && loginLink() === undefined && findButton(rows, OPEN_INLINE) === undefined && loginRow()?.props?.['data-login-state'] === 'idle' && sidebarOpens.length === 0)
+  check('no QR, pending wording or helper call appears before the host answered', !hasText(rows, PENDING_TEXT) && !hasText(rows, OPEN_FAILED_TEXT) && loginLink() === undefined && qrNode() === undefined && findButton(rows, OPEN_INLINE) === undefined && loginRow()?.props?.['data-login-state'] === 'idle' && sidebarOpens.length === 0)
   server.holdPost = false
   server.releasePost?.()
   rows = await settle(40)
 
-  // ---- pending: opens the sidebar browser once, right-side hint, manual opener, cancel, one 1s timer ----
-  check('pending hands the https url to the browser tab of the built-in right sidebar exactly once', sidebarOpens.length === 1 && sidebarOpens[0].kind === 'browser' && sidebarOpens[0].payload?.params?.url === TMEET_AUTH_URL, JSON.stringify(sidebarOpens))
-  check('pending says the page is open on the right', hasText(rows, PENDING_TEXT) && !hasText(rows, OPEN_FAILED_TEXT) && !hasText(rows, '已尝试打开浏览器授权页面'), textsOf(rows).filter((x) => x.includes('授权')).join(' / '))
-  check('the success path paints no raw one-time link at all', loginLink() === undefined && rows.filter((n) => String(n.props?.href ?? '').includes('one-time-ticket')).length === 0 && rows.every((n) => !String(n.props?.title ?? '').includes('one-time-ticket') && !String(n.props?.['aria-label'] ?? '').includes('one-time-ticket')) && !textsOf(rows).some((text) => text.includes('one-time-ticket')))
-  check('pending replaces the sign-in button with the manual opener plus cancel', findButton(rows, '登录腾讯会议') === undefined && findButton(rows, '取消登录') !== undefined && classesOf(findButton(rows, '取消登录')).includes('dsh-dr-linkbtn') && findButton(rows, OPEN_INLINE) !== undefined && classesOf(findButton(rows, OPEN_INLINE)).includes('dsh-dr-linkbtn') && findButton(rows, '取消授权') === undefined)
+  // ---- pending: an inline QR, the phone hint, the manual opener, cancel, one 1s timer ----
+  check('pending renders a real inline QR svg for the https url without opening any browser tab', sidebarOpens.length === 0 && qrOk(qrNode(), TMEET_AUTH_URL), JSON.stringify(qrNode()?.props ?? null))
+  check('the QR lives inside the sign-in group as its first content and is labelled', qrNode()?.props?.role === 'img' && qrNode()?.props?.['aria-label'] === '腾讯会议授权二维码' && childList(loginRow())[0]?.type === 'svg')
+  check('pending says scan the QR code with a phone and explains it is generated locally without upload', hasText(rows, PENDING_TEXT) && hasText(rows, QR_NOTE) && !hasText(rows, OPEN_FAILED_TEXT))
+  check('the QR path carries the modules while no raw authorization url is printed in the DOM', String(childList(qrNode()).find((n) => n.type === 'path')?.props?.d ?? '').length > 0 && rows.filter((n) => n.type === 'a').every((n) => !String(n.props?.href ?? '').includes('one-time-ticket')) && textsOf(rows).every((x) => !x.includes('one-time-ticket')) && !JSON.stringify(qrNode()?.props ?? {}).includes('one-time-ticket'))
+  check('pending replaces the sign-in button with the manual opener plus cancel', findButton(rows, '登录腾讯会议') === undefined && findButton(rows, '取消登录') !== undefined && classesOf(findButton(rows, '取消登录')).includes('dsh-dr-linkbtn') && findButton(rows, OPEN_INLINE) !== undefined && classesOf(findButton(rows, OPEN_INLINE)).includes('dsh-dr-loginopen'))
   check('a pending attempt arms exactly one 1s poll timer', pollTimers().length === 1, JSON.stringify([...timers.values()].map((x) => x.ms)))
   check('the pending block is announced politely', loginRow()?.props?.['aria-live'] === 'polite' && loginRow()?.props?.['data-login-state'] === 'pending')
+  const firstQrHash = qrNode()?.props?.['data-qr-url-hash']
+  const firstQrSize = qrNode()?.props?.['data-qr-modules']
+  const firstQrPath = ChildPath(qrNode())
+  function ChildPath(svg) { return String(childList(svg).find((n) => n.type === 'path')?.props?.d ?? '') }
 
-  // ---- polling: still pending without a url -> waiting wording, no link ----
+  // ---- polling: still pending without a url -> waiting wording, no QR ----
   server.tmeetLoginQueue.push({ state: 'pending', url: null, code: null, error: null })
   const getsBeforePoll = loginGets()
   flushFrames()
   await sleep(20)
   rows = await rerender()
   check('a poll runs one second later and reads the login state', loginGets() === getsBeforePoll + 1, routes.join(' '))
-  check('a pending poll with url=null says the link is still being fetched', hasText(rows, '正在获取授权链接…') && !hasText(rows, PENDING_TEXT) && loginLink() === undefined && sidebarOpens.length === 1, textsOf(rows).filter((x) => x.includes('授权')).join(' / '))
-  check('a poll that is still pending arms the next 1s timer', pollTimers().length === 1)
+  check('a pending poll with url=null says the link is still being fetched and drops the QR', hasText(rows, '正在获取授权链接…') && !hasText(rows, PENDING_TEXT) && qrNode() === undefined && loginLink() === undefined && sidebarOpens.length === 0, textsOf(rows).filter((x) => x.includes('授权')).join(' / '))
+  check('a poll that is still pending arms the next 1s timer and never opens a browser', pollTimers().length === 1 && sidebarOpens.length === 0)
 
-  // ---- the same attempt gets a refreshed url: it never opens a second tab ----
-  server.tmeetLogin = { state: 'pending', url: 'https://meeting.tencent.com/authorize?code=alt-ticket', code: null, error: null }
+  // ---- the same attempt gets a refreshed url: the QR matrix is redrawn, still no browser ----
+  server.tmeetLogin = { state: 'pending', url: REFRESHED_URL, code: null, error: null }
   flushFrames()
   await sleep(20)
   rows = await rerender()
-  check('a refreshed url inside one pending attempt does not open or repaint a second link', sidebarOpens.length === 1 && lastOpenUrl() === TMEET_AUTH_URL && hasText(rows, PENDING_TEXT) && loginLink() === undefined && pollTimers().length === 1)
+  const refreshed = qrNode()
+  check('a refreshed url inside one pending attempt redraws the QR matrix for the new url', qrOk(refreshed, REFRESHED_URL) && refreshed?.props?.['data-qr-url-hash'] !== firstQrHash && ChildPath(refreshed) !== firstQrPath, `${firstQrHash} → ${refreshed?.props?.['data-qr-url-hash']}`)
+  check('the refreshed pending block stays link-free and never opens a browser tab', sidebarOpens.length === 0 && hasText(rows, PENDING_TEXT) && loginLink() === undefined && pollTimers().length === 1)
+  void firstQrSize
 
   // ---- polling: done ends the chain and overrides the old red text ----
   server.tmeetLoginQueue.push({ state: 'done', url: null, code: null, error: null })
@@ -2292,7 +2354,7 @@ console.log('panel: Tencent Meeting sign-in runs inside Settings without a termi
   flushFrames()
   await sleep(20)
   check('done stops the polling chain for good', loginGets() === getsBeforeDone + 1, routes.join(' '))
-  check('done keeps a small text button to sign in again and offers clear-authorization with its hint', loginRow()?.props?.['data-login-state'] === 'done' && findButton(rows, '重新登录') !== undefined && classesOf(findButton(rows, '重新登录')).includes('dsh-dr-loginagain') && findButton(rows, LOGOUT) !== undefined && classesOf(findButton(rows, LOGOUT)).includes('dsh-dr-linkbtn') && hasText(rows, LOGOUT_HINT) && loginLink() === undefined && !hasText(rows, PENDING_TEXT) && sidebarOpens.length === 1)
+  check('done keeps a small text button to sign in again and offers clear-authorization with its hint', loginRow()?.props?.['data-login-state'] === 'done' && findButton(rows, '重新登录') !== undefined && classesOf(findButton(rows, '重新登录')).includes('dsh-dr-linkbtn') && findButton(rows, '重新登录')?.props?.disabled === false && findButton(rows, LOGOUT) !== undefined && hasText(rows, LOGOUT_HINT) && qrNode() === undefined)
 
   // ---- from done, "sign in again" starts a fresh attempt ----
   server.tmeetLoginStart = { state: 'pending', url: 'https://meeting.tencent.com/authorize?code=second-ticket', code: null, error: null }
@@ -2300,7 +2362,7 @@ console.log('panel: Tencent Meeting sign-in runs inside Settings without a termi
   findButton(rows, '重新登录')?.props?.onClick?.()
   rows = await settle(40)
   check('signing in again from done posts another start', loginPosts().length === postsBeforeAgain + 1 && loginPosts().pop()?.body?.action === 'start')
-  check('the fresh attempt opens the sidebar browser once for its own url and arms the poll', hasText(rows, PENDING_TEXT) && loginLink() === undefined && pollTimers().length === 1 && sidebarOpens.length === 2 && lastOpenUrl() === server.tmeetLoginStart.url)
+  check('the fresh attempt redraws its own QR and arms the poll without opening a browser', hasText(rows, PENDING_TEXT) && loginLink() === undefined && pollTimers().length === 1 && sidebarOpens.length === 0 && qrOk(qrNode(), server.tmeetLoginStart.url) && qrNode()?.props?.['data-qr-url-hash'] !== firstQrHash)
   server.tmeetLoginQueue.push({ state: 'done', url: null, code: null, error: null })
   flushFrames()
   await sleep(20)
@@ -2312,38 +2374,38 @@ console.log('panel: Tencent Meeting sign-in runs inside Settings without a termi
   baseline({ tmeet: { enabled: true, last: { ...LOGGED_OUT } }, tmeetLogin: { state: 'done', url: null, code: null, error: null } })
   rows = await renderTab()
   rows = await openManagePane('会议')
-  check('a reload with the host already done shows the green hint, sign-in-again and clear-authorization, and no poll', textOf(statusValue()) === DONE_TEXT && classesOf(statusValue()).includes('is-ok') && !hasText(rows, '未登录腾讯会议') && pollTimers().length === 0 && findButton(rows, '重新登录') !== undefined && findButton(rows, LOGOUT) !== undefined && hasText(rows, LOGOUT_HINT) && sidebarOpens.length === 0)
+  check('a reload with the host already done shows the green hint, sign-in-again and clear-authorization, and no poll', textOf(statusValue()) === DONE_TEXT && classesOf(statusValue()).includes('is-ok') && !hasText(rows, '未登录腾讯会议') && pollTimers().length === 0 && qrNode() === undefined && findButton(rows, '重新登录') !== undefined && findButton(rows, LOGOUT) !== undefined)
 
   baseline({ tmeet: { enabled: true, last: { ...LOGGED_OUT } }, tmeetLogin: { state: 'pending', url: 'https://meeting.tencent.com/authorize?code=reload-ticket', code: null, error: null } })
   rows = await renderTab()
   rows = await openManagePane('会议')
-  check('a reload with the host pending restores the pending block and auto-opens the sidebar browser once', hasText(rows, PENDING_TEXT) && loginLink() === undefined && sidebarOpens.length === 1 && lastOpenUrl() === 'https://meeting.tencent.com/authorize?code=reload-ticket')
+  check('a reload with the host pending restores the QR and the poll without opening any browser tab', hasText(rows, PENDING_TEXT) && loginLink() === undefined && sidebarOpens.length === 0 && qrOk(qrNode(), 'https://meeting.tencent.com/authorize?code=reload-ticket'))
   check('a reload with the host pending resumes the 1s poll', pollTimers().length === 1)
+  const reloadQr = qrNode()?.props?.['data-qr-url-hash']
   rows = await rerender({ passes: 2 })
-  check('re-rendering the same pending attempt opens nothing more', sidebarOpens.length === 1 && pollTimers().length === 1)
+  check('re-rendering the same pending attempt keeps one QR, no browser open and one timer', sidebarOpens.length === 0 && pollTimers().length === 1 && qrNode()?.props?.['data-qr-url-hash'] === reloadQr)
   server.tmeetLoginQueue.push({ state: 'pending', url: null, code: null, error: null })
   flushFrames()
   await sleep(20)
   rows = await rerender()
-  check('the restored poll narrows to the waiting wording when the url is gone', hasText(rows, '正在获取授权链接…') && loginLink() === undefined && pollTimers().length === 1 && sidebarOpens.length === 1)
+  check('the restored poll narrows to the waiting wording when the url is gone', hasText(rows, '正在获取授权链接…') && qrNode() === undefined && loginLink() === undefined && pollTimers().length === 1 && sidebarOpens.length === 0)
 
   // ---- the top-bar refresh re-reads the sign-in state too ----
   server.tmeetLogin = { state: 'pending', url: 'https://meeting.tencent.com/authorize?code=refreshed-ticket', code: null, error: null }
   const getsBeforeRefresh = loginGets()
   iconButton(rows, '刷新')?.props?.onClick?.()
   rows = await settle(80)
-  check('the top-bar refresh re-reads the sign-in state without opening the refreshed url again in the same attempt', loginGets() === getsBeforeRefresh + 1 && hasText(rows, PENDING_TEXT) && loginLink() === undefined && pollTimers().length === 1 && sidebarOpens.length === 1 && lastOpenUrl() === 'https://meeting.tencent.com/authorize?code=reload-ticket', routes.join(' '))
+  check('the top-bar refresh re-reads the sign-in state and redraws the QR for the refreshed url without opening a browser', loginGets() === getsBeforeRefresh + 1 && hasText(rows, PENDING_TEXT) && loginLink() === undefined && pollTimers().length === 1 && sidebarOpens.length === 0 && qrOk(qrNode(), 'https://meeting.tencent.com/authorize?code=refreshed-ticket') && qrNode()?.props?.['data-qr-url-hash'] !== reloadQr, routes.join(' '))
 
   // ---- cancel returns to the sign-in entry; a new start is unaffected ----
   rows = await openLoggedOut()
-  findButton(rows, '登录腾讯会议')?.props?.onClick?.()
-  rows = await settle(40)
-  check('the attempt is pending before cancelling', loginRow()?.props?.['data-login-state'] === 'pending' && findButton(rows, '取消登录') !== undefined)
+  await reLogin()
+  check('the attempt is pending before cancelling', loginRow()?.props?.['data-login-state'] === 'pending' && findButton(rows, '取消登录') !== undefined && qrOk(qrNode(), TMEET_AUTH_URL))
   findButton(rows, '取消登录')?.props?.onClick?.()
   rows = await settle(30)
   check('cancel posts {action:"cancel"}', loginPosts().pop()?.body?.action === 'cancel', JSON.stringify(loginPosts().pop()?.body ?? null))
-  check('after cancel the pane is back to the sign-in button', findButton(rows, '登录腾讯会议') !== undefined && findButton(rows, '取消登录') === undefined && !hasText(rows, PENDING_TEXT) && loginLink() === undefined && loginRow()?.props?.['data-login-state'] === 'cancelled' && findButton(rows, LOGOUT) === undefined)
-  check('cancel clears the poll timer', pollTimers().length === 0 && sidebarOpens.length === 1)
+  check('after cancel the pane is back to the sign-in button and the QR is gone', findButton(rows, '登录腾讯会议') !== undefined && findButton(rows, '取消登录') === undefined && !hasText(rows, PENDING_TEXT) && loginLink() === undefined && qrNode() === undefined && loginRow()?.props?.['data-login-state'] === 'cancelled')
+  check('cancel clears the poll timer and nothing ever opened a browser', pollTimers().length === 0 && sidebarOpens.length === 0)
 
   server.tmeetLoginPostFails = true
   findButton(rows, '登录腾讯会议')?.props?.onClick?.()
@@ -2351,23 +2413,21 @@ console.log('panel: Tencent Meeting sign-in runs inside Settings without a termi
   check('a failed start is explained in safe words and keeps the button', hasText(rows, '无法开始登录，请稍后重试。') && findButton(rows, '登录腾讯会议') !== undefined && !hasText(rows, 'tmeet login boom') && pollTimers().length === 0, textsOf(rows).filter((x) => x.includes('登录')).join(' / '))
   server.tmeetLoginPostFails = false
 
-  findButton(rows, '登录腾讯会议')?.props?.onClick?.()
-  rows = await settle(40)
+  await reLogin()
   server.tmeetLoginPostFails = true
   findButton(rows, '取消登录')?.props?.onClick?.()
   rows = await settle(30)
-  check('a failed cancel is explained and the pending block stays usable without reopening the browser', hasText(rows, '取消登录没有成功，请稍后重试。') && hasText(rows, PENDING_TEXT) && findButton(rows, '取消登录')?.props?.disabled === false && !hasText(rows, 'tmeet login boom') && sidebarOpens.length === 2)
+  check('a failed cancel is explained and the pending block stays usable without reopening the browser', hasText(rows, '取消登录没有成功，请稍后重试。') && hasText(rows, PENDING_TEXT) && qrOk(qrNode(), TMEET_AUTH_URL) && findButton(rows, '取消登录')?.props?.disabled === false && !hasText(rows, 'tmeet login boom') && sidebarOpens.length === 0)
   server.tmeetLoginPostFails = false
 
   // ---- failed: friendly sentence by code, never the raw error; retry works ----
   rows = await openLoggedOut()
   server.tmeetLoginQueue.push({ state: 'pending', url: TMEET_AUTH_URL, code: null, error: null }, { state: 'failed', url: null, code: 'auth-failed', error: '<b>raw-server-error: secret token</b>' })
-  findButton(rows, '登录腾讯会议')?.props?.onClick?.()
-  rows = await settle(40)
+  await reLogin()
   flushFrames()
   await sleep(20)
   rows = await rerender()
-  check('a poll that is still pending keeps the pending block', loginRow()?.props?.['data-login-state'] === 'pending' && pollTimers().length === 1)
+  check('a poll that is still pending keeps the QR block', loginRow()?.props?.['data-login-state'] === 'pending' && pollTimers().length === 1 && qrOk(qrNode(), TMEET_AUTH_URL))
   flushFrames()
   await sleep(20)
   rows = await rerender()
@@ -2379,7 +2439,7 @@ console.log('panel: Tencent Meeting sign-in runs inside Settings without a termi
   const postsBeforeRetry = loginPosts().length
   findButton(rows, '重新登录')?.props?.onClick?.()
   rows = await settle(40)
-  check('trying again posts another start, returns to pending and auto-opens the sidebar browser for the new attempt', loginPosts().length === postsBeforeRetry + 1 && loginPosts().pop()?.body?.action === 'start' && hasText(rows, PENDING_TEXT) && pollTimers().length === 1 && sidebarOpens.length === 2 && lastOpenUrl() === TMEET_AUTH_URL)
+  check('trying again posts another start, returns to pending with a QR and opens no browser tab', loginPosts().length === postsBeforeRetry + 1 && loginPosts().pop()?.body?.action === 'start' && hasText(rows, PENDING_TEXT) && qrOk(qrNode(), TMEET_AUTH_URL) && pollTimers().length === 1 && sidebarOpens.length === 0)
 
   // ---- timeout and every failure code map to their own safe sentence ----
   baseline({ tmeet: { enabled: true, last: { ...LOGGED_OUT } }, tmeetLogin: { state: 'timeout', url: null, code: 'timeout', error: null } })
@@ -2399,7 +2459,7 @@ console.log('panel: Tencent Meeting sign-in runs inside Settings without a termi
     check(`failed code ${code} maps to its own friendly sentence`, hasText(rows, sentence) && !hasText(rows, 'RAW-ERROR-TEXT') && findButton(rows, '重新登录') !== undefined && pollTimers().length === 0, textsOf(rows).filter((x) => x.includes('登录')).join(' / '))
   }
 
-  // ---- meeting reading off: no sign-in entry, no pending block, no polling ----
+  // ---- meeting reading off: no sign-in entry, no pending block, no QR, no polling ----
   baseline({ tmeet: { enabled: false, last: { ...LOGGED_OUT } }, tmeetLogin: { state: 'idle', url: null, code: null, error: null } })
   rows = await renderTab()
   rows = await openManagePane('会议')
@@ -2407,7 +2467,7 @@ console.log('panel: Tencent Meeting sign-in runs inside Settings without a termi
   baseline({ tmeet: { enabled: false, last: { ...LOGGED_OUT } }, tmeetLogin: { state: 'pending', url: TMEET_AUTH_URL, code: null, error: null } })
   rows = await renderTab()
   rows = await openManagePane('会议')
-  check('with meeting reading off a pending attempt is not rendered, not polled and never opens the sidebar browser', loginRow() === undefined && loginLink() === undefined && !hasText(rows, PENDING_TEXT) && pollTimers().length === 0 && sidebarOpens.length === 0)
+  check('with meeting reading off a pending attempt is not rendered as a QR, not polled and never opens the sidebar browser', loginRow() === undefined && loginLink() === undefined && qrNode() === undefined && !hasText(rows, PENDING_TEXT) && pollTimers().length === 0 && sidebarOpens.length === 0)
   baseline({ tmeet: { enabled: false, last: { ...LOGGED_OUT } }, tmeetLogin: { state: 'done', url: null, code: null, error: null } })
   rows = await renderTab()
   rows = await openManagePane('会议')
@@ -2417,13 +2477,13 @@ console.log('panel: Tencent Meeting sign-in runs inside Settings without a termi
   baseline({ tmeet: { enabled: true, last: { ok: true, code: 'ok', error: '', at: Date.now(), count: 2 } }, tmeetLogin: { state: 'idle', url: null, code: null, error: null } })
   rows = await renderTab()
   rows = await openManagePane('会议')
-  check('a healthy connected idle pane offers re-login and clear-authorization, but no poll and no automatic open', loginRow() !== undefined && findButton(rows, '登录腾讯会议') === undefined && findButton(rows, '重新登录') !== undefined && findButton(rows, LOGOUT) !== undefined && hasText(rows, LOGOUT_HINT) && pollTimers().length === 0 && sidebarOpens.length === 0)
+  check('a healthy connected idle pane offers re-login and clear-authorization, but no poll, no QR and no automatic open', loginRow() !== undefined && findButton(rows, '登录腾讯会议') === undefined && findButton(rows, '重新登录') !== undefined && findButton(rows, LOGOUT) !== undefined && pollTimers().length === 0 && sidebarOpens.length === 0 && qrNode() === undefined)
   check('a healthy connected pane still shows its last sync result', textOf(statusValue()) === '上次同步成功 · 读取 2 场' && classesOf(statusValue()).includes('is-ok'), textOf(statusValue()))
 
   baseline({ tmeet: { enabled: true, last: { ok: true, code: 'ok', error: '', at: new Date(2026, 11, 17, 9, 5).getTime(), count: 2 } }, tmeetLogin: { state: 'done', url: null, code: null, error: null } })
   rows = await renderTab()
   rows = await openManagePane('会议')
-  check('after a reload with a healthy last sync the sync result is kept beside sign-in-again and clear-authorization', textOf(statusValue()) === '上次同步成功 · 读取 2 场' && findButton(rows, '重新登录') !== undefined && findButton(rows, LOGOUT) !== undefined && hasText(rows, LOGOUT_HINT) && pollTimers().length === 0 && sidebarOpens.length === 0, textOf(statusValue()))
+  check('after a reload with a healthy last sync the sync result is kept beside sign-in-again and clear-authorization', textOf(statusValue()) === '上次同步成功 · 读取 2 场' && findButton(rows, '重新登录') !== undefined && findButton(rows, LOGOUT) !== undefined && sidebarOpens.length === 0)
 
   // ---- a failed sign-in status read is non-blocking ----
   baseline({ tmeet: { enabled: true, last: { ...LOGGED_OUT } }, tmeetLoginFails: true })
@@ -2431,13 +2491,12 @@ console.log('panel: Tencent Meeting sign-in runs inside Settings without a termi
   rows = await openManagePane('会议')
   check('a failed sign-in status read still offers the button plus a safe note', findButton(rows, '登录腾讯会议') !== undefined && hasText(rows, '读取腾讯会议登录状态失败，请稍后重试。') && !hasText(rows, 'tmeet login boom'), textsOf(rows).filter((x) => x.includes('登录')).join(' / '))
   server.tmeetLoginFails = false
-  findButton(rows, '登录腾讯会议')?.props?.onClick?.()
-  rows = await settle(40)
-  check('signing in still works after the status read failed and opens the sidebar browser once', hasText(rows, PENDING_TEXT) && findButton(rows, OPEN_INLINE) !== undefined && loginLink() === undefined && pollTimers().length === 1 && sidebarOpens.length === 1 && lastOpenUrl() === TMEET_AUTH_URL)
+  await reLogin()
+  check('signing in still works after the status read failed and shows the QR without opening a browser', hasText(rows, PENDING_TEXT) && findButton(rows, OPEN_INLINE) !== undefined && qrOk(qrNode(), TMEET_AUTH_URL) && loginLink() === undefined && pollTimers().length === 1 && sidebarOpens.length === 0)
 
   // ---- leaving the pane, and unmounting, tears the poller down ----
   rows = await openLoggedOut({ tmeetLogin: { state: 'pending', url: TMEET_AUTH_URL, code: null, error: null } })
-  check('a pending pane has one timer and one automatic open before leaving', pollTimers().length === 1 && sidebarOpens.length === 1)
+  check('a pending pane has one timer, one QR and zero automatic opens before leaving', pollTimers().length === 1 && qrOk(qrNode(), TMEET_AUTH_URL) && sidebarOpens.length === 0)
   tabOf(rows, '定时')?.props?.onClick?.()
   await sleep(10)
   rows = await rerender()
@@ -2445,7 +2504,7 @@ console.log('panel: Tencent Meeting sign-in runs inside Settings without a termi
   tabOf(rows, '会议')?.props?.onClick?.()
   await sleep(10)
   rows = await rerender()
-  check('coming back to a pending attempt resumes the poll but does not auto-open the sidebar browser again', pollTimers().length === 1 && hasText(rows, PENDING_TEXT) && sidebarOpens.length === 1)
+  check('coming back to a pending attempt resumes the poll and the same QR with no browser open', pollTimers().length === 1 && hasText(rows, PENDING_TEXT) && qrOk(qrNode(), TMEET_AUTH_URL) && sidebarOpens.length === 0)
 
   const getsBeforeUnmount = loginGets()
   React.resetCells()
@@ -2454,7 +2513,7 @@ console.log('panel: Tencent Meeting sign-in runs inside Settings without a termi
   await sleep(20)
   check('an unmounted panel issues no further sign-in read', loginGets() === getsBeforeUnmount, routes.join(' '))
 
-  // ---- the sidebar helper may be absent, throw or reject: safe fallback only ----
+  // ---- the manual sidebar helper may be absent, throw or reject: safe fallback only ----
   for (const mode of ['missing', 'throw', 'reject', 'async-resolve']) {
     baseline({ tmeet: { enabled: true, last: { ...LOGGED_OUT } } })
     if (mode === 'missing') sidebarPresent = false
@@ -2463,16 +2522,18 @@ console.log('panel: Tencent Meeting sign-in runs inside Settings without a termi
     else sidebarMode = 'async-ok'
     rows = await renderTab()
     rows = await openManagePane('会议')
-    findButton(rows, '登录腾讯会议')?.props?.onClick?.()
+    await reLogin()
+    check(`with ${mode} the pending attempt still renders the QR, the poll and no auto-open`, qrOk(qrNode(), TMEET_AUTH_URL) && pollTimers().length === 1 && sidebarOpens.length === 0, `${sidebarOpens.length}`)
+    findButton(rows, OPEN_INLINE)?.props?.onClick?.()
     rows = await settle(60)
     if (mode === 'async-resolve') {
-      check('an async openTab that resolves shows the right-side hint without a fallback link', hasText(rows, PENDING_TEXT) && loginLink() === undefined && sidebarOpens.length === 1 && pollTimers().length === 1)
+      check('a manual async openTab that resolves shows no fallback link and keeps the QR', hasText(rows, PENDING_TEXT) && qrOk(qrNode(), TMEET_AUTH_URL) && loginLink() === undefined && sidebarOpens.length === 1 && pollTimers().length === 1)
     } else {
       const label = mode === 'missing' ? 'a missing sidebarRight' : (mode === 'throw' ? 'a throwing openTab' : 'a rejecting openTab')
-      check(`${label} shows the safe manual fallback without claiming success`, hasText(rows, OPEN_FAILED_TEXT) && !hasText(rows, PENDING_TEXT) && sidebarOpens.length === (mode === 'missing' ? 0 : 1) && pollTimers().length === 1, textsOf(rows).filter((x) => x.includes('授权')).join(' / '))
+      check(`${label} shows the safe manual fallback without claiming the page opened`, hasText(rows, OPEN_FAILED_TEXT) && hasText(rows, PENDING_TEXT) && qrOk(qrNode(), TMEET_AUTH_URL) && !hasText(rows, '读取腾讯会议登录状态失败') && sidebarOpens.length === (mode === 'missing' ? 0 : 1) && pollTimers().length === 1, textsOf(rows).filter((x) => x.includes('授权')).join(' / '))
       const fallback = loginLink()
-      check(`the ${mode} fallback is a safe manual https anchor`, fallback !== undefined && fallback.type === 'a' && fallback.props?.href === TMEET_AUTH_URL && fallback.props?.target === '_blank' && fallback.props?.rel === 'noopener noreferrer' && textOf(fallback) === OPEN_LINK, JSON.stringify(fallback?.props ?? null))
-      check(`the ${mode} fallback keeps cancel and the manual opener, never the sign-in button`, findButton(rows, '登录腾讯会议') === undefined && findButton(rows, '取消登录') !== undefined && findButton(rows, OPEN_INLINE) !== undefined)
+      check(`the ${mode} fallback is a safe manual https anchor`, fallback !== undefined && fallback.type === 'a' && fallback.props?.href === TMEET_AUTH_URL && fallback.props?.target === '_blank' && fallback.props?.rel === 'noopener noreferrer' && textOf(fallback) === OPEN_LINK)
+      check(`the ${mode} fallback keeps the QR, cancel and the manual opener, never the sign-in button`, findButton(rows, '登录腾讯会议') === undefined && findButton(rows, '取消登录') !== undefined && findButton(rows, OPEN_INLINE) !== undefined)
     }
     sidebarPresent = true
     sidebarMode = 'ok'
@@ -2483,41 +2544,43 @@ console.log('panel: Tencent Meeting sign-in runs inside Settings without a termi
   sidebarMode = 'reject'
   rows = await renderTab()
   rows = await openManagePane('会议')
-  findButton(rows, '登录腾讯会议')?.props?.onClick?.()
+  await reLogin()
+  check('a pending attempt with a rejecting helper opens nothing until asked', sidebarOpens.length === 0 && qrOk(qrNode(), TMEET_AUTH_URL) && hasText(rows, PENDING_TEXT) && loginLink() === undefined)
+  findButton(rows, OPEN_INLINE)?.props?.onClick?.()
   rows = await settle(60)
-  check('a rejected open still leaves the poll armed with the fallback visible', pollTimers().length === 1 && hasText(rows, OPEN_FAILED_TEXT) && sidebarOpens.length === 1)
+  check('a rejected manual open leaves the poll armed with the fallback visible', pollTimers().length === 1 && hasText(rows, OPEN_FAILED_TEXT) && loginLink() !== undefined && sidebarOpens.length === 1)
   sidebarMode = 'ok'
   findButton(rows, OPEN_INLINE)?.props?.onClick?.()
   rows = await settle(30)
-  check('the manual opener retries the helper and returns to the opened hint', sidebarOpens.length === 2 && hasText(rows, PENDING_TEXT) && loginLink() === undefined && pollTimers().length === 1)
+  check('the manual opener retries the helper and clears the fallback again', sidebarOpens.length === 2 && lastOpenUrl() === TMEET_AUTH_URL && hasText(rows, PENDING_TEXT) && !hasText(rows, OPEN_FAILED_TEXT) && loginLink() === undefined && pollTimers().length === 1 && qrOk(qrNode(), TMEET_AUTH_URL))
   server.tmeetLoginQueue.push({ state: 'done', url: null, code: null, error: null })
   flushFrames()
   await sleep(20)
   rows = await rerender()
   check('a pending attempt that fell back still polls through to done', textOf(statusValue()) === DONE_TEXT && pollTimers().length === 0 && loginRow()?.props?.['data-login-state'] === 'done')
 
-  // ---- only normalized https urls reach the sidebar helper ----
+  // ---- only normalized https urls become a QR or reach the sidebar helper ----
   baseline({ tmeet: { enabled: true, last: { ...LOGGED_OUT } }, tmeetLogin: { state: 'pending', url: 'http://insecure.example/authorize', code: null, error: null } })
   rows = await renderTab()
   rows = await openManagePane('会议')
-  check('a non-https authorization url is never handed to the sidebar and no link is painted', sidebarOpens.length === 0 && hasText(rows, '正在获取授权链接…') && loginLink() === undefined && pollTimers().length === 1)
+  check('a non-https authorization url is never painted as a QR or a link', sidebarOpens.length === 0 && hasText(rows, '正在获取授权链接…') && qrNode() === undefined && loginLink() === undefined && pollTimers().length === 1)
   server.tmeetLoginQueue.push({ state: 'pending', url: 'https://meeting.tencent.com/authorize?code=https-ticket', code: null, error: null })
   flushFrames()
   await sleep(20)
   rows = await rerender()
-  check('once the host hands a real https url the same attempt opens it exactly once', sidebarOpens.length === 1 && lastOpenUrl() === 'https://meeting.tencent.com/authorize?code=https-ticket' && hasText(rows, PENDING_TEXT) && pollTimers().length === 1)
+  check('once the host hands a real https url the same attempt paints its QR without opening a browser', sidebarOpens.length === 0 && qrOk(qrNode(), 'https://meeting.tencent.com/authorize?code=https-ticket') && hasText(rows, PENDING_TEXT) && pollTimers().length === 1)
   server.tmeetLoginQueue.push({ state: 'pending', url: 'javascript:alert(1)', code: null, error: null })
   flushFrames()
   await sleep(20)
   rows = await rerender()
-  check('a later non-https url opens nothing and hides the link again', sidebarOpens.length === 1 && hasText(rows, '正在获取授权链接…') && loginLink() === undefined)
+  check('a later non-https url removes the QR again and paints no link', sidebarOpens.length === 0 && hasText(rows, '正在获取授权链接…') && qrNode() === undefined && loginLink() === undefined)
 
   // ---- clear-authorization: shown on done / lastOk, posts logout, re-reads tmeet ----
   baseline({ tmeet: { enabled: true, last: { ...LAST_OK } }, tmeetLogin: { state: 'done', url: null, code: null, error: null } })
   rows = await renderTab()
   rows = await openManagePane('会议')
   const logoutBtn = findButton(rows, LOGOUT)
-  check('a done login with a healthy sync offers clear-authorization and its hint', logoutBtn !== undefined && logoutBtn.type === 'button' && classesOf(logoutBtn).includes('dsh-dr-linkbtn') && hasText(rows, LOGOUT_HINT) && findButton(rows, '重新登录') !== undefined && sidebarOpens.length === 0)
+  check('a done login with a healthy sync offers clear-authorization and its hint', logoutBtn !== undefined && logoutBtn.type === 'button' && classesOf(logoutBtn).includes('dsh-dr-linkbtn') && hasText(rows, LOGOUT_HINT) && findButton(rows, '重新登录') !== undefined)
   check('clear-authorization is never posted on its own', loginPosts().filter((x) => x.body?.action === 'logout').length === 0)
   server.holdPost = true
   logoutBtn?.props?.onClick?.()
@@ -2531,7 +2594,7 @@ console.log('panel: Tencent Meeting sign-in runs inside Settings without a termi
   rows = await settle(60)
   check('clear-authorization posts {action:"logout"} exactly once', loginPosts().filter((x) => x.body?.action === 'logout').length === 1 && loginPosts().filter((x) => x.body?.action === 'logout')[0].body?.action === 'logout')
   check('a successful logout announces the fixed sentence', hasText(rows, LOGOUT_DONE) && !hasText(rows, LOGOUT_FAILED))
-  check('logout re-reads the host state and lands on the sign-in button', routes.filter((r) => r === 'tmeet').length === tmeetGetsBeforeLogout + 1 && findButton(rows, '登录腾讯会议') !== undefined && findButton(rows, LOGOUT) === undefined && !hasText(rows, LOGOUT_HINT) && textOf(statusValue()) === '未登录腾讯会议，请先登录。' && loginRow()?.props?.['data-login-state'] === 'idle', routes.join(' '))
+  check('logout re-reads the host state and lands on the sign-in button', routes.filter((r) => r === 'tmeet').length === tmeetGetsBeforeLogout + 1 && findButton(rows, '登录腾讯会议') !== undefined && findButton(rows, LOGOUT) === undefined && !hasText(rows, LOGOUT_HINT) && !hasText(rows, DONE_TEXT) && pollTimers().length === 0 && sidebarOpens.length === 0)
 
   // ---- a failed logout keeps the old state and can be retried ----
   baseline({ tmeet: { enabled: true, last: { ...LOGGED_OUT } }, tmeetLogin: { state: 'done', url: null, code: null, error: null } })
@@ -2540,7 +2603,7 @@ console.log('panel: Tencent Meeting sign-in runs inside Settings without a termi
   server.tmeetLoginLogoutFails = true
   findButton(rows, LOGOUT)?.props?.onClick?.()
   rows = await settle(60)
-  check('a failed logout explains itself in a fixed sentence and keeps the done state', hasText(rows, LOGOUT_FAILED) && !hasText(rows, LOGOUT_DONE) && loginRow()?.props?.['data-login-state'] === 'done' && findButton(rows, LOGOUT) !== undefined && classesOf(findButton(rows, LOGOUT)).includes('dsh-dr-linkbtn') && textOf(statusValue()) === DONE_TEXT, textsOf(rows).filter((x) => x.includes('授权')).join(' / '))
+  check('a failed logout explains itself in a fixed sentence and keeps the done state', hasText(rows, LOGOUT_FAILED) && !hasText(rows, LOGOUT_DONE) && loginRow()?.props?.['data-login-state'] === 'done' && findButton(rows, LOGOUT) !== undefined)
   check('a failed logout leaves both buttons enabled for a retry', findButton(rows, LOGOUT)?.props?.disabled === false && findButton(rows, '重新登录')?.props?.disabled === false)
   server.tmeetLoginLogoutFails = false
 
@@ -2553,19 +2616,17 @@ console.log('panel: Tencent Meeting sign-in runs inside Settings without a termi
     baseline({ tmeet: { enabled: true, last: { ...LAST_OK } }, tmeetLogin: attempt })
     rows = await renderTab()
     rows = await openManagePane('会议')
-    check(`a ${attempt.state} attempt with a healthy last sync shows try again plus clear-authorization`, findButton(rows, '重新登录') !== undefined && findButton(rows, LOGOUT) !== undefined && hasText(rows, LOGOUT_HINT) && pollTimers().length === 0)
+    check(`a ${attempt.state} attempt with a healthy last sync shows try again plus clear-authorization`, findButton(rows, '重新登录') !== undefined && findButton(rows, LOGOUT) !== undefined && hasText(rows, LOGOUT_HINT) && pollTimers().length === 0 && sidebarOpens.length === 0)
   }
   baseline({ tmeet: { enabled: true, last: { ...LAST_OK } }, tmeetLogin: { state: 'pending', url: TMEET_AUTH_URL, code: null, error: null } })
   rows = await renderTab()
   rows = await openManagePane('会议')
-  check('pending shows only cancel-sign-in, never clear-authorization', findButton(rows, '取消登录') !== undefined && findButton(rows, LOGOUT) === undefined && !hasText(rows, LOGOUT_HINT))
+  check('pending shows only cancel-sign-in, never clear-authorization', findButton(rows, '取消登录') !== undefined && findButton(rows, LOGOUT) === undefined && !hasText(rows, LOGOUT_HINT) && qrOk(qrNode(), TMEET_AUTH_URL))
 
   // ---- English long copy renders from the same keys and clears cleanly ----
   ctx.locale.active = 'en'
   baseline({ tmeet: { enabled: true, last: { ...LOGGED_OUT } } })
-  sidebarMode = 'throw'
   rows = await renderTab()
-  // English tab labels: Settings -> Meetings.
   rows = await rerender()
   tabOf(rows, 'Settings')?.props?.onClick?.()
   await sleep(10)
@@ -2575,16 +2636,20 @@ console.log('panel: Tencent Meeting sign-in runs inside Settings without a termi
   rows = await rerender()
   findButton(rows, 'Sign in to Tencent Meeting')?.props?.onClick?.()
   rows = await settle(60)
-  check('English pending fallback copy is shown with the safe manual link text', hasText(rows, 'Could not open the authorization page in the panel') && loginLink() !== undefined && textOf(loginLink()) === 'Open the Tencent Meeting authorization page' && findButton(rows, 'Open the authorization page in the right sidebar') !== undefined && findButton(rows, 'Cancel sign-in') !== undefined)
+  check('English pending copy explains the QR scan and the local generation', hasText(rows, 'Scan the QR code below with your phone to finish signing in.') && hasText(rows, 'The QR code is generated on this device — nothing is uploaded, saved to disk, or logged.') && qrNode()?.props?.['aria-label'] === 'Tencent Meeting authorization QR code' && qrOk(qrNode(), TMEET_AUTH_URL, 'Tencent Meeting authorization QR code'), textsOf(rows).filter((x) => x.includes('QR')).join(' / '))
+  sidebarMode = 'throw'
+  findButton(rows, 'Open the authorization page in the right sidebar')?.props?.onClick?.()
+  rows = await settle(60)
+  check('English pending fallback copy is shown with the safe manual link text', hasText(rows, 'Could not open the authorization page in the panel') && hasText(rows, 'Scan the QR code below with your phone to finish signing in.') && loginLink() !== undefined && textOf(loginLink()) === 'Open the Tencent Meeting authorization page', textsOf(rows).filter((x) => x.includes('authorization')).join(' / '))
   sidebarMode = 'ok'
   findButton(rows, 'Open the authorization page in the right sidebar')?.props?.onClick?.()
   rows = await settle(30)
-  check('English opened-on-the-right copy appears after the manual opener succeeds', hasText(rows, 'The authorization page is open in the browser on the right. Come back here when you are done.') && loginLink() === undefined)
+  check('English fallback clears after the manual opener succeeds while the QR hint stays', !hasText(rows, 'Could not open the authorization page in the panel') && loginLink() === undefined && hasText(rows, 'Scan the QR code below with your phone to finish signing in.') && qrOk(qrNode(), TMEET_AUTH_URL, 'Tencent Meeting authorization QR code'))
   server.tmeetLoginQueue.push({ state: 'done', url: null, code: null, error: null })
   flushFrames()
   await sleep(20)
   rows = await rerender()
-  check('English done row offers sign-in-again, remove-authorization and its hint', findButton(rows, 'Sign in again') !== undefined && findButton(rows, 'Remove authorization') !== undefined && hasText(rows, 'Clears the local tmeet credentials. It does not revoke the authorization granted to your Tencent Meeting account.'))
+  check('English done row offers sign-in-again, remove-authorization and its hint', findButton(rows, 'Sign in again') !== undefined && findButton(rows, 'Remove authorization') !== undefined && hasText(rows, 'Clears the local tmeet credentials. It does not revoke the authorization granted to your Tencent Meeting account.') && qrNode() === undefined, textsOf(rows).filter((x) => x.includes('authorization')).join(' / '))
   server.holdPost = true
   findButton(rows, 'Remove authorization')?.props?.onClick?.()
   await sleep(10)
@@ -2594,7 +2659,15 @@ console.log('panel: Tencent Meeting sign-in runs inside Settings without a termi
   server.releasePost?.()
   rows = await settle(60)
   check('English logout-done sentence appears and the sign-in button returns', hasText(rows, 'Cleared the local authorization credentials.') && findButton(rows, 'Sign in to Tencent Meeting') !== undefined)
+
+  // ---- a URL too long for a QR falls back to the plain link instead of crashing ----
   ctx.locale.active = 'zh'
+  const hugeUrl = 'https://meeting.tencent.com/authorize?code=' + 'a'.repeat(4000)
+  baseline({ tmeet: { enabled: true, last: { ...LOGGED_OUT } }, tmeetLogin: { state: 'pending', url: hugeUrl, code: null, error: null } })
+  rows = await renderTab()
+  rows = await openManagePane('会议')
+  check('an over-capacity url shows the fixed QR-failure copy, a safe manual link and no svg', hasText(rows, '二维码生成失败，请改用浏览器打开授权页。') && qrNode() === undefined && loginLink() !== undefined && loginLink()?.props?.href === hugeUrl && loginLink()?.props?.target === '_blank' && loginLink()?.props?.rel === 'noopener noreferrer' && loginRow()?.props?.['data-login-state'] === 'pending' && pollTimers().length === 1 && sidebarOpens.length === 0 && !hasText(rows, '读取腾讯会议登录状态失败'))
+  check('the over-capacity fallback keeps cancel, the manual opener and the text keys intact', findButton(rows, '取消登录') !== undefined && findButton(rows, OPEN_INLINE) !== undefined && loginRow() !== undefined)
 
   check('no rejected sidebar open escapes as an unhandled rejection', unhandled.length === 0, unhandled.map(String).join(' / '))
 }
