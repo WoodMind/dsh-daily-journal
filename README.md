@@ -44,7 +44,7 @@ plugin_manager install_bundle target="dsh-daily-journal"
 
 **看日报**
 
-- **记录热力** — 顶部的日历热力图按已有日报统计已记录天数与最长连续天数，每天一格、周一开头，今天加描边；容器 ≥760px 时自动从 27 周展开为 53 周，并显示月份标签和图例。
+- **记录热力** — 顶部的日历热力图按已有日报统计已记录天数与最长连续天数，每天一格、周一开头，今天加描边；容器 ≥760px 时自动从 27 周展开为 53 周，并显示月份标签和图例。每一格（未来日期除外）都是按钮：点哪天就看哪天的日报，也可以按方向键在格子间移动；没有日报的过去日期仍可点击，读到的就是那天的空态。
 - **选日期** — 用概览卡日期旁的原生日期选择、两侧 `‹ ›` 或「今天」切日。下拉列出有日报的日期和最近几天，选项带日期、星期和会话数；今天、昨天还分别带「今天 ·」「昨天 ·」前缀，如 `今天 · 12-16 周三 · 2 会话`、`昨天 · 12-15 周一 · 0 会话`。两侧箭头的 `title` / `aria-label` 写明目标日（「前一天 · 12-14」「后一天 · 12-16」），热区 32×32px。当前日期是唯一的事实来源，下面所有操作都作用于它。
 - **生成** — 操作行第一位是始终可见的生成按钮：已有日报时是浅蓝描边的「重新生成」，没有日报时是「生成日报」，点击直接生成当前显示日期的日报；忙碌时显示「正在生成……」，`title` 带完整日期（如「重新生成 12-15 的日报」）。操作行固定四项：生成、导出、同步日历、推送，不再有更多菜单。当天还没有日报时，空日卡片仍给蓝色「生成 12-16」主按钮；正在看今天时旁边还有去昨天的次按钮——昨天已有日报时写「查看昨天 12-15」并切过去，昨天没生成时才写「生成昨天 12-15」。昨天也可以从日期行 `‹` 或下拉里的「昨天 · …」选项到达。切到别的日期会先清掉旧正文、显示加载骨架，不会拿上一天的日报顶替。
 - **导出** — 点「导出」主按钮直接导出当前记住的格式，点旁边的 `▾` 选 Markdown 或 Word（选中即导出），底部提示保存到的路径。格式菜单贴在导出按钮下方，不会飘到右边缘。
@@ -81,6 +81,17 @@ plugin_manager install_bundle target="dsh-daily-journal"
 - 导出的 Markdown/Word/`.ics`：`~/daily-reports/`（或你配的目录）
 - 日历事件：Calendar.app 里你指定的那个日历
 
+### 删了插件，数据也能带走
+
+日报、手动录入、Git 目录和定时设置都在 DSH 的存储文件 `~/.dsh/storages/daily_report.json` 里（`DSH_HOME` 改过时在对应目录下）。卸载或禁用插件不会删掉这个文件，重装后会继续使用。仓库自带一个**不导入插件、不联网**的离线取数命令：
+
+```bash
+node tools/export-report-data.mjs --out ~/Desktop/我的日报
+# 或：npm run export-data -- --out ~/Desktop/我的日报
+```
+
+它会读取存储文件，写出 `reports/<日期>.md`（每天的日报原文）、`entries.csv`（手动录入，可用 Excel/Numbers 打开）、`backup.json`（带格式版本和 sha256 校验的备份）和 `README.txt`。默认**不导出推送地址**（里面有 webhook 密钥）；确实要一起备份时加 `--include-secrets`。用 `--storage <文件>` 可以指定另一份 `daily_report.json`。这只读取源文件，不会改动它。
+
 ## 环境要求
 
 - DeepSeek Harness 0.3.x
@@ -90,7 +101,7 @@ plugin_manager install_bundle target="dsh-daily-journal"
 ## 开发
 
 ```bash
-npm test    # 十一组：宿主装配、采集器、手动录入、面板渲染、构建、空态、git、日历、文案表、ics、报告渲染与总结；末尾自动跑 test/layout.mjs 真 Chrome 布局回归（5 状态 × 2 主题 × 7 宽度 = 70 样本，无 Chrome 时跳过）
+npm test    # 全部 Node 用例：宿主装配、采集器、手动录入、面板渲染、构建、空态、git、日历、文案表、ics、报告渲染、离线导出；末尾自动跑 test/layout.mjs 真 Chrome 布局回归（无 Chrome 时跳过）
 ```
 
 `test/preview/` 是不用进 DSH 的离线预览：`sh test/preview/shoot.sh [输出目录]` 一次出一组截图（默认写到 `test/preview/shots/`），覆盖整页、侧栏、设置四页（含定时）、记一条 sheet、空日、失败和暗色；`index.html` 支持 `?mode=page|tab|narrow`、`?theme=dark`、`?none=1`、`?fail=1`、`?pane=定时`（打开「设置」对应页），`measure.html` 输出真实布局量测。用法和开关细节见 [docs/DETAIL.md](docs/DETAIL.md)。备份方案见 [docs/BACKUP.md](docs/BACKUP.md)。
@@ -99,7 +110,7 @@ npm test    # 十一组：宿主装配、采集器、手动录入、面板渲染
 
 ## 版本
 
-当前版本 **0.3.0**（2026-12-16，卡片 + 热力图界面）。每个封版版本的变更见 [CHANGELOG.md](CHANGELOG.md)；版本号与 `package.json` 一致。
+当前版本 **0.3.5**（2026-12-17，卡片 + 可点击热力图 + 离线取数）。每个封版版本的变更见 [CHANGELOG.md](CHANGELOG.md)；版本号与 `package.json` 一致。
 
 ## License
 

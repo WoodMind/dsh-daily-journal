@@ -186,6 +186,7 @@ window.__ModuleLoader__.load({
       heatMore: '多',
       heatNoRecord: '没有记录',
       heatFuture: '尚未到来',
+      heatOpenHint: '点击查看这一天',
       heatWeekdays: ['一', '', '三', '', '五', '', ''],
       months: ['1月', '2月', '3月', '4月', '5月', '6月', '7月', '8月', '9月', '10月', '11月', '12月'],
       summaryEmpty: '今天没有记录。',
@@ -358,6 +359,7 @@ window.__ModuleLoader__.load({
       heatMore: 'More',
       heatNoRecord: 'No record',
       heatFuture: 'Upcoming',
+      heatOpenHint: 'Open this day',
       heatWeekdays: ['Mon', '', 'Wed', '', 'Fri', '', ''],
       months: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
       summaryEmpty: 'No record today.',
@@ -1416,13 +1418,16 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
 .dsh-dr-heatdays { display: grid; grid-template-rows: repeat(7, 1fr); gap: 2px; width: 18px; flex: none; padding: 0; }
 .dsh-dr-heatday { display: flex; align-items: center; justify-content: flex-end; padding-right: 3px; font-size: 9.5px; color: var(--drj-tertiary); white-space: nowrap; }
 .dsh-dr-heatgrid { display: grid; grid-auto-flow: column; grid-template-rows: repeat(7, auto); gap: 2px; flex: 1 1 auto; min-width: 0; }
-.dsh-dr-hm { display: block; width: 100%; aspect-ratio: 1 / 1; border-radius: 2.5px; background: var(--drj-hm0); }
+.dsh-dr-hm { display: block; width: 100%; aspect-ratio: 1 / 1; padding: 0; border: 0; border-radius: 2.5px; background: var(--drj-hm0); font: inherit; color: inherit; appearance: none; }
+.dsh-dr-hm:is(button) { cursor: pointer; }
+.dsh-dr-hm:is(button):hover { filter: brightness(1.12); }
 .dsh-dr-hm[data-level="1"] { background: var(--drj-hm1); }
 .dsh-dr-hm[data-level="2"] { background: var(--drj-hm2); }
 .dsh-dr-hm[data-level="3"] { background: var(--drj-hm3); }
 .dsh-dr-hm[data-level="4"] { background: var(--drj-hm4); }
-.dsh-dr-hm.is-future { background: transparent; box-shadow: inset 0 0 0 1px var(--drj-hm-future); }
+.dsh-dr-hm.is-future { background: transparent; box-shadow: inset 0 0 0 1px var(--drj-hm-future); cursor: default; }
 .dsh-dr-hm.is-today { box-shadow: 0 0 0 1.5px var(--drj-card), 0 0 0 3px var(--drj-primary); }
+.dsh-dr-hm.is-selected { box-shadow: 0 0 0 1.5px var(--drj-card), 0 0 0 3px var(--drj-primary); }
 .dsh-dr-heatfoot { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 9px; font-size: 11px; color: var(--drj-second); }
 .dsh-dr-heatfootnote { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dsh-dr-heatlegend { display: inline-flex; align-items: center; gap: 3px; flex: none; font-size: 10.5px; color: var(--drj-second); }
@@ -2429,15 +2434,40 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
             h('div', {
               key: 'grid', className: 'dsh-dr-heatgrid', role: 'group', 'aria-label': fill(t('heatSummary'), { n: heat.recorded, m: heat.best }),
               style: { gridTemplateColumns: `repeat(${weeks}, minmax(0, 1fr))` },
-            }, cells.map((cell) => {
+            }, cells.map((cell, index) => {
               const tip = cell.future
                 ? `${cell.key} · ${t('heatFuture')}`
                 : cell.row
                   ? `${cell.key} · ${t('statsSessions')} ${cell.sessions} · ${t('statsCommits')} ${cell.commits}`
                   : `${cell.key} · ${t('heatNoRecord')}`
-              return h('span', {
-                key: cell.key, className: 'dsh-dr-hm' + (cell.future ? ' is-future' : '') + (cell.key === today ? ' is-today' : ''),
-                'data-level': String(cell.level), 'data-date': cell.key, title: tip, 'aria-label': tip,
+              if (cell.future) {
+                return h('span', {
+                  key: cell.key, className: 'dsh-dr-hm is-future',
+                  'data-level': String(cell.level), 'data-date': cell.key, title: tip, 'aria-label': tip,
+                })
+              }
+              // A roving tab stop keeps the dense grid to one key stop; the
+              // other days stay one click or one arrow key away.
+              const hasSelected = cells.some((item) => item.key === date)
+              const tabStopKey = hasSelected ? date : today
+              return h('button', {
+                key: cell.key, type: 'button', id: `${uid}-heat-${variant}-${cell.key}`,
+                className: 'dsh-dr-hm' + (cell.key === today ? ' is-today' : '') + (cell.key === date ? ' is-selected' : ''),
+                'data-level': String(cell.level), 'data-date': cell.key, title: `${tip} · ${t('heatOpenHint')}`, 'aria-label': tip,
+                tabIndex: cell.key === tabStopKey ? 0 : -1,
+                'aria-current': cell.key === date ? 'date' : undefined,
+                onClick: () => chooseDate(cell.key),
+                onKeyDown: (event) => {
+                  const key = event?.key
+                  const step = key === 'ArrowLeft' ? -7 : key === 'ArrowRight' ? 7 : key === 'ArrowUp' ? -1 : key === 'ArrowDown' ? 1 : 0
+                  if (step === 0) return
+                  const target = index + step
+                  if (target < 0 || target >= cells.length) return
+                  if ((key === 'ArrowUp' || key === 'ArrowDown') && Math.floor(target / 7) !== Math.floor(index / 7)) return
+                  if (cells[target].future) return
+                  if (event && typeof event.preventDefault === 'function') event.preventDefault()
+                  focusEl(`${uid}-heat-${variant}-${cells[target].key}`)
+                },
               })
             })),
           ]),

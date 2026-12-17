@@ -1,6 +1,6 @@
 {
   "name": "dsh-daily-journal",
-  "version": "0.3.4",
+  "version": "0.3.5",
   "description": "Daily report for DeepSeek Harness: collects the day's sessions, file changes, git commits and todos into a readable report, with a right-sidebar tab, exports and webhook push.",
   "type": "module",
   "main": "index.js",
@@ -19,10 +19,12 @@
     "docs/",
     "CHANGELOG.md",
     "icon.svg",
-    "cordis.patch.yml"
+    "cordis.patch.yml",
+    "tools/"
   ],
   "scripts": {
-    "test": "node test/host.mjs && node test/collector.mjs && node test/entries.mjs && node test/client.mjs && node test/build.mjs && node test/empty.mjs && node test/git.mjs && node test/calendar.mjs && node test/locale.mjs && node test/ics.mjs && node test/report.mjs"
+    "test": "node test/host.mjs && node test/collector.mjs && node test/entries.mjs && node test/client.mjs && node test/build.mjs && node test/empty.mjs && node test/git.mjs && node test/calendar.mjs && node test/locale.mjs && node test/ics.mjs && node test/report.mjs && node test/export-data.mjs",
+    "export-data": "node tools/export-report-data.mjs"
   },
   "keywords": [
     "deepseek-harness",

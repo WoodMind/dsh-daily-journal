@@ -2,6 +2,27 @@
 
 版本号与 `package.json` 的 `version` 保持一致，封版时打 `v<version>` 标签。
 
+## 0.3.5 — 2026-12-17
+
+**热力图能点开日期；新增删插件后也能用的离线取数命令。**
+
+### 新增
+
+- **记录热力每一格都可点。** 非未来的格子改成真正的按钮：点哪天就打开哪天的日报（空日也照常显示那天的空态），`.is-selected` 给所选日期与今天相同的外环。每个网格仍只有一个 roving tab stop；聚焦后用方向键在周列/星期之间移动，跳过未来的格子；`title` 末尾提示「· 点击查看这一天」，`aria-current="date"` 留给当前所选日期。未来日期仍然不可点。
+- **离线取数工具 `tools/export-report-data.mjs`。** 不导入插件、不联网、不修改源文件，直接读 DSH 的 `~/.dsh/storages/daily_report.json`（`DSH_HOME` 改过时自动跟随；也支持 `--storage <文件>`）。卸掉插件后仍能把数据带走：
+
+  ```bash
+  node tools/export-report-data.mjs --out ~/Desktop/我的日报
+  # 或 npm run export-data -- --out ~/Desktop/我的日报
+  ```
+
+  写出 `reports/<日期>.md`（每天原文）、`entries.csv`（UTF-8 BOM，Excel 可开）、`backup.json`（`dsh-daily-report-backup` v1 信封 + `data` 的稳定 JSON sha256）和中文 `README.txt`。默认**不导出推送地址**（webhook 里带密钥），顶层用 `omittedTargets` 记录跳过几条；确实要备份时加 `--include-secrets`，输出 README 会标红提醒。
+- **测试。** 新增 `test/export-data.mjs`（稳定序列化/校验和、默认不泄漏 URL/token、`--include-secrets`、Markdown/CSV、缺文件/坏 JSON/错形状的中文报错），并接入 `npm test`；`package.json` 增加 `export-data` 脚本和 `tools/` 打包项。
+
+### 文档
+
+- `docs/BACKUP.md` 更新：备份信封默认整表省略 `targets`（而不是写脱敏占位行），增加 `omittedTargets`；补上 A0 离线取数命令；面板里的导出/恢复与自动快照仍按 v0.4 排期。
+
 ## 0.3.4 — 2026-12-16
 
 修掉没有启用推送地址时，操作行提示把按钮挤出窄栏左边界的问题。

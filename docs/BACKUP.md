@@ -1,6 +1,6 @@
 # 日报数据落库与备份方案
 
-状态：v0.3.1 已实现前两节所述落库；下面「导出 / 导入 / 自动快照」是待实装的方案，按本文档排期。
+状态：v0.3.1 已实现前两节所述落库；v0.3.5 已提供不依赖插件的离线取数命令（见 4-A0）。面板内的一键「导出 / 导入 / 自动快照」仍是待实装方案，按本文档排期。
 
 ## 1. 现在已经落在哪里
 
@@ -52,20 +52,36 @@ DSH 的 storage 已经是落盘存储；另起数据库需要同步两套数据�
     "schedule": {}
   },
   "counts": { "reports": 17, "entries": 8, "repos": 8, "targets": 0, "schedule": 1 },
+  "omittedTargets": 2,
   "checksum": "sha256:<对 data 的稳定 JSON 求 sha256>"
 }
 ```
 
 - 顶层字段可增，但读取时必须校验 `format`、`formatVersion`；不认识的新版本直接拒绝，不猜。
 - `data` 用各表原始 key/value 的浅拷贝（domain 的 export 形态），不再加工；恢复时逐表 `put` 回同一个域。
-- 默认 `containsSecrets: false`：`targets` 只写 id / kind / label / enabled，**不写完整 URL 和 token**；
-  用户明确勾选「包含推送地址」时才带 `url`、`token` 并置 `containsSecrets: true`，在导出面板和文件名旁写明。
+- 默认 `containsSecrets: false`：**整个 `targets` 表不写入 `backup.json`**，`counts.targets` 为 0，顶层 `omittedTargets` 记录跳过了多少条推送地址（该字段可缺省，表示 0）。用户明确加 `--include-secrets` / 勾选「包含推送地址」时才把 `targets` 原样放进 `data`，置 `containsSecrets: true`，并在导出界面和文件名旁写明。恢复时 `data.targets` 不存在就保留当前推送地址不动。
 - `checksum` 覆盖 `data`（不含 checksum 自身）；导入时重算对比，文件被截断或手改立即报错。
 - 导出时间用 UTC ISO；文件本身是 UTF-8，不因系统地区变化。
 
 ## 4. 三条备份路径
 
-### A. 手动导出（先做，v0.4 第一步）
+### A0. 离线取数命令（v0.3.5 已可用）
+
+仓库自带 `tools/export-report-data.mjs`，不导入插件、不联网、不修改源文件；它直接解析 DSH 已落盘的存储文件，所以禁用或卸载插件后仍可运行：
+
+```bash
+node tools/export-report-data.mjs --out ~/Desktop/我的日报
+node tools/export-report-data.mjs --storage /path/to/daily_report.json --out <目录>
+node tools/export-report-data.mjs --out <目录> --include-secrets
+```
+
+- 默认读 `$DSH_HOME/storages/daily_report.json`，没有设置 `DSH_HOME` 时读 `~/.dsh/storages/daily_report.json`。
+- 产出 `reports/<日期>.md`（每天的原文）、`entries.csv`（UTF-8 BOM；表头 `日期,类型,类别,内容,创建时间`）、`backup.json`（本文档的 v1 信封）和中文 `README.txt`。这也是设置页「备份与恢复」将来要用的同一份格式。
+- 默认 `containsSecrets: false`，不写 `targets` 表；加 `--include-secrets` 才带上，属于敏感文件。
+- 写文件前不修改任何表；缺文件、非 JSON、缺少 `tables` 都给出中文错误并以非零退出。
+- 测试见 `test/export-data.mjs`。
+
+### A. 手动导出（待实装，v0.4 第一步）
 
 「设置 → 备份与恢复」新增页签：一张概览卡列出当前有多少天日报、多少条手写记录、多少目录 / 推送地址 /
 定时设置，两个按钮：
