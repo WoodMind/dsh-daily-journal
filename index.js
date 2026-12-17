@@ -21,6 +21,7 @@ import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { openStore } from './lib/domain.js'
 import { collect } from './lib/collector.js'
 import { collectMeetings } from './lib/meetings.js'
+import { createTmeetLogin } from './lib/tmeet-login.js'
 import { renderMarkdown } from './lib/render.js'
 import { pushTo } from './lib/push.js'
 import { renderDocx } from './lib/docx.js'
@@ -53,7 +54,7 @@ const RENDER_VERSION = 7
  * report's snapshot, so only this short code-derived text is stored.
  */
 const MEETING_ERROR_TEXT = {
-  'not-logged-in': 'tmeet 未登录，请在终端运行 tmeet auth login',
+  'not-logged-in': 'tmeet 未登录，请在「设置 → 会议」登录',
   'not-installed': '未找到 tmeet，请先安装或配置 PATH',
   timeout: '读取腾讯会议超时',
   'bad-json': 'tmeet 返回格式无法识别',
@@ -137,6 +138,73 @@ function sendJson(res, status, value) {
   res.end(body)
 }
 
+/** Read one request header from a Node request (or a minimal fake). */
+function requestHeader(req, name) {
+  const headers = req?.headers
+  if (!headers) return ''
+  const value = typeof headers.get === 'function' ? headers.get(name) : (headers[name] ?? headers[name.toLowerCase()])
+  // Duplicate headers are joined: callers that need a single authority then
+  // see a value that fails strict parsing instead of silently using [0].
+  if (Array.isArray(value)) return value.map((item) => String(item)).join(', ')
+  return typeof value === 'string' ? value : ''
+}
+
+/**
+ * Same-origin guard for the login POST. Browsers send Origin on POSTs.
+ * A present Origin must parse as a plain http(s) origin with no userinfo,
+ * path, query or fragment, and its scheme/host/port must match the request
+ * Host (and the request's http/https scheme). Anything malformed fails
+ * closed. `Origin: null` is only trusted when the browser marks the request
+ * `Sec-Fetch-Site: same-origin`. A request with neither Origin nor
+ * Sec-Fetch-Site is accepted for older WebViews; an explicit cross-site or
+ * same-site fetch is always rejected.
+ */
+function sameOriginRequest(req) {
+  const hostHeader = requestHeader(req, 'host').trim()
+  const origin = requestHeader(req, 'origin').trim()
+  const site = requestHeader(req, 'sec-fetch-site').trim().toLowerCase()
+  if (site === 'cross-site' || site === 'same-site') return false
+  if (origin.length === 0) {
+    // Compatibility for WebViews that omit both headers; an explicit
+    // Sec-Fetch-Site must say same-origin to stand in for the Origin.
+    return site.length === 0 || site === 'same-origin'
+  }
+  if (origin.toLowerCase() === 'null') return site === 'same-origin'
+  if (origin.includes(',')) return false
+  let parsed
+  try {
+    parsed = new URL(origin)
+  } catch {
+    // Present but not a URL we understand: fail closed, never fall back to
+    // Sec-Fetch-Site or to the Host header.
+    return false
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false
+  if (parsed.username !== '' || parsed.password !== '') return false
+  if (parsed.pathname !== '/' || parsed.search !== '' || parsed.hash !== '') return false
+  if (hostHeader.length === 0) return false
+  let host
+  try {
+    host = new URL(`http://${hostHeader}`)
+  } catch {
+    return false
+  }
+  if (host.pathname !== '/' || host.search !== '' || host.hash !== '' || host.username !== '' || host.password !== '') return false
+  const forwarded = requestHeader(req, 'x-forwarded-proto').split(',')[0].trim().toLowerCase()
+  const secure = req?.socket?.encrypted === true || forwarded === 'https'
+  if (parsed.protocol !== (secure ? 'https:' : 'http:')) return false
+  if (parsed.host.toLowerCase() !== host.host.toLowerCase()) {
+    return false
+  }
+  return true
+}
+
+/** Accept `application/json` with optional parameters (e.g. charset). */
+function isJsonContentType(req) {
+  const raw = requestHeader(req, 'content-type')
+  return raw.split(';', 1)[0].trim().toLowerCase() === 'application/json'
+}
+
 /**
  * Mount the daily-report plugin.
  * @param {import('@deepseek-ai/cordis').Context} ctx - host context.
@@ -183,6 +251,13 @@ export async function apply(ctx, config) {
     }
   }
   const publicTmeet = () => ({ enabled: tmeetState.enabled, last: tmeetState.last })
+  // In-panel login: one quiet login attempt at a time, memory only. The URL
+  // is a temporary credential and is never logged or persisted.
+  const tmeetLogin = createTmeetLogin({
+    subprocess: () => ctx.get('subprocess') ?? undefined,
+    signal: lifetime.signal,
+  })
+  ctx.effect(() => () => tmeetLogin.dispose(), 'daily-report: tmeet login')
   let stopDailyRunner = null
   const publicConfig = () => ({
     scheduleEnabled: scheduleState.enabled,
@@ -1161,7 +1236,38 @@ export async function apply(ctx, config) {
                 }
                 await store.tmeet.put('tmeet', { enabled: body.enabled, updatedAt: Date.now() })
                 tmeetState.enabled = body.enabled
+                if (body.enabled === false) tmeetLogin.cancel()
                 sendJson(res, 200, { ok: true, tmeet: publicTmeet() })
+                return
+              }
+              if (method === 'tmeet-login' && req.method === 'GET') {
+                sendJson(res, 200, { ok: true, login: tmeetLogin.snapshot() })
+                return
+              }
+              if (method === 'tmeet-login' && req.method === 'POST') {
+                if (!isJsonContentType(req)) {
+                  sendJson(res, 415, { ok: false, error: 'content-type must be application/json' })
+                  return
+                }
+                if (!sameOriginRequest(req)) {
+                  sendJson(res, 403, { ok: false, error: 'forbidden' })
+                  return
+                }
+                const body = await readJsonObject(req)
+                const action = body?.action
+                if (body === null || (action !== 'start' && action !== 'cancel')) {
+                  sendJson(res, 400, { ok: false, error: 'action must be "start" or "cancel"' })
+                  return
+                }
+                if (action === 'start') {
+                  if (!tmeetState.enabled) {
+                    sendJson(res, 400, { ok: false, code: 'disabled' })
+                    return
+                  }
+                  sendJson(res, 200, { ok: true, login: await tmeetLogin.start() })
+                  return
+                }
+                sendJson(res, 200, { ok: true, login: tmeetLogin.cancel() })
                 return
               }
               if (method === 'targets' && req.method === 'GET') {

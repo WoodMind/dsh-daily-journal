@@ -24,6 +24,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { isDeepStrictEqual } from 'node:util'
 
 import { dayWindow } from '../lib/dates.js'
+import { browserOpenerArgv } from '../lib/tmeet-login.js'
 import { buildBackup } from '../tools/export-report-data.mjs'
 
 // Keep resolution on the fake capability: a developer machine may have TMEET_BIN.
@@ -126,10 +127,110 @@ function makeSubprocess() {
   }
 }
 
+/**
+ * Streaming fake subprocess for the in-panel tmeet login backend. Login
+ * processes stay pending until the test exits or terminates them; `auth
+ * status` probes answer with `statusReply`; the browser opener resolves at
+ * once. Nothing here executes a real program.
+ */
+function makeLoginSubprocess() {
+  const calls = []
+  const logins = []
+  let statusReply = () => ({ exitCode: 1, stdout: 'Not logged in' })
+  let failNextSpawn = null
+  const batch = (text) => ({
+    readFrom(offset = 0) {
+      const value = String(text ?? '')
+      return { text: value.slice(offset), nextOffset: value.length, lossy: false }
+    },
+  })
+  function spawn(request) {
+    calls.push(request)
+    if (failNextSpawn) {
+      const error = failNextSpawn
+      failNextSpawn = null
+      throw error
+    }
+    const args = request.argv.slice(1)
+    if (args[0] === 'auth' && args[1] === 'login') {
+      let text = ''
+      let errText = ''
+      let settle
+      const done = new Promise((resolve) => { settle = resolve })
+      const proc = {
+        request,
+        exit(code) {
+          if (proc.exited) return
+          proc.exited = true
+          settle({ exitCode: code, signal: null })
+        },
+        push(chunk) { text += chunk },
+        pushErr(chunk) { errText += chunk },
+        exited: false,
+        terminateCalls: 0,
+        aborted: false,
+      }
+      proc.terminate = () => {
+        proc.terminateCalls += 1
+        if (proc.exited) return
+        proc.exited = true
+        settle({ exitCode: null, signal: 'SIGTERM' })
+      }
+      request.signal?.addEventListener('abort', () => { proc.aborted = true })
+      logins.push(proc)
+      return {
+        done,
+        collected: {
+          stdout: { readFrom: (offset = 0) => ({ text: text.slice(offset), nextOffset: text.length, lossy: false }) },
+          stderr: { readFrom: (offset = 0) => ({ text: errText.slice(offset), nextOffset: errText.length, lossy: false }) },
+        },
+        terminate: () => proc.terminate(),
+        waitForExit: () => Promise.resolve(true),
+      }
+    }
+    if (args[0] === 'auth' && args[1] === 'status') {
+      const reply = statusReply()
+      return {
+        done: Promise.resolve({ exitCode: reply.exitCode ?? 0, signal: null }),
+        collected: { stdout: batch(reply.stdout ?? ''), stderr: batch(reply.stderr ?? '') },
+        terminate() {},
+        waitForExit: () => Promise.resolve(true),
+      }
+    }
+    return {
+      done: Promise.resolve({ exitCode: 0, signal: null }),
+      collected: { stdout: batch(''), stderr: batch('') },
+      terminate() {},
+      waitForExit: () => Promise.resolve(true),
+    }
+  }
+  return {
+    calls,
+    logins,
+    spawn,
+    async resolveExecutable() { return STUB_EXE },
+    setStatusReply(fn) { statusReply = fn },
+    failNextSpawn(error) { failNextSpawn = error },
+  }
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+async function waitForLogin(host, predicate, timeoutMs = 1500) {
+  const started = Date.now()
+  let response
+  while (Date.now() - started < timeoutMs) {
+    response = await api(host, 'GET', 'tmeet-login')
+    if (predicate(response.json?.login)) return response
+    await sleep(15)
+  }
+  return response
+}
+
 const effects = new Set()
 
 /** Apply the plugin against a minimal fake Host and return its captured API. */
-async function openHost(backing, subprocess) {
+async function openHost(backing, subprocess, connection) {
   const state = {
     tools: [],
     commands: [],
@@ -166,7 +267,7 @@ async function openHost(backing, subprocess) {
       if (deps.includes('commands')) enriched.commands = commands
       if (deps.includes('schedule')) enriched.schedule = schedule
       if (deps.includes('webServer')) enriched.webServer = webServer
-      if (deps.includes('connection')) enriched.connection = { requestRejection() { return undefined } }
+      if (deps.includes('connection')) enriched.connection = connection ?? { requestRejection() { return undefined } }
       return callback(makeContext(enriched))
     },
   })
@@ -184,6 +285,7 @@ async function openHost(backing, subprocess) {
   }
   const ctx = makeContext({
     subprocess,
+    connection: connection ?? { requestRejection() { return undefined } },
     sessionQuery,
     storageDomain: {
       async open(spec) {
@@ -222,10 +324,10 @@ function dailyTool(host) {
 }
 
 /** Call the captured prefix route with a real-ish minimal request/response pair. */
-async function api(host, method, path, body, raw = false) {
+async function api(host, method, path, body, raw = false, headers) {
   const route = apiRoute(host)
   if (route === undefined) throw new Error('the daily-report api route was not registered')
-  const req = { method, url: `/daily-report/api/${path}` }
+  const req = { method, url: `/daily-report/api/${path}`, headers: headers ?? {} }
   if (body !== undefined) {
     const bytes = Buffer.isBuffer(body) ? body : Buffer.from(raw ? String(body) : JSON.stringify(body))
     req[Symbol.asyncIterator] = async function* () { yield bytes }
@@ -438,7 +540,7 @@ async function main() {
     error: authStatus?.error,
     rawLeaked: typeof authStatus?.error === 'string' && authStatus.error.includes('user config is empty'),
     atInRange: typeof authStatus?.at === 'number' && authStatus.at >= authStart && authStatus.at <= authEnd,
-  }, { ok: false, code: 'not-logged-in', error: 'tmeet 未登录，请在终端运行 tmeet auth login', rawLeaked: false, atInRange: true })
+  }, { ok: false, code: 'not-logged-in', error: 'tmeet 未登录，请在「设置 → 会议」登录', rawLeaked: false, atInRange: true })
   const authMarkdown = authReport?.markdown ?? ''
   check('the report still contains its hand-written work and no empty meeting block', {
     work: authMarkdown.includes('## 工作'),
@@ -676,6 +778,234 @@ async function main() {
     enabled: freshPublic.json?.tmeet?.enabled, last: freshPublic.json?.tmeet?.last,
   }, { enabled: true, last: freshStatus })
   await staleHost.dispose()
+
+  // ---------------------------------------------------------- tmeet login ---
+  {
+    const saved = {}
+    for (const key of [
+      'DSH_DAILY_REPORT_TMEET_LOGIN_TIMEOUT_MS', 'DSH_DAILY_REPORT_TMEET_LOGIN_URL_TIMEOUT_MS',
+      'DSH_DAILY_REPORT_TMEET_LOGIN_STATUS_INTERVAL_MS', 'DSH_DAILY_REPORT_TMEET_LOGIN_STATUS_TIMEOUT_MS',
+    ]) saved[key] = process.env[key]
+    const setTimings = (timeout, urlTimeout, interval, statusTimeout) => {
+      process.env.DSH_DAILY_REPORT_TMEET_LOGIN_TIMEOUT_MS = String(timeout)
+      process.env.DSH_DAILY_REPORT_TMEET_LOGIN_URL_TIMEOUT_MS = String(urlTimeout)
+      process.env.DSH_DAILY_REPORT_TMEET_LOGIN_STATUS_INTERVAL_MS = String(interval)
+      process.env.DSH_DAILY_REPORT_TMEET_LOGIN_STATUS_TIMEOUT_MS = String(statusTimeout)
+    }
+    const headers = { host: '127.0.0.1:5600', 'content-type': 'application/json; charset=utf-8', origin: 'http://127.0.0.1:5600' }
+    const emptyLogin = { state: 'idle', url: null, code: null, error: null }
+    try {
+      setTimings(3000, 2000, 3000, 200)
+      const loginBacking = new Map()
+      const loginSub = makeLoginSubprocess()
+      let rejection
+      const loginHost = await openHost(loginBacking, loginSub, { requestRejection() { return rejection } })
+      const first = await api(loginHost, 'GET', 'tmeet-login')
+      check('login: initial GET is idle with all four fields', first.json, { ok: true, login: emptyLogin })
+      check('login: GET is no-store JSON', {
+        cache: first.headers?.['cache-control'], type: first.headers?.['content-type'],
+      }, { cache: 'no-store', type: 'application/json; charset=utf-8' })
+      check('login: there is no login route before start', await api(loginHost, 'GET', 'tmeet').then((r) => r.json?.ok), true)
+      check('login: POST without headers is 4xx and does not start', {
+        status: (await api(loginHost, 'POST', 'tmeet-login', { action: 'start' })).status, spawns: loginSub.logins.length,
+      }, { status: 415, spawns: 0 })
+      check('login: cross-site POST is rejected', (await api(loginHost, 'POST', 'tmeet-login', { action: 'start' }, false, {
+        host: '127.0.0.1:5600', 'content-type': 'application/json', 'sec-fetch-site': 'cross-site',
+      })).status, 403)
+      check('login: a foreign Origin is rejected', (await api(loginHost, 'POST', 'tmeet-login', { action: 'start' }, false, {
+        host: '127.0.0.1:5600', 'content-type': 'application/json', origin: 'http://evil.example',
+      })).status, 403)
+      rejection = 'blocked'
+      check('login: requestRejection wins before body parsing', {
+        status: (await api(loginHost, 'POST', 'tmeet-login', '{not json', true, headers)).status,
+        json: (await api(loginHost, 'POST', 'tmeet-login', { action: 'start' }, false, headers)).json,
+      }, { status: 403, json: { ok: false, error: 'forbidden' } })
+      rejection = undefined
+      check('login: malformed JSON is 400', (await api(loginHost, 'POST', 'tmeet-login', '{not json', true, headers)).status, 400)
+      check('login: non-object and unknown action are 400', [
+        (await api(loginHost, 'POST', 'tmeet-login', [], false, headers)).status,
+        (await api(loginHost, 'POST', 'tmeet-login', { action: 'logout' }, false, headers)).status,
+      ], [400, 400])
+      check('login: invalid bodies leave the state idle', (await api(loginHost, 'GET', 'tmeet-login')).json?.login, emptyLogin)
+
+      const started = await api(loginHost, 'POST', 'tmeet-login', { action: 'start' }, false, headers)
+      check('login: start returns pending at once', started.json, { ok: true, login: { state: 'pending', url: null, code: null, error: null } })
+      const startedAgain = await api(loginHost, 'POST', 'tmeet-login', { action: 'start' }, false, headers)
+      check('login: a second start while pending is idempotent', {
+        state: startedAgain.json?.login?.state, attempts: loginSub.logins.length,
+        argv: loginSub.logins[0]?.request?.argv,
+      }, { state: 'pending', attempts: 1, argv: [STUB_EXE, 'auth', 'login', '--no-browser'] })
+      const proc = loginSub.logins[0]
+      proc.push('Opening browser\r\n')
+      await sleep(60)
+      check('login: pending without a URL yet exposes a null url', (await api(loginHost, 'GET', 'tmeet-login')).json?.login, {
+        state: 'pending', url: null, code: null, error: null,
+      })
+      const url = 'https://meeting.tencent.com/authorize?code=SECRET-ABC123'
+      proc.push(`authorize url: ${url}\n`)
+      const captured = await waitForLogin(loginHost, (login) => login?.url === url)
+      check('login: stdout authorize url is captured while pending', captured.json?.login, { state: 'pending', url, code: null, error: null })
+      const openerCalls = () => loginSub.calls.filter((call) => call.argv?.[0] === browserOpenerArgv('x', process.platform)[0])
+      check('login: the system browser opener is asked to open the URL exactly once', openerCalls().map((call) => call.argv), [browserOpenerArgv(url, process.platform)])
+      check('login: opener argv contains no shell', openerCalls()[0]?.argv?.length, browserOpenerArgv(url, process.platform).length)
+      proc.push(`authorize url: ${url}\n`)
+      await sleep(80)
+      check('login: a repeated URL line does not spawn another opener', openerCalls().length, 1)
+      proc.pushErr('\u001b[31mwarning\u001b[0m')
+      proc.exit(0)
+      const done = await waitForLogin(loginHost, (login) => login?.state === 'done')
+      check('login: exit 0 becomes done and clears the URL', done.json?.login, { state: 'done', url: null, code: null, error: null })
+      check('login: terminal GET never echoes the URL', JSON.stringify(done.json).includes('SECRET-ABC123'), false)
+      check('login: the authorize credential is never persisted', JSON.stringify([...loginBacking].map(([name, table]) => [name, [...table]])).includes('SECRET-ABC123'), false)
+      check('login: exit 0 does not terminate the finished process', proc.terminateCalls, 0)
+
+      const restarted = await api(loginHost, 'POST', 'tmeet-login', { action: 'start' }, false, headers)
+      check('login: done -> start opens a fresh attempt', { state: restarted.json?.login?.state, attempts: loginSub.logins.length }, { state: 'pending', attempts: 2 })
+      const second = loginSub.logins[1]
+      const url2 = 'https://meeting.tencent.com/authorize?code=SECRET-STDERR'
+      second.pushErr(`\u001b[32mauthorize url: ${url2}\u001b[0m`)
+      const captured2 = await waitForLogin(loginHost, (login) => login?.url === url2)
+      check('login: ANSI-colored stderr URL without a newline is captured', captured2.json?.login?.url, url2)
+      check('login: the second attempt gets its own opener', openerCalls().length, 2)
+      const cancelled = await api(loginHost, 'POST', 'tmeet-login', { action: 'cancel' }, false, headers)
+      check('login: cancel becomes cancelled with a null URL', cancelled.json, { ok: true, login: { state: 'cancelled', url: null, code: null, error: null } })
+      check('login: cancel terminates the login process and aborts its signal', { terminated: second.terminateCalls >= 1, aborted: second.aborted }, { terminated: true, aborted: true })
+      second.exit(0)
+      await sleep(30)
+      check('login: a late exit after cancel is ignored', (await api(loginHost, 'GET', 'tmeet-login')).json?.login?.state, 'cancelled')
+      check('login: cancel is idempotent outside pending', (await api(loginHost, 'POST', 'tmeet-login', { action: 'cancel' }, false, headers)).json?.login?.state, 'cancelled')
+
+      await api(loginHost, 'POST', 'tmeet-login', { action: 'start' }, false, headers)
+      const third = loginSub.logins[2]
+      const disabled = await api(loginHost, 'POST', 'tmeet', { enabled: false })
+      check('login: turning the tmeet switch off auto-cancels a pending login', {
+        tmeet: disabled.json?.tmeet?.enabled, state: (await api(loginHost, 'GET', 'tmeet-login')).json?.login?.state, killed: third.terminateCalls >= 1,
+      }, { tmeet: false, state: 'cancelled', killed: true })
+      check('login: POST start is refused while disabled', (await api(loginHost, 'POST', 'tmeet-login', { action: 'start' }, false, headers)).json, { ok: false, code: 'disabled' })
+      check('login: POST start disabled returns 400, cancel still accepted', {
+        start: (await api(loginHost, 'POST', 'tmeet-login', { action: 'start' }, false, headers)).status,
+        cancel: (await api(loginHost, 'POST', 'tmeet-login', { action: 'cancel' }, false, headers)).json,
+      }, { start: 400, cancel: { ok: true, login: { state: 'cancelled', url: null, code: null, error: null } } })
+      check('login: GET still answers while disabled', (await api(loginHost, 'GET', 'tmeet-login')).json?.ok, true)
+      await api(loginHost, 'POST', 'tmeet', { enabled: true })
+      check('login: re-enabling the switch keeps GET healthy', (await api(loginHost, 'GET', 'tmeet')).json?.tmeet?.enabled, true)
+
+      loginSub.failNextSpawn(Object.assign(new Error('spawn tmeet ENOENT'), { code: 'ENOENT' }))
+      const enoent = await api(loginHost, 'POST', 'tmeet-login', { action: 'start' }, false, headers)
+      check('login: a sync ENOENT becomes failed/not-installed', enoent.json, { ok: true, login: { state: 'failed', url: null, code: 'not-installed', error: null } })
+
+      const beforeNonZero = loginSub.logins.length
+      await api(loginHost, 'POST', 'tmeet-login', { action: 'start' }, false, headers)
+      const bad = loginSub.logins[beforeNonZero]
+      bad.pushErr('\u001b[31merror: token=SECRET-STDERR-RAW\u001b[0m\n')
+      await sleep(60)
+      bad.exit(2)
+      const failed = await waitForLogin(loginHost, (login) => login?.state === 'failed')
+      check('login: a non-zero exit becomes failed/auth-failed', failed.json?.login, { state: 'failed', url: null, code: 'auth-failed', error: null })
+      check('login: raw stderr never reaches the response body', JSON.stringify(failed.json).includes('SECRET-STDERR-RAW'), false)
+      const statusBeforeStrict = (await api(loginHost, 'GET', 'tmeet-login')).json?.login
+      const strictHeaders = (extra) => ({ ...headers, ...extra })
+      const rejectedStrict = await Promise.all([
+        ['suffix-domain Origin', { origin: 'http://127.0.0.1:5600.evil.example' }],
+        ['malformed Origin', { origin: 'not a url' }],
+        ['https vs http request scheme', { origin: 'https://127.0.0.1:5600' }],
+        ['different port', { origin: 'http://127.0.0.1:5601' }],
+        ['userinfo in Origin', { origin: 'http://user@127.0.0.1:5600' }],
+        ['Origin with a path', { origin: 'http://127.0.0.1:5600/login' }],
+        ['multiple Origin values', { origin: ['http://127.0.0.1:5600', 'http://127.0.0.1:5600'] }],
+        ['cross-site fetch with matching Origin', { 'sec-fetch-site': 'cross-site' }],
+        ['same-site fetch with matching Origin', { 'sec-fetch-site': 'same-site' }],
+      ].map(async ([label, extra]) => {
+        const response = await api(loginHost, 'POST', 'tmeet-login', { action: 'cancel' }, false, strictHeaders(extra))
+        return [label, response.status]
+      }))
+      check('login: malformed or mismatched Origins are rejected 403', rejectedStrict, [
+        ['suffix-domain Origin', 403], ['malformed Origin', 403], ['https vs http request scheme', 403],
+        ['different port', 403], ['userinfo in Origin', 403], ['Origin with a path', 403],
+        ['multiple Origin values', 403], ['cross-site fetch with matching Origin', 403], ['same-site fetch with matching Origin', 403],
+      ])
+      check('login: rejected Origins leave the login state untouched', (await api(loginHost, 'GET', 'tmeet-login')).json?.login, statusBeforeStrict)
+      check('login: request without Origin and Sec-Fetch-Site still works for WebViews', (await api(loginHost, 'POST', 'tmeet-login', { action: 'cancel' }, false, {
+        host: '127.0.0.1:5600', 'content-type': 'application/json; charset=utf-8',
+      })).status, 200)
+      check('login: IPv6/localhost Host spellings are accepted for same-origin POST', [
+        (await api(loginHost, 'POST', 'tmeet-login', { action: 'cancel' }, false, { host: '[::1]:5600', 'content-type': 'application/json', origin: 'http://[::1]:5600' })).status,
+        (await api(loginHost, 'POST', 'tmeet-login', { action: 'cancel' }, false, { host: 'localhost:5600', 'content-type': 'application/json', origin: 'http://localhost:5600' })).status,
+        (await api(loginHost, 'POST', 'tmeet-login', { action: 'cancel' }, false, { host: '127.0.0.1:5600', 'content-type': 'application/json', origin: 'null', 'sec-fetch-site': 'same-origin' })).status,
+      ], [200, 200, 200])
+
+      // A hung login whose auth status reports a recognized success.
+      setTimings(2000, 2000, 60, 100)
+      const statusSub = makeLoginSubprocess()
+      statusSub.setStatusReply(() => ({ exitCode: 0, stdout: '\u001b[32mLogin successful.\u001b[0m\n' }))
+      const statusHost = await openHost(new Map(), statusSub)
+      await api(statusHost, 'POST', 'tmeet-login', { action: 'start' }, false, headers)
+      const byStatus = await waitForLogin(statusHost, (login) => login?.state === 'done')
+      check('login: auth status success marks a hung login done', byStatus.json?.login, { state: 'done', url: null, code: null, error: null })
+      check('login: status-done terminates the login CLI and probes use auth status', {
+        killed: statusSub.logins[0]?.terminateCalls >= 1,
+        probes: statusSub.calls.some((call) => call.argv?.[1] === 'auth' && call.argv?.[2] === 'status'),
+      }, { killed: true, probes: true })
+      await statusHost.dispose()
+
+      // A done -> start relogin must only trust the CLI exit, never the probe.
+      setTimings(2000, 2000, 40, 60)
+      const relogSub = makeLoginSubprocess()
+      const relogHost = await openHost(new Map(), relogSub)
+      await api(relogHost, 'POST', 'tmeet-login', { action: 'start' }, false, headers)
+      relogSub.logins[0].exit(0)
+      await waitForLogin(relogHost, (login) => login?.state === 'done')
+      relogSub.setStatusReply(() => ({ exitCode: 0, stdout: 'Login successful.\n' }))
+      await api(relogHost, 'POST', 'tmeet-login', { action: 'start' }, false, headers)
+      await sleep(140)
+      check('login: a relogin attempt ignores auth status success and keeps pending', {
+        state: (await api(relogHost, 'GET', 'tmeet-login')).json?.login?.state, attempts: relogSub.logins.length,
+      }, { state: 'pending', attempts: 2 })
+      relogSub.logins[1].exit(0)
+      check('login: the relogin still finishes via exit 0', (await waitForLogin(relogHost, (login) => login?.state === 'done')).json?.login?.state, 'done')
+      await relogHost.dispose()
+
+      // No URL within the short budget.
+      setTimings(3000, 80, 3000, 200)
+      const noUrlSub = makeLoginSubprocess()
+      const noUrlHost = await openHost(new Map(), noUrlSub)
+      await api(noUrlHost, 'POST', 'tmeet-login', { action: 'start' }, false, headers)
+      const noUrl = await waitForLogin(noUrlHost, (login) => login?.state === 'failed')
+      check('login: no https URL in time becomes failed/no-url', { login: noUrl.json?.login, killed: noUrlSub.logins[0]?.terminateCalls >= 1 }, {
+        login: { state: 'failed', url: null, code: 'no-url', error: null }, killed: true,
+      })
+      await noUrlHost.dispose()
+
+      // The whole-login timeout.
+      setTimings(80, 3000, 3000, 100)
+      const timeoutSub = makeLoginSubprocess()
+      const timeoutHost = await openHost(new Map(), timeoutSub)
+      await api(timeoutHost, 'POST', 'tmeet-login', { action: 'start' }, false, headers)
+      const timedOut = await waitForLogin(timeoutHost, (login) => login?.state === 'timeout')
+      check('login: the login budget ends in timeout', { login: timedOut.json?.login, killed: timeoutSub.logins[0]?.terminateCalls >= 1 }, {
+        login: { state: 'timeout', url: null, code: 'timeout', error: null }, killed: true,
+      })
+      await timeoutHost.dispose()
+
+      // Plugin dispose mid-attempt kills the CLI and clears the URL.
+      setTimings(3000, 2000, 3000, 200)
+      await api(loginHost, 'POST', 'tmeet-login', { action: 'start' }, false, headers)
+      const last = loginSub.logins.at(-1)
+      last.push(`authorize url: ${url}\n`)
+      await waitForLogin(loginHost, (login) => login?.url === url)
+      await loginHost.dispose()
+      check('login: dispose cancels and clears the URL, and kills the CLI', {
+        state: (await api(loginHost, 'GET', 'tmeet-login')).json?.login?.state,
+        url: (await api(loginHost, 'GET', 'tmeet-login')).json?.login?.url,
+        killed: last.terminateCalls >= 1,
+      }, { state: 'cancelled', url: null, killed: true })
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+    }
+  }
 
   console.log('')
   console.log(`tmeet: ${checks - failures}/${checks} checks passed`)

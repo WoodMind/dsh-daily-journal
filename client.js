@@ -170,9 +170,9 @@ window.__ModuleLoader__.load({
       scheduleSaved: '定时设置已保存。',
       scheduleOffShort: '关',
       tmeetTitle: '腾讯会议',
-      tmeetHint: '自动读取已结束的腾讯会议，生成日报时写入工作部分的「腾讯会议」。',
+      tmeetHint: '仅读取登录账号下已结束的会议，生成日报时写入工作部分的『腾讯会议』。平时用微信小程序、客户端还是手机端开会均可，只要授权同一个腾讯会议账号。',
       tmeetEnabledLabel: '读取腾讯会议',
-      tmeetEnabledHint: '开启后，生成日报时会自动读取已结束的会议；需要本机已登录 tmeet。',
+      tmeetEnabledHint: '开启后，生成日报时会自动读取已结束的会议；未登录时可点下方按钮登录腾讯会议。',
       tmeetDisabledHint: '已关闭：生成日报时不会读取腾讯会议。',
       tmeetOnShort: '开',
       tmeetOffShort: '关',
@@ -183,7 +183,27 @@ window.__ModuleLoader__.load({
       tmeetOk: '连接正常',
       tmeetOkCount: '上次同步成功 · 读取 {count} 场',
       tmeetOkTime: '连接正常 · {time}',
-      tmeetNotLoggedIn: '未登录腾讯会议，请在终端运行 tmeet auth login',
+      tmeetNotLoggedIn: '未登录腾讯会议，请先登录。',
+      tmeetLoginRegion: '腾讯会议登录',
+      tmeetLoginButton: '登录腾讯会议',
+      tmeetLoginAgain: '重新登录',
+      tmeetLoginRetry: '重新登录',
+      tmeetLoginCancel: '取消登录',
+      tmeetLoginPending: '已尝试打开浏览器授权页面。若没有弹出，请点下面的链接打开。',
+      tmeetLoginWaiting: '正在获取授权链接…',
+      tmeetLoginOpenLink: '打开腾讯会议授权页面',
+      tmeetLoginDone: '已登录腾讯会议。重新生成日报后会把本次会议写入日报。',
+      tmeetLoginTimeout: '登录等待超时，请重新登录。',
+      tmeetLoginNoUrl: '没有获取到腾讯会议授权链接，请重新登录。',
+      tmeetLoginNotInstalled: '未找到 tmeet，无法登录腾讯会议。请先安装后再试。',
+      tmeetLoginSpawnFailed: '无法启动腾讯会议登录，请稍后重试。',
+      tmeetLoginAuthFailed: '腾讯会议登录没有完成，请重新登录。',
+      tmeetLoginDisabled: '请先开启「读取腾讯会议」再登录。',
+      tmeetLoginFailed: '登录没有完成，请重新登录。',
+      tmeetLoginLoadFailed: '读取腾讯会议登录状态失败，请稍后重试。',
+      tmeetLoginStartFailed: '无法开始登录，请稍后重试。',
+      tmeetLoginCancelFailed: '取消登录没有成功，请稍后重试。',
+      tmeetLoginPollFailed: '暂时无法确认登录状态，正在重试…',
       tmeetNotInstalled: '未找到 tmeet，请先安装或配置。',
       tmeetFailed: '同步失败：{error}',
       tmeetUnknownError: '未知错误',
@@ -364,9 +384,9 @@ window.__ModuleLoader__.load({
       scheduleSaved: 'Schedule saved.',
       scheduleOffShort: 'Off',
       tmeetTitle: 'Tencent Meeting',
-      tmeetHint: 'Reads finished Tencent Meeting sessions automatically and writes them into the Work section of the daily report under “Tencent Meeting”.',
+      tmeetHint: 'Only finished meetings under the signed-in account are read, and they are written to the “Tencent Meeting” block in the Work section when the report is built. Meetings held in the WeChat mini program, desktop client, or mobile app all count, as long as you authorize the same Tencent Meeting account.',
       tmeetEnabledLabel: 'Read Tencent Meeting',
-      tmeetEnabledHint: 'When on, finished meetings are read automatically while building the report. Requires tmeet to be signed in on this Mac.',
+      tmeetEnabledHint: 'When on, finished meetings are read automatically while building the report. If you are signed out, sign in to Tencent Meeting from the button below.',
       tmeetDisabledHint: 'Off — meetings are not read when the report is built.',
       tmeetOnShort: 'On',
       tmeetOffShort: 'Off',
@@ -377,7 +397,27 @@ window.__ModuleLoader__.load({
       tmeetOk: 'Connected',
       tmeetOkCount: 'Last sync succeeded · {count} meetings read',
       tmeetOkTime: 'Connected · {time}',
-      tmeetNotLoggedIn: 'Not signed in to Tencent Meeting. Run tmeet auth login in a terminal.',
+      tmeetNotLoggedIn: 'Not signed in to Tencent Meeting. Please sign in.',
+      tmeetLoginRegion: 'Tencent Meeting sign-in',
+      tmeetLoginButton: 'Sign in to Tencent Meeting',
+      tmeetLoginAgain: 'Sign in again',
+      tmeetLoginRetry: 'Sign in again',
+      tmeetLoginCancel: 'Cancel sign-in',
+      tmeetLoginPending: 'Tried to open the authorization page in your browser. If no window appeared, use the link below.',
+      tmeetLoginWaiting: 'Fetching the authorization link…',
+      tmeetLoginOpenLink: 'Open the Tencent Meeting authorization page',
+      tmeetLoginDone: 'Signed in to Tencent Meeting. Rebuild the report to include this meeting.',
+      tmeetLoginTimeout: 'Sign-in timed out. Please sign in again.',
+      tmeetLoginNoUrl: 'No Tencent Meeting authorization link was received. Please sign in again.',
+      tmeetLoginNotInstalled: 'tmeet was not found, so Tencent Meeting cannot be signed in. Install it and try again.',
+      tmeetLoginSpawnFailed: 'Could not start Tencent Meeting sign-in. Please try again.',
+      tmeetLoginAuthFailed: 'Tencent Meeting sign-in did not complete. Please sign in again.',
+      tmeetLoginDisabled: 'Turn on “Read Tencent Meeting” before signing in.',
+      tmeetLoginFailed: 'Sign-in did not complete. Please sign in again.',
+      tmeetLoginLoadFailed: 'Could not read Tencent Meeting sign-in status. Please try again.',
+      tmeetLoginStartFailed: 'Could not start sign-in. Please try again.',
+      tmeetLoginCancelFailed: 'Could not cancel sign-in. Please try again.',
+      tmeetLoginPollFailed: 'Could not confirm the sign-in status yet — retrying…',
       tmeetNotInstalled: 'tmeet was not found. Install or configure it first.',
       tmeetFailed: 'Sync failed: {error}',
       tmeetUnknownError: 'unknown error',
@@ -427,13 +467,14 @@ window.__ModuleLoader__.load({
       return new URL(String(path).replace(/^\/+/, ''), base).href
     }
 
-    /** One JSON request against this plugin's API. */
-    async function call(method, body) {
+    /** One JSON request against this plugin's API. `signal` lets a poll stop an in-flight read. */
+    async function call(method, body, signal) {
       const url = apiUrl(`daily-report/api/${method}`)
       const response = await fetch(url, {
         method: body === undefined ? 'GET' : 'POST',
         headers: body === undefined ? undefined : { 'content-type': 'application/json' },
         body: body === undefined ? undefined : JSON.stringify(body),
+        ...(signal === undefined ? {} : { signal }),
       })
       const text = await response.text()
       let parsed
@@ -656,6 +697,36 @@ window.__ModuleLoader__.load({
     const KIND_ORDER = [['done', 'kindDone'], ['doing', 'kindDoing'], ['note', 'kindNote']]
     const MONO = 'var(--drj-mono, ui-monospace, "SF Mono", Menlo, monospace)'
     let instanceSeq = 0
+
+    // ------------------------------------------------------ tmeet sign-in ---
+    // The backend runs `tmeet auth login --no-browser` itself and exposes the
+    // attempt over /tmeet-login. Only four plain fields cross the wire; every
+    // human sentence is chosen here by `code`, so a raw server error string is
+    // never put on screen, and the one-time authorization URL never leaves the
+    // href of its own link.
+    const TMEET_LOGIN_STATES = ['idle', 'pending', 'done', 'failed', 'timeout', 'cancelled']
+    const TMEET_LOGIN_POLL_MS = 1000
+    function normalizeTmeetLogin(info) {
+      if (info === null || typeof info !== 'object') return null
+      const state = typeof info.state === 'string' && TMEET_LOGIN_STATES.includes(info.state) ? info.state : ''
+      if (state === '') return null
+      const rawUrl = typeof info.url === 'string' ? info.url.trim() : ''
+      const url = /^https:\/\//i.test(rawUrl) ? rawUrl : null
+      const rawCode = typeof info.code === 'string' ? info.code.trim() : ''
+      const code = rawCode.length > 0 ? rawCode : null
+      return { state, url, code }
+    }
+    /** The safe sentence for a login failure: chosen by code, never server prose. */
+    function tmeetLoginFailureText(login, t) {
+      if (login.state === 'timeout') return t('tmeetLoginTimeout')
+      if (login.code === 'not-installed') return t('tmeetLoginNotInstalled')
+      if (login.code === 'spawn-failed') return t('tmeetLoginSpawnFailed')
+      if (login.code === 'timeout') return t('tmeetLoginTimeout')
+      if (login.code === 'no-url') return t('tmeetLoginNoUrl')
+      if (login.code === 'disabled') return t('tmeetLoginDisabled')
+      if (login.code === 'auth-failed') return t('tmeetLoginAuthFailed')
+      return t('tmeetLoginFailed')
+    }
 
     function categoryLabel(key, t) {
       if (key === 'work') return t('categoryWork')
@@ -1892,6 +1963,19 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
 .dsh-dr-schedstatusvalue.is-ok { color: var(--drj-ok-ink); }
 .dsh-dr-schedstatusvalue.is-bad { color: var(--drj-bad-ink); }
 .dsh-dr-tmeetstatus .dsh-dr-schedstatusvalue { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+/* Tencent Meeting sign-in: a quiet tile under the status, with one prominent
+   outline button. The authorization URL appears only in the link's href. */
+.dsh-dr-login { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 11px 12px; border: 1px solid var(--drj-hairline); border-radius: 12px; background: var(--drj-tile); font-size: 12.5px; line-height: 1.6; }
+.dsh-dr-loginstatus { margin: 0; color: var(--drj-text); font-weight: 500; overflow-wrap: anywhere; }
+.dsh-dr-loginstatus.is-bad { color: var(--drj-bad-ink); }
+.dsh-dr-loginerror { margin: 0; color: var(--drj-bad-ink); font-size: 12px; overflow-wrap: anywhere; }
+.dsh-dr-loginactions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.dsh-dr-loginlink { color: var(--drj-accent-ink); font-size: 12.5px; font-weight: 500; text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; border-radius: 4px; }
+.dsh-dr-loginlink:hover { color: var(--drj-primary-hover); }
+.dsh-dr-loginlink:focus-visible { outline: 2px solid var(--drj-primary); outline-offset: 2px; }
+.dsh-dr-loginbtn { appearance: none; display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 34px; padding: 0 14px; border: 1px solid var(--drj-accent-border); border-radius: 10px; background: var(--drj-blue-soft); color: var(--drj-accent-ink); cursor: pointer; font-size: 12.5px; font-weight: 600; line-height: 1.2; white-space: nowrap; }
+.dsh-dr-loginbtn:hover:not(:disabled) { border-color: var(--drj-accent-ink); background: var(--drj-blue-soft-border); }
+.dsh-dr-loginbtn:disabled { opacity: .45; cursor: default; }
 .dsh-dr-schedactions { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 8px; }
 @media (min-width: 760px) { .dsh-dr-settings .dsh-dr-tabs { font-size: 13.5px; } }
 `
@@ -1960,6 +2044,11 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
       const [tmeet, setTmeet] = useState(undefined)
       const [tmeetError, setTmeetError] = useState('')
       const [tmeetLoading, setTmeetLoading] = useState(true)
+      // In-Settings Tencent Meeting sign-in: the attempt read from the host,
+      // any safe request failure of our own, and which POST is in flight.
+      const [tmeetLogin, setTmeetLogin] = useState(undefined)
+      const [tmeetLoginError, setTmeetLoginError] = useState('')
+      const [tmeetLoginBusy, setTmeetLoginBusy] = useState('')
       const [view, setView] = useState('read')
       const [pane, setPane] = useState('entries')
       const [detailTab, setDetailTab] = useState('')
@@ -2105,6 +2194,53 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         }
       }, [t])
 
+      // Sign-in goes through its own endpoint: GET reads the attempt, POST
+      // {action} starts or cancels it. The host owns the CLI; the panel only
+      // mirrors the four plain fields and turns `code` into safe words.
+      const loadTmeetLogin = useCallback(async () => {
+        try {
+          const result = await call('tmeet-login')
+          const login = normalizeTmeetLogin(result?.login)
+          if (login === null) throw new Error('unexpected response')
+          setTmeetLogin(login)
+          setTmeetLoginError('')
+        } catch {
+          setTmeetLoginError(t('tmeetLoginLoadFailed'))
+        }
+      }, [t])
+
+      const startTmeetLogin = async () => {
+        if (busy !== '' || tmeetLoginBusy !== '') return
+        setTmeetLoginBusy('start')
+        setTmeetLoginError('')
+        try {
+          const result = await call('tmeet-login', { action: 'start' })
+          const login = normalizeTmeetLogin(result?.login)
+          if (login === null) throw new Error('unexpected response')
+          setTmeetLogin(login)
+        } catch {
+          setTmeetLoginError(t('tmeetLoginStartFailed'))
+        } finally {
+          setTmeetLoginBusy((current) => (current === 'start' ? '' : current))
+        }
+      }
+
+      const cancelTmeetLogin = async () => {
+        if (tmeetLoginBusy !== '') return
+        setTmeetLoginBusy('cancel')
+        setTmeetLoginError('')
+        try {
+          const result = await call('tmeet-login', { action: 'cancel' })
+          const login = normalizeTmeetLogin(result?.login)
+          if (login === null) throw new Error('unexpected response')
+          setTmeetLogin(login)
+        } catch {
+          setTmeetLoginError(t('tmeetLoginCancelFailed'))
+        } finally {
+          setTmeetLoginBusy((current) => (current === 'cancel' ? '' : current))
+        }
+      }
+
       useEffect(() => {
         void refreshList().catch((cause) => {
           setError(describeError(cause, t))
@@ -2120,7 +2256,8 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         void loadRepos().catch(() => {})
         void loadSettings().catch(() => {})
         void loadTmeet()
-      }, [loadTargets, loadRepos, loadSettings, loadTmeet])
+        void loadTmeetLogin()
+      }, [loadTargets, loadRepos, loadSettings, loadTmeet, loadTmeetLogin])
 
       useEffect(() => {
         setDetailTab('')
@@ -2128,6 +2265,45 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         void loadReport(date)
         void loadEntries(date).catch((cause) => setError(describeError(cause, t)))
       }, [date, loadReport, loadEntries, t])
+
+      // Poll only while an attempt is pending, with the meeting pane on screen
+      // and meeting reading switched on: leaving the pane or turning the switch
+      // off tears the timer down and aborts any in-flight read. Every tick
+      // schedules the next one only after it has finished.
+      const tmeetLoginState = tmeetLogin === undefined ? 'idle' : tmeetLogin.state
+      const tmeetPaneVisible = view === 'manage' && pane === 'tmeet'
+      const tmeetEnabled = tmeet !== undefined && tmeet.enabled === true
+      useEffect(() => {
+        if (tmeetLoginState !== 'pending' || !tmeetEnabled || !tmeetPaneVisible) return undefined
+        let cancelled = false
+        let handle = null
+        let controller = null
+        const tick = async () => {
+          handle = null
+          let next = null
+          controller = typeof AbortController === 'function' ? new AbortController() : null
+          try {
+            const result = await call('tmeet-login', undefined, controller === null ? undefined : controller.signal)
+            next = normalizeTmeetLogin(result?.login)
+            if (!cancelled && next !== null) {
+              setTmeetLogin(next)
+              setTmeetLoginError('')
+            }
+          } catch {
+            if (!cancelled && (controller === null || !controller.signal.aborted)) setTmeetLoginError(t('tmeetLoginPollFailed'))
+          }
+          if (cancelled) return
+          // Only a tick that still saw `pending` re-arms the timer; done, failed,
+          // timeout and cancelled all end the chain on their own.
+          if (next === null || next.state === 'pending') handle = setTimeout(tick, TMEET_LOGIN_POLL_MS)
+        }
+        handle = setTimeout(tick, TMEET_LOGIN_POLL_MS)
+        return () => {
+          cancelled = true
+          if (handle !== null) clearTimeout(handle)
+          if (controller !== null) { try { controller.abort() } catch {} }
+        }
+      }, [tmeetLoginState, tmeetEnabled, tmeetPaneVisible, t])
 
       const today = dateKey(Date.now())
       const yesterday = dateKey(Date.now() - 86400000)
@@ -2239,6 +2415,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         await loadReport(viewRef.current)
         if (entriesRef.current) await loadEntries(entriesRef.current)
         await loadTmeet()
+        await loadTmeetLogin()
         return t('refreshed')
       })
 
@@ -2273,7 +2450,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
 
       const retryAll = () => {
         setError('')
-        const tasks = [refreshList(), loadTargets(), loadRepos(), loadSettings(), loadTmeet()]
+        const tasks = [refreshList(), loadTargets(), loadRepos(), loadSettings(), loadTmeet(), loadTmeetLogin()]
         if (date) { tasks.push(loadReport(date), loadEntries(date)) }
         return Promise.allSettled(tasks).then((results) => {
           const failed = results.find((result) => result.status === 'rejected')
@@ -2881,9 +3058,13 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
 
       // ---------------------------------------------------------- settings view ---
 
-      const tmeetEnabled = tmeet !== undefined && tmeet.enabled === true
       const tmeetStatus = () => {
         const last = tmeet?.last ?? null
+        // A finished sign-in replaces the stale "not signed in" failure (or any
+        // other failure from before the login) with the green hint. A healthy
+        // last sync keeps its own wording.
+        const lastOk = last !== null && typeof last === 'object' && last.ok === true && last.code !== 'not-logged-in'
+        if (tmeetLoginState === 'done' && !lastOk) return { tone: 'ok', text: t('tmeetLoginDone') }
         if (last === null || typeof last !== 'object') return { tone: 'off', text: t('tmeetNotSynced') }
         if (last.ok === true) {
           if (typeof last.count === 'number') return { tone: 'ok', text: fill(t('tmeetOkCount'), { count: last.count }) }
@@ -3151,13 +3332,70 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         ]),
       ])
 
+      // The sign-in area sits under the connection status. It only exists while
+      // the meeting reading switch is on: with the switch off the host refuses
+      // `start` and cancels any attempt, so nothing about sign-in is offered.
+      const tmeetLoginBlock = (() => {
+        if (!tmeetEnabled) return null
+        const state = tmeetLoginState
+        const last = tmeet?.last && typeof tmeet.last === 'object' ? tmeet.last : null
+        const notLogged = last !== null && last.code === 'not-logged-in'
+        const active = state === 'pending' || state === 'done' || state === 'failed' || state === 'timeout'
+        const show = active || (notLogged && (state === 'idle' || state === 'cancelled'))
+        if (!show) return null
+        const url = tmeetLogin !== undefined && tmeetLogin.url !== null ? tmeetLogin.url : null
+        const children = []
+        if (tmeetLoginError.length > 0) children.push(h('p', { key: 'lerr', className: 'dsh-dr-loginerror' }, tmeetLoginError))
+        if (state === 'pending') {
+          if (url !== null) {
+            children.push(h('p', { key: 'msg', className: 'dsh-dr-loginstatus' }, t('tmeetLoginPending')))
+            children.push(h('a', { key: 'url', className: 'dsh-dr-loginlink', href: url, target: '_blank', rel: 'noopener noreferrer' }, t('tmeetLoginOpenLink')))
+          } else {
+            children.push(h('p', { key: 'msg', className: 'dsh-dr-loginstatus' }, t('tmeetLoginWaiting')))
+          }
+          children.push(h('div', { key: 'actions', className: 'dsh-dr-loginactions' }, [
+            h('button', {
+              key: 'cancel', type: 'button', className: 'dsh-dr-linkbtn dsh-dr-logincancel', disabled: tmeetLoginBusy !== '',
+              onClick: () => { void cancelTmeetLogin() },
+            }, t('tmeetLoginCancel')),
+          ]))
+        } else if (state === 'done') {
+          children.push(h('div', { key: 'actions', className: 'dsh-dr-loginactions' }, [
+            h('button', {
+              key: 'again', type: 'button', className: 'dsh-dr-linkbtn dsh-dr-loginagain', disabled: tmeetLoginBusy !== '',
+              onClick: () => { void startTmeetLogin() },
+            }, t('tmeetLoginAgain')),
+          ]))
+        } else if (state === 'failed' || state === 'timeout') {
+          children.push(h('p', { key: 'msg', className: 'dsh-dr-loginstatus is-bad' }, tmeetLoginFailureText(tmeetLogin ?? { state, code: null }, t)))
+          children.push(h('div', { key: 'actions', className: 'dsh-dr-loginactions' }, [
+            h('button', {
+              key: 'retry', type: 'button', className: 'dsh-dr-loginbtn dsh-dr-loginretry', disabled: tmeetLoginBusy !== '' || busy !== '',
+              onClick: () => { void startTmeetLogin() },
+            }, t('tmeetLoginRetry')),
+          ]))
+        } else if (notLogged) {
+          children.push(h('div', { key: 'actions', className: 'dsh-dr-loginactions' }, [
+            h('button', {
+              key: 'login', type: 'button', className: 'dsh-dr-loginbtn', disabled: tmeetLoginBusy !== '' || busy !== '',
+              onClick: () => { void startTmeetLogin() },
+            }, t('tmeetLoginButton')),
+          ]))
+        }
+        if (children.length === 0) return null
+        return h('div', {
+          key: 'login', className: 'dsh-dr-login', role: 'group', 'aria-label': t('tmeetLoginRegion'),
+          'data-login-state': state, 'aria-live': 'polite',
+        }, children)
+      })()
+
       const tmeetPane = h('section', { key: 'tmeet', id: `${uid}-mp-tmeet`, role: 'tabpanel', 'aria-labelledby': `${uid}-mt-tmeet`, className: 'dsh-dr-card dsh-dr-pane dsh-dr-tmeetpane' }, [
         paneHead(t('tmeetTitle'), t('tmeetHint'), null),
         h('div', { key: 'body', className: 'dsh-dr-schedform' }, [
           tmeetError.length > 0
             ? h('div', { key: 'err', className: 'dsh-dr-inlineerror', role: 'alert', style: { marginTop: 0 } }, [
                 h('span', { key: 't', className: 'dsh-dr-inlinerrtext' }, fill(t('tmeetLoadFailed'), { error: tmeetError })),
-                h('button', { key: 'r', type: 'button', className: 'dsh-dr-linkbtn', disabled: tmeetLoading, onClick: () => { void loadTmeet() } }, t('retry')),
+                h('button', { key: 'r', type: 'button', className: 'dsh-dr-linkbtn', disabled: tmeetLoading, onClick: () => { void loadTmeet(); void loadTmeetLogin() } }, t('retry')),
               ])
             : null,
           tmeet === undefined
@@ -3178,6 +3416,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
                   h('span', { key: 'l', className: 'dsh-dr-schedstatuslabel' }, t('tmeetStatusLabel')),
                   h('span', { key: 'v', className: 'dsh-dr-schedstatusvalue' + (tmeetState.tone === 'ok' ? ' is-ok' : tmeetState.tone === 'bad' ? ' is-bad' : ' is-off') }, tmeetState.text),
                 ]),
+                tmeetLoginBlock,
               ],
         ]),
       ])
