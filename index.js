@@ -29,6 +29,7 @@ import { PUSH_KINDS, labelOf, normaliseTarget, redactTarget } from './lib/target
 import { enabledRepos, expandPath, normaliseRepo, repoLabel } from './lib/repos.js'
 import { entriesOf, hasEntries, normaliseEntry, entryKey } from './lib/entries.js'
 import { descriptionOf, renderIcs, summaryOf } from './lib/ics.js'
+import { scopedManualMarkdown } from './lib/manual.js'
 import { writeCalendarEvent } from './lib/calendar.js'
 import { startDailyRunner } from './lib/scheduler.js'
 import { dayWindow, localDateKey, shiftDate, windowOf } from './lib/dates.js'
@@ -54,6 +55,9 @@ export const inject = ['tools', 'sessionQuery', 'storageDomain']
  * when the plugin loads, so a fix reaches reports that already exist.
  */
 const RENDER_VERSION = 9
+
+/** Longest manual report body accepted by `report-edit`, in characters. */
+const MAX_REPORT_MARKDOWN = 200000
 
 /**
  * A fixed, safe summary for the last tmeet failure.
@@ -393,13 +397,26 @@ export async function apply(ctx, config) {
       files: (Array.isArray(snapshot.files) ? snapshot.files : []).filter((file) => fileSet.has(file?.file)),
       stats: scopedStats,
     }
-    const markdown = renderMarkdown(scopedSnapshot, { entries: scopedEntries, repos: rules, categories: chosen })
-    return {
+    // A user-edited body is authoritative: never re-render over it. The whole
+    // report returns the stored text verbatim with its built stats; a partial
+    // scope gets only the `## <label>` sections it is allowed to see, under a
+    // fresh title — never the full summary or another category's lines.
+    const manual = typeof record.manualMarkdown === 'string'
+    const coversAll = all.length > 0 && keys.length === all.length && all.every((category) => keys.includes(category.key))
+    const manualMarkdown = manual
+      ? coversAll
+        ? record.manualMarkdown
+        : scopedManualMarkdown(record.manualMarkdown, chosen, record.date)
+      : undefined
+    const markdown = manual
+      ? manualMarkdown
+      : renderMarkdown(scopedSnapshot, { entries: scopedEntries, repos: rules, categories: chosen })
+    const view = {
       ...record,
       markdown,
       renderVersion: RENDER_VERSION,
       snapshot: scopedSnapshot,
-      stats: scopedStats,
+      stats: coversAll && manual ? (record.stats ?? scopedStats) : scopedStats,
       entries: hasEntries(scopedEntries)
         ? {
             done: scopedEntries.done.map((entry) => entry.text),
@@ -412,6 +429,9 @@ export async function apply(ctx, config) {
         repos: [...new Set(commits.map((commit) => commit.repo))],
       },
     }
+    if (manual) view.manualMarkdown = manualMarkdown
+    else delete view.manualMarkdown
+    return view
   }
 
   /** Build (and store) one day's report. */
@@ -491,7 +511,12 @@ export async function apply(ctx, config) {
     // Hand-written lines are read fresh on every build: they are the person's
     // own words about the day, and re-building must never drop them.
     const entries = entriesOf(store.entries, date)
-    const markdown = options.markdown ?? renderMarkdown(snapshot, { entries, repos: categoryRules(), categories: currentCategories() })
+    // A manual edit survives every rebuild: snapshot and stats stay fresh, the
+    // prose stays what the person wrote. Only an explicit reset (or a newly
+    // saved edit) replaces it.
+    const inheritedManual = typeof previous?.manualMarkdown === 'string' ? previous.manualMarkdown : undefined
+    const markdown =
+      options.markdown ?? inheritedManual ?? renderMarkdown(snapshot, { entries, repos: categoryRules(), categories: currentCategories() })
     const now = Date.now()
     const record = {
       date,
@@ -501,6 +526,7 @@ export async function apply(ctx, config) {
       updatedAt: now,
       status: 'ready',
       markdown,
+      ...(inheritedManual !== undefined ? { manualMarkdown: inheritedManual } : {}),
       renderVersion: RENDER_VERSION,
       snapshot,
       stats: snapshot.stats,
@@ -748,12 +774,57 @@ export async function apply(ctx, config) {
   async function reweave(date, { touch = true } = {}) {
     const record = read(date)
     if (record === undefined) return
+    // A manually edited body is never re-rendered by category, entry or
+    // version refreshes; only reset (or an explicit new save) changes it.
+    if (typeof record.manualMarkdown === 'string') return record
     const markdown = renderMarkdown(record.snapshot ?? {}, {
       entries: entriesOf(store.entries, date),
       repos: categoryRules(),
       categories: currentCategories(),
     })
     await store.table.put(date, { ...record, markdown, renderVersion: RENDER_VERSION, updatedAt: touch ? Date.now() : record.updatedAt })
+  }
+
+  /** A strictly increasing timestamp, even for two writes in one millisecond. */
+  function nextUpdatedAt(record) {
+    return Math.max(Date.now(), (Number.isFinite(record?.updatedAt) ? record.updatedAt : 0) + 1)
+  }
+
+  /**
+   * Store a user-edited body. Both `markdown` (what every reader and export
+   * uses) and `manualMarkdown` (the marker that keeps rebuilds/reweaves away
+   * from the prose) carry the same normalized text; snapshot, stats, sources
+   * and renderVersion are left exactly as built.
+   * @param {string} date - an existing report's day.
+   * @param {string} markdown - validated, LF-normalized text.
+   * @returns {Promise<object>} the full stored record.
+   */
+  async function saveReportEdit(date, markdown) {
+    const record = read(date)
+    if (record === undefined) throw new Error(`no report for ${date}`)
+    const updated = { ...record, markdown, manualMarkdown: markdown, updatedAt: nextUpdatedAt(record) }
+    await store.table.put(date, updated)
+    return updated
+  }
+
+  /**
+   * Drop the manual body and render the report again from what is stored
+   * now: the snapshot, live hand-written entries and current categories.
+   * @param {string} date - an existing report's day.
+   * @returns {Promise<object>} the re-rendered record without `manualMarkdown`.
+   */
+  async function resetReportEdit(date) {
+    const record = read(date)
+    if (record === undefined) throw new Error(`no report for ${date}`)
+    const markdown = renderMarkdown(record.snapshot ?? {}, {
+      entries: entriesOf(store.entries, date),
+      repos: categoryRules(),
+      categories: currentCategories(),
+    })
+    const updated = { ...record, markdown, renderVersion: RENDER_VERSION, updatedAt: nextUpdatedAt(record) }
+    delete updated.manualMarkdown
+    await store.table.put(date, updated)
+    return updated
   }
 
   /**
@@ -1583,6 +1654,45 @@ export async function apply(ctx, config) {
                 const date = url.searchParams.get('date') ?? ''
                 const record = read(date)
                 sendJson(res, record === undefined ? 404 : 200, record === undefined ? { ok: false, error: 'not found' } : { ok: true, report: record })
+                return
+              }
+              if (method === 'report-edit') {
+                if (req.method !== 'POST') {
+                  sendJson(res, 405, { ok: false, error: 'method not allowed' })
+                  return
+                }
+                if (!sameOriginRequest(req)) {
+                  sendJson(res, 403, { ok: false, error: 'forbidden' })
+                  return
+                }
+                const body = await readJsonObject(req)
+                if (body === null) {
+                  sendJson(res, 400, { ok: false, code: 'bad-request', error: 'request body must be a JSON object' })
+                  return
+                }
+                const date = typeof body.date === 'string' ? body.date : ''
+                if (read(date) === undefined) {
+                  sendJson(res, 404, { ok: false, code: 'report-not-found', error: `no report for ${date}` })
+                  return
+                }
+                if (body.reset === true) {
+                  sendJson(res, 200, { ok: true, report: await resetReportEdit(date) })
+                  return
+                }
+                if (typeof body.markdown !== 'string') {
+                  sendJson(res, 400, { ok: false, code: 'invalid-markdown', error: 'markdown must be a non-empty string' })
+                  return
+                }
+                const markdown = body.markdown.replace(/\r\n/g, '\n')
+                if (markdown.trim().length === 0 || markdown.length > MAX_REPORT_MARKDOWN) {
+                  sendJson(res, 400, {
+                    ok: false,
+                    code: 'invalid-markdown',
+                    error: `markdown must be non-empty and at most ${MAX_REPORT_MARKDOWN} characters`,
+                  })
+                  return
+                }
+                sendJson(res, 200, { ok: true, report: await saveReportEdit(date, markdown) })
                 return
               }
               if (req.method !== 'POST') {

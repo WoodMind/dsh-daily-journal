@@ -200,6 +200,10 @@ const server = {
   probeStatus: null,
   range: null,
   markdown: null,
+  // 0.5.1 report body editing: a single shown-day manual override, and a
+  // switch for the save-failure path.
+  manualMarkdown: null,
+  reportEditFails: false,
   releasePost: null,
   releaseList: null,
   holdEntries: false,
@@ -236,7 +240,8 @@ function reportFor(row) {
     stats: { sessions: 0, turns: 0, filesChanged: 0, commits: 0, ...stats },
     pushes: server.pushes,
     ...(server.range ? { from: server.range.from, to: server.range.to } : {}),
-    markdown: typeof server.markdown === 'function' ? server.markdown(row.date) : (server.markdown ?? markdownFor(row.date)),
+    ...(server.manualMarkdown !== null && server.manualMarkdown !== undefined ? { manualMarkdown: server.manualMarkdown } : {}),
+    markdown: server.manualMarkdown ?? (typeof server.markdown === 'function' ? server.markdown(row.date) : (server.markdown ?? markdownFor(row.date))),
   }
 }
 
@@ -254,6 +259,7 @@ const sandbox = {
   window: { __ModuleLoader__: { load: (spec) => { loaded = spec } } },
   document: {
     baseURI: 'dsh-app://app/',
+    activeElement: null,
     createElement: (tag) => {
       const element = { tagName: tag, id: '', textContent: '' }
       styleTags.push(element)
@@ -315,6 +321,13 @@ const sandbox = {
           return reply(200, { ok: true, report: reportFor(row), file: '/tmp/report.md' })
         }
         return reply(200, { ok: true, file: '/tmp/report.md' })
+      }
+      if (path === 'report-edit') {
+        if (server.reportEditFails) return reply(500, { ok: false, code: 'save-failed' })
+        if (payload?.reset === true) server.manualMarkdown = null
+        else if (typeof payload?.markdown === 'string') server.manualMarkdown = payload.markdown
+        const row = server.reports.find((r) => r.date === payload?.date)
+        return reply(200, { ok: true, report: reportFor(row ?? { date: payload?.date }) })
       }
       if (path === 'export') return reply(200, { ok: true, file: server.exportFile })
       if (path === 'ics') return reply(200, { ok: true, file: '/tmp/report.ics', calendar: server.icsCalendar })
@@ -569,6 +582,8 @@ function baseline(overrides = {}) {
   server.probeStatus = null
   server.range = null
   server.markdown = null
+  server.manualMarkdown = null
+  server.reportEditFails = false
   server.releasePost = null
   server.releaseList = null
   server.tmeet = { enabled: false, last: null }
@@ -868,11 +883,120 @@ async function targetScopeUiTests() {
   check('chips for the new target use dynamic categories including renamed/custom labels when present', form === undefined || byClass(flatten(form), 'dsh-dr-chip').some((n) => textOf(n) === '学习'))
 }
 
+/** Register every rendered control by its DOM id as a stand-in focus target. */
+function installFocusTargets(rows) {
+  for (const row of rows) {
+    const id = row.props?.id
+    if (typeof id !== 'string' || id.length === 0) continue
+    if (row.type !== 'button' && row.type !== 'textarea') continue
+    const element = focusables.get(id) ?? { id }
+    element.id = id
+    element.focus = () => {
+      sandbox.document.activeElement = element
+      focused.push(id)
+    }
+    focusables.set(id, element)
+  }
+}
+
+// 0.5.1 independent report-edit regression: focus continuity in the reset
+// confirmation, Escape priority, a failed save and a clean cancel, using a
+// real render of the component and the fake host's report-edit route.
+async function reportEditFocusAndErrorTests() {
+  const ORIGINAL = '# 日报 · 手工正文\n\n## 工作\n\n- 原始手工正文\n'
+  const DRAFT = `${ORIGINAL}- 尚未保存的草稿\n`
+  baseline()
+  server.manualMarkdown = ORIGINAL
+  let rows = await renderTab()
+  const hook = (value) => rows.find((n) => n.props?.['data-report-edit'] === value)
+  check('0.5.1: a manual report shows the edit entry and manual marker', hook('open') !== undefined && hook('manual') !== undefined)
+  installFocusTargets(rows)
+  hook('open')?.props?.onClick?.()
+  await sleep(10)
+  rows = await rerender()
+  installFocusTargets(rows)
+  flushFrames()
+  check('0.5.1: the editor opens with the manual report markdown and focuses the textarea',
+    hook('dialog') !== undefined && hook('input')?.props?.value === ORIGINAL && sandbox.document.activeElement?.id === hook('input')?.props?.id)
+
+  // Make a dirty draft, then open the reset confirmation.
+  hook('input')?.props?.onChange?.({ target: { value: DRAFT } })
+  await sleep(10)
+  rows = await rerender()
+  installFocusTargets(rows)
+  hook('reset')?.props?.onClick?.()
+  await sleep(10)
+  rows = await rerender()
+  installFocusTargets(rows)
+  flushFrames()
+  const cancelId = hook('reset-cancel')?.props?.id
+  check('0.5.1: entering reset confirmation focuses a button inside the confirmation group',
+    hook('reset-question') !== undefined && hook('reset-confirm') !== undefined &&
+    sandbox.document.activeElement?.id === cancelId && cancelId !== undefined)
+
+  // Escape while focus is inside the dialog: only leave the confirmation,
+  // keep the dialog and the unsaved draft, and return focus to 恢复自动生成.
+  rows.find((n) => n.type === 'div' && classesOf(n).includes('dsh-dr-root'))?.props?.onKeyDown?.({ key: 'Escape', preventDefault() {}, stopPropagation() {} })
+  await sleep(10)
+  rows = await rerender()
+  installFocusTargets(rows)
+  flushFrames()
+  check('0.5.1: Escape in reset confirmation keeps the dialog and draft, returns focus to reset',
+    hook('dialog') !== undefined && hook('reset-confirm') === undefined && hook('reset-question') === undefined &&
+    hook('input')?.props?.value === DRAFT && sandbox.document.activeElement?.id === hook('reset')?.props?.id,
+    JSON.stringify({ dialog: hook('dialog') !== undefined, confirm: hook('reset-confirm') !== undefined, question: hook('reset-question') !== undefined, draft: hook('input')?.props?.value, active: sandbox.document.activeElement?.id, resetId: hook('reset')?.props?.id }))
+  check('0.5.1: Escape in reset confirmation posts nothing', posts.filter((p) => p.path === 'report-edit').length === 0)
+
+  // The explicit Cancel in the confirmation has the same focus target.
+  hook('reset')?.props?.onClick?.()
+  await sleep(10)
+  rows = await rerender()
+  installFocusTargets(rows)
+  flushFrames()
+  hook('reset-cancel')?.props?.onClick?.()
+  await sleep(10)
+  rows = await rerender()
+  installFocusTargets(rows)
+  flushFrames()
+  check('0.5.1: cancelling reset confirmation keeps the dialog/draft and focuses the reset button again',
+    hook('dialog') !== undefined && hook('reset-confirm') === undefined && hook('input')?.props?.value === DRAFT &&
+    sandbox.document.activeElement?.id === hook('reset')?.props?.id)
+
+  // Failed save: keep dialog and draft, show an alert, and report the exact body.
+  server.reportEditFails = true
+  const editsBeforeFail = posts.filter((p) => p.path === 'report-edit').length
+  hook('save')?.props?.onClick?.()
+  await sleep(40)
+  rows = await rerender()
+  installFocusTargets(rows)
+  flushFrames()
+  const failedPost = posts.filter((p) => p.path === 'report-edit').pop()
+  const alerts = rows.filter((n) => n.props?.role === 'alert').map(textOf)
+  check('0.5.1: a failed save keeps the dialog and draft, shows 保存失败，请重试。 and posts the draft once',
+    hook('dialog') !== undefined && hook('input')?.props?.value === DRAFT &&
+    alerts.includes('保存失败，请重试。') && posts.filter((p) => p.path === 'report-edit').length === editsBeforeFail + 1 &&
+    failedPost?.body?.date === YESTERDAY && failedPost?.body?.markdown === DRAFT)
+  server.reportEditFails = false
+
+  // Cancel discards the draft, closes the dialog and returns focus to the
+  // element that opened it, without an extra request.
+  const beforeCancel = posts.filter((p) => p.path === 'report-edit').length
+  hook('cancel')?.props?.onClick?.()
+  await sleep(10)
+  rows = await rerender()
+  installFocusTargets(rows)
+  flushFrames()
+  check('0.5.1: cancel closes the dialog without a request and returns focus to the edit entry',
+    hook('dialog') === undefined && posts.filter((p) => p.path === 'report-edit').length === beforeCancel &&
+    sandbox.document.activeElement?.id === hook('open')?.props?.id)
+}
+
 async function main() {
   await categoriesReadAndScopeTests()
   await categoriesMutationTests()
   await entryEditTests()
   await targetScopeUiTests()
+  await reportEditFocusAndErrorTests()
   console.log(`\n0.5.0 independent UI checks: ${passed + failures.length} total, ${passed} ok, ${failures.length} FAIL`)
   if (failures.length > 0) {
     for (const f of failures) console.log('  failed: ' + f)

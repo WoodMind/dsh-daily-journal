@@ -272,6 +272,21 @@ window.__ModuleLoader__.load({
       errCategoryInUse: '这个分类仍被条目、目录、推送目标或日历范围使用，先移走再删除。',
       errCategoryUnknown: '找不到这个分类，请刷新后再试。',
       errServer: '服务端出错了。',
+      summaryTitle: '摘要',
+      reportEditOpen: '编辑日报',
+      reportEditTitle: '编辑日报',
+      reportEditLabel: '日报正文',
+      reportEditSub: '直接修改整篇日报，腾讯会议、Git 提交、会话、待办和完成/进行中/待开始等分组都会按这里保存的正文显示。保存后导出、推送、同步日历都使用这一版。',
+      reportEditHint: '重新生成会保留当前手工正文；要拿最新自动内容点恢复自动生成。',
+      reportEditDirty: '有未保存的修改',
+      reportEditEmpty: '日报正文不能为空。',
+      reportManualBadge: '已手工编辑',
+      reportReset: '恢复自动生成',
+      reportResetConfirm: '确定恢复自动生成？当前手工正文会被自动生成的内容替换。',
+      reportResetConfirmYes: '确认恢复',
+      reportResetDone: '已恢复自动生成。',
+      reportSaveFailed: '保存失败，请重试。',
+      reportResetFailed: '恢复自动生成失败，请重试。',
     }
     const en = {
       title: 'Daily',
@@ -524,6 +539,21 @@ window.__ModuleLoader__.load({
       errCategoryInUse: 'This category is still used by entries, directories, push targets or the calendar scope. Move those first.',
       errCategoryUnknown: 'That category no longer exists. Refresh and try again.',
       errServer: 'The server failed.',
+      summaryTitle: 'Summary',
+      reportEditOpen: 'Edit report',
+      reportEditTitle: 'Edit report',
+      reportEditLabel: 'Report text',
+      reportEditSub: 'Edit the whole report directly. Tencent Meeting, Git commits, sessions, todos and groups such as Done / Doing / To do all follow the text saved here. Export, push and calendar sync use this version after saving.',
+      reportEditHint: 'Rebuilding keeps your hand-edited text. To pull in the latest generated content, choose Restore auto-generated.',
+      reportEditDirty: 'Unsaved changes',
+      reportEditEmpty: 'The report text cannot be empty.',
+      reportManualBadge: 'Hand-edited',
+      reportReset: 'Restore auto-generated',
+      reportResetConfirm: 'Restore the auto-generated report? Your saved manual text will be replaced by generated content.',
+      reportResetConfirmYes: 'Restore',
+      reportResetDone: 'Restored the auto-generated report.',
+      reportSaveFailed: 'Save failed. Try again.',
+      reportResetFailed: 'Could not restore the auto-generated report. Try again.',
     }
 
     /**
@@ -1817,6 +1847,7 @@ window.__ModuleLoader__.load({
         close: ['M6 6l12 12', 'M18 6L6 18'],
         check: ['M5 12.5l4.5 4.5L19 7.5'],
         plus: ['M12 5v14', 'M5 12h14'],
+        edit: ['M4 20h4l10.5-10.5-4-4L4 16v4z', 'M13.5 6.5l4 4'],
       }[name] ?? []
       return h('svg', common, paths.map((d, i) => h('path', { key: i, d })))
     }
@@ -2871,6 +2902,27 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
 .dsh-dr-sheetactions .dsh-dr-primary { min-height: 36px; padding: 0 16px; }
 .dsh-dr-sheetactions .dsh-dr-btn { min-height: 36px; }
 
+/* -------------------------------------------------------- report editing --- */
+.dsh-dr-summarybar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px; margin-bottom: 8px; min-width: 0; }
+.dsh-dr-summarybartitle { font-size: 12px; font-weight: 600; color: var(--drj-second); letter-spacing: .02em; }
+.dsh-dr-manualtag { display: inline-flex; align-items: center; min-height: 20px; padding: 0 7px; border-radius: 999px; background: var(--drj-tile); color: var(--drj-second); font-size: 11px; font-weight: 500; white-space: nowrap; }
+.dsh-dr-editreportbtn {
+  appearance: none; display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  min-height: 32px; padding: 0 12px; margin-left: auto; flex: none;
+  border: 1px solid var(--drj-accent-border); border-radius: 999px; background: var(--drj-card);
+  color: var(--drj-accent-ink); cursor: pointer; font-size: 12px; font-weight: 600; line-height: 1.2; white-space: nowrap;
+}
+.dsh-dr-editreportbtn:hover:not(:disabled) { background: var(--drj-blue-soft); }
+.dsh-dr-editreportbtn:disabled { opacity: .45; cursor: default; }
+.dsh-dr-reportsheet { max-width: 620px; }
+.dsh-dr-sheet .dsh-dr-reporttext { width: 100%; min-height: 300px; height: 46vh; max-height: 58vh; resize: vertical; font-family: var(--drj-mono, ui-monospace, "SF Mono", Menlo, monospace); font-size: 13px; line-height: 1.7; overflow: auto; }
+.dsh-dr-reportactions { flex-wrap: wrap; }
+.dsh-dr-reportactions .dsh-dr-ghost { min-height: 36px; }
+.dsh-dr-reportreset { margin-right: auto; }
+.dsh-dr-resetconfirm { display: flex; flex-direction: column; gap: 8px; margin-top: 13px; padding: 10px 11px; border-radius: 11px; background: var(--drj-tile); min-width: 0; }
+.dsh-dr-resetconfirmtext { margin: 0; font-size: 12px; line-height: 1.6; color: var(--drj-text); overflow-wrap: anywhere; }
+.dsh-dr-resetconfirmbtns { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+
 /* ------------------------------------------------------------------ toast --- */
 .dsh-dr-toast {
   position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 50;
@@ -3174,6 +3226,13 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
       const [timer] = useState(() => ({ id: null }))
       const [addLock] = useState(() => ({ active: false }))
       const [sheetFrom] = useState(() => ({ current: '' }))
+      // Full-report editing (0.5.1): a sheet of its own so the existing quick-add
+      // sheet stays exactly as it was.
+      const [reportEditOpen, setReportEditOpen] = useState(false)
+      const [reportDraft, setReportDraft] = useState('')
+      const [reportEditBusy, setReportEditBusy] = useState(false)
+      const [reportEditError, setReportEditError] = useState('')
+      const [reportResetConfirm, setReportResetConfirm] = useState(false)
       // Category configuration owns every tab, chip and summary label. The
       // built-ins are shown until the first answer so the panel never opens
       // without its three long-standing buckets.
@@ -4005,6 +4064,81 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         }
       }
 
+      // ---------------------------------------------------------- report edit ---
+
+      const openReportEdit = () => {
+        if (busy !== '' || reportLoading || !date || record === undefined) return
+        setSheetOpen(false)
+        setSheetError('')
+        setReportEditError('')
+        setReportResetConfirm(false)
+        setReportDraft(String(record.markdown ?? ''))
+        setConfirm('')
+        setMenu('')
+        setReportEditOpen(true)
+        nextFrame(() => focusEl(`${uid}-reportedit-text`))
+      }
+
+      const closeReportEdit = () => {
+        if (reportEditBusy) return
+        setReportEditOpen(false)
+        setReportEditError('')
+        setReportResetConfirm(false)
+        nextFrame(() => focusEl(`${uid}-report-edit`))
+      }
+
+      const saveReportEdit = async () => {
+        if (addLock.active || reportEditBusy) return
+        const text = reportDraft
+        if (text.trim().length === 0) { setReportEditError(t('reportEditEmpty')); return }
+        if (!date) return
+        const day = date
+        addLock.active = true
+        setReportEditBusy(true)
+        setReportEditError('')
+        try {
+          const result = await call('report-edit', { date: day, markdown: text })
+          // The save response is the new report authority: swap it in at once
+          // instead of waiting for another GET (which a later rebuild could race).
+          if (viewRef.current === day && result?.report && typeof result.report === 'object') setRecord(result.report)
+          setReportEditOpen(false)
+          setReportDraft('')
+          setReportResetConfirm(false)
+          notify(t('entryUpdated'))
+          nextFrame(() => focusEl(`${uid}-report-edit`))
+        } catch (cause) {
+          setReportEditError(t('reportSaveFailed'))
+        } finally {
+          addLock.active = false
+          setReportEditBusy(false)
+        }
+      }
+
+      const resetReportEdit = async () => {
+        if (addLock.active || reportEditBusy) return
+        if (!date) return
+        const day = date
+        addLock.active = true
+        setReportEditBusy(true)
+        setReportEditError('')
+        try {
+          const result = await call('report-edit', { date: day, reset: true })
+          if (viewRef.current === day && result?.report && typeof result.report === 'object') setRecord(result.report)
+          setReportEditOpen(false)
+          setReportDraft('')
+          setReportResetConfirm(false)
+          notify(t('reportResetDone'))
+          nextFrame(() => focusEl(`${uid}-report-edit`))
+        } catch (cause) {
+          setReportEditError(t('reportResetFailed'))
+          // Still in the confirm state: keep keyboard users on the retry button.
+          nextFrame(() => focusEl(`${uid}-reportedit-reset-confirm`))
+        } finally {
+          addLock.active = false
+          setReportEditBusy(false)
+        }
+      }
+
       // ------------------------------------------------------------ read view ---
 
       const info = date ? describeDay(date, t) : { weekday: '', relative: '' }
@@ -4198,10 +4332,26 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         h('button', { key: 'go', type: 'button', className: 'dsh-dr-linkbtn', disabled: busy !== '', onClick: () => { setPane('targets'); switchView('manage') } }, t('goAddTarget')),
       ]) : null
 
+      const reportEditButton = h('button', {
+        key: 'edit', id: `${uid}-report-edit`, type: 'button', className: 'dsh-dr-editreportbtn',
+        'data-report-edit': 'open', 'aria-haspopup': 'dialog', 'aria-controls': `${uid}-reportedit`,
+        disabled: busy !== '' || reportLoading,
+        onClick: openReportEdit,
+      }, [
+        h(Icon, { key: 'i', name: 'edit', size: 13 }),
+        t('reportEditOpen'),
+      ])
+
       const summaryEl = hasReport
-        ? (summaryRows.length === 0
-            ? h('div', { key: 'summary', className: 'dsh-dr-summarysection' }, h('p', { key: 'empty', className: 'dsh-dr-catempty', style: { padding: '8px 0 0', textAlign: 'left' } }, t('summaryEmpty')))
-            : h('div', { key: 'summary', className: 'dsh-dr-summarysection' }, h('ul', { key: 'list', className: 'dsh-dr-summarylist' }, summaryRows.map((row, i) => {
+        ? h('div', { key: 'summary', className: 'dsh-dr-summarysection' }, [
+            h('div', { key: 'bar', className: 'dsh-dr-summarybar' }, [
+              h('span', { key: 'label', className: 'dsh-dr-summarybartitle' }, t('summaryTitle')),
+              record?.manualMarkdown ? h('span', { key: 'manual', className: 'dsh-dr-manualtag', 'data-report-edit': 'manual' }, t('reportManualBadge')) : null,
+              reportEditButton,
+            ]),
+            summaryRows.length === 0
+              ? h('p', { key: 'empty', className: 'dsh-dr-catempty', style: { padding: '8px 0 0', textAlign: 'left' } }, t('summaryEmpty'))
+              : h('ul', { key: 'list', className: 'dsh-dr-summarylist' }, summaryRows.map((row, i) => {
                 const color = categoryColor(row.category, categories)
                 const labelText = row.category ? (row.labelText || categoryName(row.category, t, categories)) : ''
                 const isEmpty = row.points.length === 0 && row.meta.length === 0
@@ -4219,7 +4369,9 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
                       : null,
                   ]),
                 ])
-              })))) : null
+              }))
+          ])
+        : null
 
       const metaBits = hasReport
         ? [rangeText(record), typeof record.updatedAt === 'number' ? `${t('updatedAt')} ${clockKey(record.updatedAt)}` : ''].filter((bit) => bit.length > 0)
@@ -5050,12 +5202,111 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         ]),
       ]) : null
 
+      // The reset button and the confirm buttons replace each other, so focus has
+      // to follow: otherwise it falls to <body>, outside the dialog's Tab trap.
+      const enterReportResetConfirm = () => {
+        if (reportEditBusy) return
+        setReportEditError('')
+        setReportResetConfirm(true)
+        nextFrame(() => focusEl(`${uid}-reportedit-reset-cancel`))
+      }
+
+      const cancelReportResetConfirm = () => {
+        if (reportEditBusy) return
+        setReportResetConfirm(false)
+        nextFrame(() => focusEl(`${uid}-reportedit-reset`))
+      }
+
+      const reportEditDirty = reportEditOpen && record !== undefined && reportDraft !== String(record.markdown ?? '')
+
+      const onReportDialogKeyDown = (event) => {
+        if (event?.key !== 'Tab') return
+        if (typeof document === 'undefined' || typeof document.getElementById !== 'function') return
+        const root = document.getElementById(`${uid}-reportedit`)
+        if (!root || typeof root.querySelectorAll !== 'function') return
+        const nodes = Array.prototype.filter.call(
+          root.querySelectorAll('button, textarea, input, select, a[href]'),
+          (node) => node.disabled !== true && node.getAttribute?.('tabindex') !== '-1',
+        )
+        if (nodes.length === 0) return
+        const first = nodes[0]
+        const last = nodes[nodes.length - 1]
+        const active = document.activeElement
+        if (event.shiftKey === true && (active === first || active === root)) {
+          if (typeof event.preventDefault === 'function') event.preventDefault()
+          last.focus()
+        } else if (event.shiftKey !== true && active === last) {
+          if (typeof event.preventDefault === 'function') event.preventDefault()
+          first.focus()
+        }
+      }
+
+      const reportEditLayer = reportEditOpen ? h('div', { key: 'reportsheetlayer', className: 'dsh-dr-sheetlayer' }, [
+        h('div', { key: 'scrim', className: 'dsh-dr-sheetscrim', 'aria-hidden': 'true', onClick: closeReportEdit }),
+        h('div', {
+          key: 'sheet', id: `${uid}-reportedit`, className: 'dsh-dr-sheet dsh-dr-reportsheet',
+          role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': `${uid}-reportedit-title`, 'aria-describedby': `${uid}-reportedit-sub`,
+          'data-report-edit': 'dialog', 'data-report-edit-dirty': reportEditDirty ? 'true' : 'false', onKeyDown: onReportDialogKeyDown,
+        }, [
+          h('div', { key: 'grip', className: 'dsh-dr-grip', 'aria-hidden': 'true' }),
+          h('h2', { key: 'title', id: `${uid}-reportedit-title`, className: 'dsh-dr-sheettitle' }, t('reportEditTitle')),
+          h('p', { key: 'sub', id: `${uid}-reportedit-sub`, className: 'dsh-dr-sheetsub' }, t('reportEditSub')),
+          h('div', { key: 'text', className: 'dsh-dr-sheetfield' }, [
+            h('label', { key: 'l', className: 'dsh-dr-fieldlabel', htmlFor: `${uid}-reportedit-text` }, t('reportEditLabel')),
+            h('textarea', {
+              key: 'ta', id: `${uid}-reportedit-text`, className: 'dsh-dr-textarea dsh-dr-reporttext', 'data-report-edit': 'input',
+              value: reportDraft, rows: 14, spellCheck: false, disabled: reportEditBusy,
+              onChange: (event) => {
+                setReportDraft(String(event?.target?.value ?? ''))
+                setReportEditError('')
+                if (reportResetConfirm) setReportResetConfirm(false)
+              },
+              onKeyDown: (event) => {
+                if (event?.key === 'Enter' && (event.metaKey === true || event.ctrlKey === true)) {
+                  if (typeof event.preventDefault === 'function') event.preventDefault()
+                  void saveReportEdit()
+                }
+              },
+            }),
+            h('p', { key: 'hint', id: `${uid}-reportedit-hint`, className: 'dsh-dr-sheethint' }, t('reportEditHint')),
+            h('span', { key: 'state', className: 'dsh-dr-sheetcount', 'aria-live': 'polite' }, reportEditBusy ? t('workingSave') : (reportEditDirty ? t('reportEditDirty') : '')),
+          ]),
+          reportEditError.length > 0 ? h('p', { key: 'err', className: 'dsh-dr-sheeterror', 'data-report-edit': 'error', role: 'alert' }, reportEditError) : null,
+          reportResetConfirm
+            ? h('div', { key: 'resetconfirm', className: 'dsh-dr-resetconfirm' }, [
+                h('p', { key: 'q', className: 'dsh-dr-resetconfirmtext', 'data-report-edit': 'reset-question' }, t('reportResetConfirm')),
+                h('div', { key: 'b', className: 'dsh-dr-resetconfirmbtns' }, [
+                  h('button', { key: 'no', id: `${uid}-reportedit-reset-cancel`, type: 'button', className: 'dsh-dr-ghost', 'data-report-edit': 'reset-cancel', disabled: reportEditBusy, onClick: cancelReportResetConfirm }, t('cancel')),
+                  h('button', { key: 'yes', id: `${uid}-reportedit-reset-confirm`, type: 'button', className: 'dsh-dr-danger-solid', 'data-report-edit': 'reset-confirm', disabled: reportEditBusy, onClick: () => { void resetReportEdit() } }, reportEditBusy ? t('workingSave') : t('reportResetConfirmYes')),
+                ]),
+              ])
+            : h('div', { key: 'actions', className: 'dsh-dr-sheetactions dsh-dr-reportactions' }, [
+                record?.manualMarkdown
+                  ? h('button', { key: 'reset', id: `${uid}-reportedit-reset`, type: 'button', className: 'dsh-dr-ghost dsh-dr-reportreset', 'data-report-edit': 'reset', disabled: reportEditBusy, onClick: enterReportResetConfirm }, t('reportReset'))
+                  : null,
+                h('button', { key: 'cancel', type: 'button', className: 'dsh-dr-ghost', 'data-report-edit': 'cancel', disabled: reportEditBusy, onClick: closeReportEdit }, t('cancel')),
+                h('button', { key: 'save', type: 'button', className: 'dsh-dr-primary', 'data-report-edit': 'save', disabled: reportEditBusy, onClick: () => { void saveReportEdit() } }, reportEditBusy ? t('workingSave') : t('saveLabel')),
+              ]),
+        ]),
+      ]) : null
+
       const onRootKeyDown = (event) => {
         if (event?.key !== 'Escape') return
         if (sheetOpen) {
           if (typeof event.preventDefault === 'function') event.preventDefault()
           if (typeof event.stopPropagation === 'function') event.stopPropagation()
           closeSheet()
+          return
+        }
+        if (reportEditOpen) {
+          if (typeof event.preventDefault === 'function') event.preventDefault()
+          if (typeof event.stopPropagation === 'function') event.stopPropagation()
+          if (!reportEditBusy) {
+            // Esc in the reset confirmation only cancels the question: the dialog
+            // and the draft stay, and focus returns to the button that asked.
+            if (reportResetConfirm) cancelReportResetConfirm()
+            else closeReportEdit()
+          }
           return
         }
         if (menu !== '') setMenu('')
@@ -5077,6 +5328,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         menu !== '' ? h('div', { key: 'scrim', className: 'dsh-dr-scrim', 'aria-hidden': 'true', onClick: () => setMenu('') }) : null,
         toast.length > 0 ? h('div', { key: 'toast', className: 'dsh-dr-toast', role: 'status', 'aria-live': 'polite' }, toast) : null,
         sheetLayer,
+        reportEditLayer,
       ])
     }
 

@@ -2,6 +2,27 @@
 
 版本号与 `package.json` 的 `version` 保持一致，封版时打 `v<version>` 标签。
 
+## 0.5.1 — 2026-12-17
+
+**自动生成的日报也能直接改：整篇正文手工编辑，改完就是导出、推送和日历使用的最终版本。**
+
+### 新增
+
+- **看日报页可编辑全文。** 有日报时新增「编辑日报」入口，打开底部弹层，可直接修改当天已保存的 Markdown（会议、Git 提交、会话、待办、完成 / 进行中 / 待开始 / 在做各段均可改），带「已手工编辑」标记。编辑区最多 200000 字符，空 / 纯空白或非字符串由服务端拒绝；`Ctrl/⌘+Enter` 保存，`Esc` 或取消丢弃草稿，保存中不能关闭。保存成功提示「已保存修改。」并保留在阅读视图；失败保留草稿并给出可重试的错误。
+- **手工正文成为最终版本。** 保存写入 `reports[date].manualMarkdown`（与 `markdown` 同值），覆盖自动生成的正文；后续导出 Markdown / Word、推送、日历与 `.ics` 都读取这个版本。字段或手工处理都只在全量范围下原样生效；按分类限定时只输出标题与所选分类显示名完全相同的 `##` 段，摘要 / 前言和其它分类丢弃，围栏代码块与注释中的 `##` 不算标题，没有匹配段也不会回退到自动内容。
+- **重新生成不覆盖手工正文。** 再次生成日报会更新采集快照、统计等数据，但保留已有 `manualMarkdown`；只有在编辑弹层里点「恢复自动生成」并二次确认（「确定恢复自动生成？当前手工正文会被自动生成的内容替换。」）才重新渲染并删除手工正文。
+
+### 兼容与边界
+
+- **不升域版本或渲染器版本。** 仍是 schema 6、`RENDER_VERSION 9`，不新增表；`manualMarkdown` 是既有 `reports` 记录里的可选字段。旧报告没有这个字段时按自动生成处理，升级不回填。备份、恢复与离线导出都通过 `reports` 原样携带手工正文。
+- **入口与 API。** 新增同源 `POST /daily-report/api/report-edit`：`{ date, markdown }` 保存，空 / 纯空白 / 非字符串 / 超过 200000 字符返回 400 `invalid-markdown`，当天没有日报返回 404 `report-not-found`；`{ date, reset: true }` 恢复自动生成。跨源返回 403，成功返回 200 `{ ok: true, report }`。
+- **手动录入 / 分类变更的边界。** 带手工正文的日报不会被手动录入、分类改名或增删触发的重渲染覆盖；它们仍更新快照、统计和其它未手工编辑的日报。
+
+### 文档与测试
+
+- 更新 `README.md`、`docs/DETAIL.md`、`docs/BACKUP.md` 与本文件，补充全文编辑、`manualMarkdown`、分类范围输出和 `report-edit` 接口；`package.json` 与 `docs/market/index.json` 升到 0.5.1，`package.json` 的 `scripts.test` 加入 `test/report-edit.mjs`。离线预览图仍是旧版样张，不冒充 0.5.1 的编辑弹层截图。
+- **测试结果：** `npm test` exit 0，23 个子测试脚本全部 exit 0，逐条 3457 条 ok、0 FAIL。新增 `test/report-edit.mjs` 265/265；`client` 699 条加其内 `layout 780` 条共 1479 条 ok，`routing-050 219/219`、`ui-050 40/40`；`tmeet 128/128`、`tmeet-login 382/382`、`tmeet-logout 130/130`、`tmeet-qr 82/82`、`tmeet-summary 82/82`、`meetings 167/167`、`domain 111/111`、`categories 102/102`、`collector 23/23`、`entries 4/4`、`build 17/17`、`empty 12/12`、`git 21/21`、`calendar 12/12`、`ics 24/24`、`report 98/98`、`export-data 59/59`；`host` 只输出集成结果、无逐条计数，`locale` 无编号 ok 行（used=265 zh=265 en=265 对称）且 exit 0，二者不计入 3457。
+
 ## 0.5.0 — 2026-12-17
 
 **把日报从固定模板变成自己的：手写事项可修改，分类可以自己定，摘要、页签、推送和日历都跟着分类走。**

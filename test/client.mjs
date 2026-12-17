@@ -198,6 +198,9 @@ const server = {
   categories: BASE_CATEGORIES.map((row) => ({ ...row })),
   calendarCategories: [],
   categoriesFails: false,
+  // 0.5.1: the saved manual report text (null = auto-generated).
+  manualMarkdown: null,
+  reportEditFails: false,
   failWith: '',
   listFails: false,
   getFails: false,
@@ -236,7 +239,8 @@ function reportFor(row) {
     stats: { sessions: 0, turns: 0, filesChanged: 0, commits: 0, ...stats },
     pushes: server.pushes,
     ...(server.range ? { from: server.range.from, to: server.range.to } : {}),
-    markdown: typeof server.markdown === 'function' ? server.markdown(row.date) : (server.markdown ?? markdownFor(row.date)),
+    ...(server.manualMarkdown !== null && server.manualMarkdown !== undefined ? { manualMarkdown: server.manualMarkdown } : {}),
+    markdown: server.manualMarkdown ?? (typeof server.markdown === 'function' ? server.markdown(row.date) : (server.markdown ?? markdownFor(row.date))),
   }
 }
 
@@ -405,6 +409,13 @@ const sandbox = {
         }
         return reply(400, { ok: false, code: 'bad-request', error: 'bad request' })
       }
+      if (path === 'report-edit') {
+        if (server.reportEditFails) return reply(500, { ok: false, code: 'save-failed', error: 'report edit boom' })
+        const row = server.reports.find((r) => r.date === payload?.date)
+        if (row === undefined) return reply(404, { ok: false, code: 'not-found', error: 'not found' })
+        server.manualMarkdown = payload?.reset === true ? null : String(payload?.markdown ?? '')
+        return reply(200, { ok: true, report: reportFor(row) })
+      }
       if (path === 'schedule') {
         server.config = { ...server.config, scheduleEnabled: payload?.enabled !== false, scheduleTime: payload?.time ?? '09:00' }
         return reply(200, { ok: true, config: server.config })
@@ -572,6 +583,8 @@ function baseline(overrides = {}) {
   server.categories = BASE_CATEGORIES.map((row) => ({ ...row }))
   server.calendarCategories = []
   server.categoriesFails = false
+  server.manualMarkdown = null
+  server.reportEditFails = false
   server.pushes = [{ target: 'open.feishu.cn', ok: true, at: Date.now() }]
   server.config = { scheduleEnabled: true, scheduleTime: '09:00', calendarEnabled: true, calendarName: 'DSH 日报' }
   server.failWith = ''
@@ -2984,6 +2997,235 @@ console.log('push targets: receiving-category chips and per-row scope')
   rows = await settle(40)
   server.failWith = ''
   check('a failed target toggle keeps the old scope and shows the error', server.targets.find((t) => t.id === 't-new')?.categories?.join(',') === 'study' && hasText(rows, 'targets boom'), textsOf(rows).filter((x) => x.includes('boom')).join(' / '))
+}
+
+console.log('panel: editing the whole report (0.5.1)')
+{
+  const ORIGINAL = markdownFor(YESTERDAY)
+  const EDITED = [
+    '# 我改过的日报',
+    '',
+    '## 总结',
+    '',
+    '- **工作**：只剩这一条 重点：手工改过的重点 ｜ 第二条',
+    '',
+    '## 工作',
+    '',
+    '### 完成',
+    '',
+    '- 手工添加的一条完成',
+    '',
+  ].join('\n')
+  const reportEditPosts = () => posts.filter((p) => p.path === 'report-edit')
+  baseline()
+  let rows = await renderTab()
+  const byHook = (value) => rows.find((n) => n.props?.['data-report-edit'] === value)
+  const editEntry = () => rows.find((n) => n.type === 'button' && n.props?.['data-report-edit'] === 'open')
+  const textareaOf = () => rows.find((n) => n.type === 'textarea' && n.props?.['data-report-edit'] === 'input')
+  const triggerId = String(editEntry()?.props?.id ?? '')
+
+  check('the read view shows a visible 编辑日报 entry inside the summary heading row', editEntry() !== undefined && textOf(editEntry()) === '编辑日报' && rows.some((n) => classesOf(n).includes('dsh-dr-summarybar') && flatten(n).some((c) => c === editEntry())), textOf(editEntry()))
+  check('the entry is a real enabled button with a stable data hook', editEntry()?.type === 'button' && editEntry()?.props?.['aria-haspopup'] === 'dialog' && editEntry()?.props?.disabled === false && triggerId.endsWith('-report-edit'), triggerId)
+  check('the summary heading row shows 摘要 and no manual badge yet', rows.some((n) => classesOf(n).includes('dsh-dr-summarybartitle') && textOf(n) === '摘要') && byHook('manual') === undefined)
+
+  editEntry().props.onClick()
+  await sleep(10)
+  rows = await rerender()
+  const dialog = dialogOf(rows)
+  const textarea = textareaOf()
+  check('clicking opens an edit-report dialog', dialog !== undefined && dialog.props?.['data-report-edit'] === 'dialog' && rows.some((n) => n.props?.role === 'dialog'), textsOf(rows).slice(0, 4).join('|'))
+  check('the dialog is modal and labelled by its own heading', (dialog?.props?.['aria-modal'] === 'true' || dialog?.props?.['aria-modal'] === true) && rows.some((n) => n.props?.id === dialog?.props?.['aria-labelledby'] && textOf(n) === '编辑日报') && rows.some((n) => n.props?.id === dialog?.props?.['aria-describedby'] && textOf(n).includes('直接修改整篇日报')), String(dialog?.props?.['aria-labelledby']))
+  check('the textarea starts from the current report markdown', textarea?.type === 'textarea' && textarea?.props?.value === ORIGINAL, String(textarea?.props?.value ?? '').slice(0, 30))
+  check('the textarea has a real label', rows.some((n) => n.type === 'label' && n.props?.htmlFor === textarea?.props?.id && textOf(n) === '日报正文'))
+  check('the dialog explains the scope of a report edit', hasText(rows, '直接修改整篇日报，腾讯会议、Git 提交、会话、待办和完成/进行中/待开始等分组都会按这里保存的正文显示。保存后导出、推送、同步日历都使用这一版。'))
+  check('the dialog explains rebuild keeps manual text and how to restore', hasText(rows, '重新生成会保留当前手工正文；要拿最新自动内容点恢复自动生成。'))
+  check('no reset button without manualMarkdown', byHook('reset') === undefined)
+  check('dirty marker starts false and no unsaved hint shows', dialog?.props?.['data-report-edit-dirty'] === 'false' && !hasText(rows, '有未保存的修改'))
+
+  focused.length = 0
+  focusables.set(String(textarea?.props?.id ?? ''), { focus: () => focused.push('reporttext') })
+  focusables.set(triggerId, { focus: () => focused.push('trigger') })
+  flushFrames()
+  check('focus lands in the report textarea when the dialog opens', focused.join(',') === 'reporttext', focused.join(','))
+
+  byHook('cancel')?.props?.onClick?.()
+  await sleep(10)
+  rows = await rerender()
+  flushFrames()
+  check('cancel closes the dialog without saving', dialogOf(rows) === undefined && reportEditPosts().length === 0)
+  check('focus returns to the 编辑日报 button after cancel', focused[focused.length - 1] === 'trigger', focused.join(','))
+
+  // Escape closes, and a dirty draft is simply discarded (no confirm dialog).
+  editEntry().props.onClick()
+  await sleep(10)
+  rows = await rerender()
+  rows = await typeInto(textareaOf(), '改了一半但不要了')
+  check('typing marks the dialog dirty', dialogOf(rows)?.props?.['data-report-edit-dirty'] === 'true' && hasText(rows, '有未保存的修改'))
+  rows.find((n) => classesOf(n).includes('dsh-dr-root'))?.props?.onKeyDown?.({ key: 'Escape', preventDefault() {}, stopPropagation() {} })
+  await sleep(10)
+  rows = await rerender()
+  check('Escape closes a dirty draft without a confirmation step or a save', dialogOf(rows) === undefined && reportEditPosts().length === 0 && rows.every((n) => n.props?.role !== 'alert'))
+  check('reopening starts again from the saved markdown, not the discarded draft', (editEntry().props.onClick(), await sleep(10), rows = await rerender(), textareaOf()?.props?.value === ORIGINAL), String(textareaOf()?.props?.value ?? '').slice(0, 24))
+
+  // ---- save: payload, immediate re-render from the returned report, toast ----
+  rows = await typeInto(textareaOf(), EDITED)
+  check('the draft is what the textarea now holds', textareaOf()?.props?.value === EDITED && dialogOf(rows)?.props?.['data-report-edit-dirty'] === 'true')
+  const getsBeforeSave = routes.filter((r) => r === 'get' || r.startsWith('get?')).length
+  rows.find((n) => n.props?.['data-report-edit'] === 'save')?.props?.onClick?.()
+  await sleep(40)
+  rows = await rerender()
+  flushFrames()
+  const savePost = reportEditPosts().pop()
+  check('save posts the whole edited markdown for the shown day', savePost?.body?.date === YESTERDAY && savePost?.body?.markdown === EDITED && savePost?.body?.reset === undefined && Object.keys(savePost?.body ?? {}).sort().join(',') === 'date,markdown', JSON.stringify(Object.keys(savePost?.body ?? {})))
+  check('the dialog closes after a successful save', dialogOf(rows) === undefined)
+  check('the toast says 已保存修改。', textOf(toastOf(rows)) === '已保存修改。', textOf(toastOf(rows)))
+  check('the saved text is rendered at once from the returned report (summary + details)', hasText(rows, '手工改过的重点') && hasText(rows, '手工添加的一条完成'), textsOf(rows).filter((x) => x.includes('手工')).join(' / '))
+  check('the saved report is not re-fetched; the POST answer updated the state', routes.filter((r) => r === 'get' || r.startsWith('get?')).length === getsBeforeSave, routes.slice(-4).join(','))
+  check('a 已手工编辑 badge appears after the save', textOf(byHook('manual')) === '已手工编辑')
+  check('focus returns to 编辑日报 after the save', focused[focused.length - 1] === 'trigger', focused.join(','))
+
+  // ---- reopen: manual text is the starting value and reset is offered ----
+  byHook('open')?.props?.onClick?.()
+  await sleep(10)
+  rows = await rerender()
+  check('reopening shows the saved manual markdown', textareaOf()?.props?.value === EDITED)
+  check('the reset button is offered once manualMarkdown exists', byHook('reset') !== undefined && textOf(byHook('reset')) === '恢复自动生成' && byHook('reset')?.type === 'button')
+  byHook('cancel')?.props?.onClick?.()
+  await sleep(10)
+  rows = await rerender()
+
+  // ---- non-empty validation ----
+  byHook('open')?.props?.onClick?.()
+  await sleep(10)
+  rows = await rerender()
+  rows = await typeInto(textareaOf(), '   \n  ')
+  const postsBeforeEmpty = reportEditPosts().length
+  byHook('save')?.props?.onClick?.()
+  await sleep(15)
+  rows = await rerender()
+  check('an empty draft is refused with a readable error and no POST', reportEditPosts().length === postsBeforeEmpty && rows.some((n) => n.props?.role === 'alert' && n.props?.['data-report-edit'] === 'error' && textOf(n) === '日报正文不能为空。'), textsOf(rows).filter((x) => x.includes('不能为空')).join('|'))
+  check('the refused draft stays in the textarea and the dialog stays open', textareaOf()?.props?.value === '   \n  ' && dialogOf(rows) !== undefined)
+
+  // ---- failure keeps the draft and shows a readable error; retry works ----
+  const RETRIED = ['# 重试后的日报', '', '## 工作', '', '### 完成', '', '- 重试之后的正文', ''].join('\n')
+  rows = await typeInto(textareaOf(), '存不上也要保留的正文')
+  server.reportEditFails = true
+  const postsBeforeFail = reportEditPosts().length
+  byHook('save')?.props?.onClick?.()
+  await sleep(30)
+  rows = await rerender()
+  check('a failed save leaves the dialog open with the draft intact', dialogOf(rows) !== undefined && textareaOf()?.props?.value === '存不上也要保留的正文')
+  check('a failed save shows 保存失败，请重试。 in an alert', rows.some((n) => n.props?.role === 'alert' && n.props?.['data-report-edit'] === 'error' && textOf(n) === '保存失败，请重试。'), textsOf(rows).filter((x) => x.includes('失败')).join('|'))
+  check('the failed save still posted the draft once', reportEditPosts().length === postsBeforeFail + 1 && reportEditPosts().pop()?.body?.markdown === '存不上也要保留的正文')
+  check('the old report body is still what the panel shows behind the failed draft', server.manualMarkdown === EDITED)
+  server.reportEditFails = false
+  rows = await typeInto(textareaOf(), RETRIED)
+  byHook('save')?.props?.onClick?.()
+  await sleep(40)
+  rows = await rerender()
+  check('retrying the draft after a failure succeeds, closes the dialog and renders the saved text', dialogOf(rows) === undefined && server.manualMarkdown === RETRIED && hasText(rows, '重试之后的正文'))
+
+  // ---- saving state: everything disabled while the POST is in flight ----
+  byHook('open')?.props?.onClick?.()
+  await sleep(10)
+  rows = await rerender()
+  rows = await typeInto(textareaOf(), ORIGINAL)
+  server.holdPost = true
+  byHook('save')?.props?.onClick?.()
+  await sleep(30)
+  rows = await rerender()
+  check('while saving, the textarea, save, cancel and reset buttons are all disabled', textareaOf()?.props?.disabled === true && rows.filter((n) => n.type === 'button' && ['save', 'cancel', 'reset'].includes(n.props?.['data-report-edit'])).every((b) => b.props?.disabled === true), rows.filter((n) => n.type === 'button' && ['save', 'cancel', 'reset'].includes(n.props?.['data-report-edit'])).map((b) => `${b.props?.['data-report-edit']}:${b.props?.disabled}`).join(','))
+  check('while saving, the save button says 正在保存……', textOf(rows.find((n) => n.props?.['data-report-edit'] === 'save')) === '正在保存……', textOf(rows.find((n) => n.props?.['data-report-edit'] === 'save')))
+  rows.find((n) => classesOf(n).includes('dsh-dr-root'))?.props?.onKeyDown?.({ key: 'Escape', preventDefault() {}, stopPropagation() {} })
+  rows = await rerender()
+  check('Escape does not dismiss the dialog while the save is in flight', dialogOf(rows) !== undefined)
+  server.releasePost?.()
+  await sleep(40)
+  rows = await rerender()
+  server.holdPost = false
+  check('the held save resolves into a closed dialog and renders the saved original text', dialogOf(rows) === undefined && server.manualMarkdown === ORIGINAL && hasText(rows, '重排了工具栏分组'))
+
+  // ---- reset: confirm, then POST {date, reset:true}; report swaps back ----
+  server.manualMarkdown = EDITED
+  rows = await rerender()
+  check('a manually edited report from the host shows the badge right away', textOf(byHook('manual')) === '已手工编辑')
+  byHook('open')?.props?.onClick?.()
+  await sleep(10)
+  rows = await rerender()
+  focusables.set(String(byHook('reset')?.props?.id ?? ''), { focus: () => focused.push('reset') })
+  byHook('reset')?.props?.onClick?.()
+  await sleep(10)
+  rows = await rerender()
+  focusables.set(String(byHook('reset-cancel')?.props?.id ?? ''), { focus: () => focused.push('reset-cancel') })
+  focused.length = 0
+  flushFrames()
+  check('entering the reset confirmation moves focus onto its cancel button', focused[focused.length - 1] === 'reset-cancel', focused.join(','))
+  check('the reset button only asks first; nothing is posted yet', reportEditPosts().filter((p) => p.body?.reset === true).length === 0 && rows.some((n) => n.props?.['data-report-edit'] === 'reset-question' && textOf(n) === '确定恢复自动生成？当前手工正文会被自动生成的内容替换。'))
+  check('the reset question offers 取消 and 确认恢复', byHook('reset-cancel') !== undefined && byHook('reset-confirm') !== undefined && textOf(byHook('reset-confirm')) === '确认恢复')
+  byHook('reset-cancel')?.props?.onClick?.()
+  rows = await rerender()
+  focused.length = 0
+  flushFrames()
+  check('cancelling the reset question puts focus back on 恢复自动生成', focused[focused.length - 1] === 'reset' && byHook('reset') !== undefined, focused.join(','))
+  check('backing out of the reset question restores the normal action row', dialogOf(rows) !== undefined && byHook('reset') !== undefined && byHook('reset-confirm') === undefined && reportEditPosts().filter((p) => p.body?.reset === true).length === 0)
+  byHook('reset')?.props?.onClick?.()
+  rows = await rerender()
+  const draftBeforeEsc = textareaOf()?.props?.value
+  focused.length = 0
+  rows.find((n) => classesOf(n).includes('dsh-dr-root'))?.props?.onKeyDown?.({ key: 'Escape', preventDefault() {}, stopPropagation() {} })
+  await sleep(10)
+  rows = await rerender()
+  flushFrames()
+  check('Esc in the reset confirmation only backs out: dialog and draft stay and focus returns to 恢复自动生成', dialogOf(rows) !== undefined && byHook('reset') !== undefined && byHook('reset-confirm') === undefined && textareaOf()?.props?.value === draftBeforeEsc && focused[focused.length - 1] === 'reset', focused.join(','))
+  check('Esc in the reset confirmation posts nothing', reportEditPosts().filter((p) => p.body?.reset === true).length === 0)
+  byHook('reset')?.props?.onClick?.()
+  await sleep(10)
+  rows = await rerender()
+  byHook('reset-confirm')?.props?.onClick?.()
+  await sleep(40)
+  rows = await rerender()
+  const resetPost = reportEditPosts().filter((p) => p.body?.reset === true).pop()
+  check('confirming posts {date, reset:true} only', resetPost?.body?.date === YESTERDAY && resetPost?.body?.reset === true && resetPost?.body?.markdown === undefined && Object.keys(resetPost?.body ?? {}).sort().join(',') === 'date,reset', JSON.stringify(resetPost?.body ?? null))
+  check('a successful reset closes the dialog and toasts 已恢复自动生成。', dialogOf(rows) === undefined && textOf(toastOf(rows)) === '已恢复自动生成。', textOf(toastOf(rows)))
+  check('the auto-generated report is rendered again and the manual badge is gone', server.manualMarkdown === null && hasText(rows, '重排了工具栏分组') && !hasText(rows, '手工改过的重点') && byHook('manual') === undefined)
+  byHook('open')?.props?.onClick?.()
+  await sleep(10)
+  rows = await rerender()
+  check('after a reset the dialog starts from the auto text and offers no reset button', textareaOf()?.props?.value === ORIGINAL && byHook('reset') === undefined)
+  byHook('cancel')?.props?.onClick?.()
+  await sleep(10)
+  rows = await rerender()
+
+  // ---- reset failure keeps the question and says what happened ----
+  server.manualMarkdown = EDITED
+  iconButton(rows, '刷新')?.props?.onClick?.()
+  rows = await settle(80)
+  byHook('open')?.props?.onClick?.()
+  await sleep(10)
+  rows = await rerender()
+  byHook('reset')?.props?.onClick?.()
+  rows = await rerender()
+  focusables.set(String(byHook('reset-confirm')?.props?.id ?? ''), { focus: () => focused.push('reset-confirm') })
+  server.reportEditFails = true
+  focused.length = 0
+  byHook('reset-confirm')?.props?.onClick?.()
+  await sleep(30)
+  rows = await rerender()
+  flushFrames()
+  server.reportEditFails = false
+  check('a failed reset puts focus back on the confirm button so it can be retried with the keyboard', focused[focused.length - 1] === 'reset-confirm', focused.join(','))
+  check('a failed reset stays open and shows 恢复自动生成失败，请重试。', dialogOf(rows) !== undefined && rows.some((n) => n.props?.role === 'alert' && textOf(n) === '恢复自动生成失败，请重试。') && hasText(rows, '确定恢复自动生成？'), JSON.stringify({ open: dialogOf(rows) !== undefined, alerts: rows.filter((n) => n.props?.role === 'alert').map((n) => textOf(n)), q: hasText(rows, '确定恢复自动生成？') }))
+  check('the manual report is untouched after the failed reset', server.manualMarkdown === EDITED)
+  byHook('reset-cancel')?.props?.onClick?.()
+  rows = await rerender()
+  byHook('cancel')?.props?.onClick?.()
+  await sleep(10)
+  rows = await rerender()
+
+  // ---- reports without any content and the entry button state ----
+  baseline({ reports: [] })
+  rows = await renderTab()
+  check('no 编辑日报 entry when the shown day has no report', rows.every((n) => n.props?.['data-report-edit'] !== 'open'))
 }
 
 console.log('')

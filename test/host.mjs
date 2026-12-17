@@ -727,3 +727,361 @@ const finalCat = await categoriesGet()
 hostCheck('final category list is the default three, renamed work, empty calendar scope', sameList(finalCat.categories.map((c) => c.key), ['work', 'study', 'research']) && finalCat.categories[0].label === '主业' && sameList(finalCat.calendarCategories, []), JSON.stringify(finalCat))
 hostCheck('the earlier wecom target is still the only target left', JSON.parse((await get('targets')).body).targets?.length === 1)
 console.log('0.5.0 category integration finished')
+
+// --------------------------------------------- 0.5.1 manual report body ---
+console.log('--- 0.5.1 report-edit (manual body) ---')
+const reportNow = async () => JSON.parse((await get(`get?date=${day}`)).body).report
+const codeOf = (out) => {
+  try {
+    return JSON.parse(out.body).code
+  } catch {
+    return undefined
+  }
+}
+const { manualSections, scopedManualMarkdown } = await import(join(PLUGIN_DIR, 'lib/manual.js'))
+const { reportRecord } = await import(join(PLUGIN_DIR, 'lib/domain.js'))
+const baseReport = await reportNow()
+
+// API validation: refused writes must leave the stored report untouched.
+const editNoReport = await post('report-edit', { date: '1999-01-01', markdown: 'x' })
+hostCheck('report-edit is 404 report-not-found for a date with no stored report', editNoReport.status === 404 && codeOf(editNoReport) === 'report-not-found', editNoReport.body)
+const editNoDate = await post('report-edit', { markdown: 'x' })
+hostCheck('report-edit is 404 report-not-found when date is missing', editNoDate.status === 404 && codeOf(editNoDate) === 'report-not-found', editNoDate.body)
+const resetNoReport = await post('report-edit', { date: '1999-01-01', reset: true })
+hostCheck('report-edit reset is 404 report-not-found for a date with no stored report', resetNoReport.status === 404 && codeOf(resetNoReport) === 'report-not-found', resetNoReport.body)
+const editNotString = await post('report-edit', { date: day, markdown: 42 })
+hostCheck('report-edit refuses a non-string markdown (400 invalid-markdown)', editNotString.status === 400 && codeOf(editNotString) === 'invalid-markdown', editNotString.body)
+const editMissing = await post('report-edit', { date: day })
+hostCheck('report-edit refuses a missing markdown (400 invalid-markdown)', editMissing.status === 400 && codeOf(editMissing) === 'invalid-markdown', editMissing.body)
+const editBlank = await post('report-edit', { date: day, markdown: ' \n\t ' })
+hostCheck('report-edit refuses whitespace-only markdown (400 invalid-markdown)', editBlank.status === 400 && codeOf(editBlank) === 'invalid-markdown', editBlank.body)
+const editLong = await post('report-edit', { date: day, markdown: 'a'.repeat(200001) })
+hostCheck('report-edit refuses 200001 characters (400 invalid-markdown)', editLong.status === 400 && codeOf(editLong) === 'invalid-markdown', editLong.body)
+const editBroken = await postRaw('report-edit', '{not json')
+hostCheck('report-edit malformed JSON is 400 bad-request', editBroken.status === 400 && codeOf(editBroken) === 'bad-request', editBroken.body)
+const editArray = await postRaw('report-edit', '[1,2]')
+hostCheck('report-edit non-object body is 400 bad-request', editArray.status === 400 && codeOf(editArray) === 'bad-request', editArray.body)
+const editCrossOrigin = await postRaw('report-edit', JSON.stringify({ date: day, markdown: '越权文本' }), { origin: 'https://evil.example' })
+hostCheck('report-edit cross-origin write is 403 forbidden', editCrossOrigin.status === 403 && JSON.parse(editCrossOrigin.body).error === 'forbidden', editCrossOrigin.body)
+const editRead = await get('report-edit')
+hostCheck('report-edit GET is 405 method not allowed', editRead.status === 405 && JSON.parse(editRead.body).error === 'method not allowed', editRead.body)
+hostCheck('refused report-edit calls leave the stored report unchanged', JSON.stringify(await reportNow()) === JSON.stringify(baseReport))
+
+// The 200000 character boundary is accepted and can be reset again.
+const huge = 'a'.repeat(200000)
+const hugeSave = await post('report-edit', { date: day, markdown: huge })
+const hugeJson = JSON.parse(hugeSave.body)
+hostCheck('report-edit accepts exactly 200000 characters', hugeSave.status === 200 && hugeJson.ok === true && hugeJson.report?.markdown === huge && hugeJson.report?.manualMarkdown === huge, hugeSave.status)
+const hugeResetReply = await post('report-edit', { date: day, reset: true })
+const hugeReset = JSON.parse(hugeResetReply.body).report
+hostCheck('reset drops the huge manual body', hugeResetReply.status === 200 && hugeReset?.manualMarkdown === undefined && hugeReset?.markdown !== huge)
+
+const manualText = [
+  'PRIVATE-PREAMBLE-不应出现在分类范围输出里',
+  '',
+  '# 我手写的标题',
+  '',
+  '## 总结',
+  '',
+  '手工-总结句子-丁，没有统计。',
+  '',
+  '## 主业',
+  '',
+  '- 手工-主业句子-甲',
+  '',
+  '## 学习',
+  '',
+  '- 手工-学习句子-乙',
+  '',
+  '## 个人研究',
+  '',
+  '- 手工-研究句子-丙',
+  '',
+  '## 其他',
+  '',
+  '- 手工-未分类句子-戊',
+  '',
+].join('\n')
+const beforeSave = await reportNow()
+const saveReply = await post('report-edit', { date: day, markdown: manualText.replace(/\n/g, '\r\n') })
+const saveJson = JSON.parse(saveReply.body)
+const saved = saveJson.report
+hostCheck(
+  'report-edit saves the manual text and normalizes CRLF to LF',
+  saveReply.status === 200 &&
+    saveJson.ok === true &&
+    saved?.markdown === manualText &&
+    saved?.manualMarkdown === manualText &&
+    !saved.markdown.includes('\r'),
+  saveReply.status,
+)
+hostCheck(
+  'manual save leaves snapshot, stats, sources, entries, repos and renderVersion untouched',
+  JSON.stringify(saved.snapshot) === JSON.stringify(beforeSave.snapshot) &&
+    JSON.stringify(saved.stats) === JSON.stringify(beforeSave.stats) &&
+    JSON.stringify(saved.sources) === JSON.stringify(beforeSave.sources) &&
+    JSON.stringify(saved.entries) === JSON.stringify(beforeSave.entries) &&
+    JSON.stringify(saved.repos) === JSON.stringify(beforeSave.repos) &&
+    saved.renderVersion === beforeSave.renderVersion &&
+    saved.createdAt === beforeSave.createdAt &&
+    saved.status === beforeSave.status,
+)
+hostCheck('manual save advances updatedAt', typeof saved.updatedAt === 'number' && saved.updatedAt > beforeSave.updatedAt, `${beforeSave.updatedAt} -> ${saved.updatedAt}`)
+hostCheck('GET get returns the manual body', JSON.stringify(await reportNow()) === JSON.stringify(saved))
+const parsedManual = reportRecord.parse(saved)
+hostCheck('the domain schema preserves manualMarkdown through parse', parsedManual.markdown === manualText && parsedManual.manualMarkdown === manualText)
+const parsedLegacy = reportRecord.parse(beforeSave)
+hostCheck('the domain schema accepts a report without manualMarkdown', parsedLegacy.markdown === beforeSave.markdown && parsedLegacy.manualMarkdown === undefined)
+let manualTypeRejected = false
+try {
+  reportRecord.parse({ ...saved, manualMarkdown: 12 })
+} catch {
+  manualTypeRejected = true
+}
+hostCheck('the domain schema rejects a non-string manualMarkdown', manualTypeRejected)
+const expectedWork = `# 日报 · ${day}\n\n## 主业\n\n- 手工-主业句子-甲\n`
+hostCheck('scopedManualMarkdown keeps only the chosen heading section', scopedManualMarkdown(manualText, [{ label: '主业' }], day) === expectedWork, JSON.stringify(scopedManualMarkdown(manualText, [{ label: '主业' }], day)))
+hostCheck(
+  'scopedManualMarkdown fails closed for text without headings',
+  scopedManualMarkdown('读一段没有标题的私密内容', [{ label: '主业' }], day) === `# 日报 · ${day}\n`,
+)
+const fencedInWork = '## 工作\n\n```bash\n## 学习\n秘密-学习内容\n```\n'
+hostCheck(
+  'a fenced code block heading is not a section boundary',
+  scopedManualMarkdown(fencedInWork, [{ label: '学习' }], day) === `# 日报 · ${day}\n` &&
+    scopedManualMarkdown(fencedInWork, [{ label: '工作' }], day).includes('秘密-学习内容') &&
+    scopedManualMarkdown(fencedInWork, [{ label: '工作' }], day).includes('```bash'),
+  JSON.stringify(scopedManualMarkdown(fencedInWork, [{ label: '学习' }], day)),
+)
+const longerFence = '## 工作\n\n````md\n```\n## 学习\n秘密-学习内容\n```\n````\n'
+hostCheck(
+  'a shorter fence inside a longer fence does not close it',
+  scopedManualMarkdown(longerFence, [{ label: '学习' }], day) === `# 日报 · ${day}\n` &&
+    scopedManualMarkdown(longerFence, [{ label: '工作' }], day).includes('秘密-学习内容'),
+)
+const commentedInWork = '## 工作\n\n<!--\n## 学习\n秘密-学习内容\n-->\n'
+hostCheck(
+  'a heading inside a multi-line HTML comment is not a section boundary',
+  scopedManualMarkdown(commentedInWork, [{ label: '学习' }], day) === `# 日报 · ${day}\n` &&
+    scopedManualMarkdown(commentedInWork, [{ label: '工作' }], day).includes('秘密-学习内容'),
+  JSON.stringify(scopedManualMarkdown(commentedInWork, [{ label: '学习' }], day)),
+)
+const fenceThenRealHeading = '## 工作\n\n```bash\n## 学习\n秘密-代码\n```\n\n## 学习\n- 真正学习\n'
+hostCheck(
+  'a real heading after a closed fence is still a section boundary',
+  scopedManualMarkdown(fenceThenRealHeading, [{ label: '学习' }], day) === `# 日报 · ${day}\n\n## 学习\n- 真正学习\n` &&
+    !scopedManualMarkdown(fenceThenRealHeading, [{ label: '学习' }], day).includes('秘密-代码') &&
+    scopedManualMarkdown(fenceThenRealHeading, [{ label: '工作' }], day).includes('秘密-代码'),
+  JSON.stringify(scopedManualMarkdown(fenceThenRealHeading, [{ label: '学习' }], day)),
+)
+const unclosedFence = '## 工作\n\n~~~\n## 学习\n秘密-未闭\n'
+hostCheck(
+  'an unclosed fence keeps every later heading inside the current section',
+  scopedManualMarkdown(unclosedFence, [{ label: '学习' }], day) === `# 日报 · ${day}\n` &&
+    scopedManualMarkdown(unclosedFence, [{ label: '工作' }], day).includes('秘密-未闭'),
+  JSON.stringify(scopedManualMarkdown(unclosedFence, [{ label: '学习' }], day)),
+)
+const commentThenRealHeading = '## 工作\n\n<!--\n## 学习\n秘密-注释\n-->\n\n## 学习\n- 真正学习\n'
+hostCheck(
+  'a real heading after a closed HTML comment is still a section boundary',
+  scopedManualMarkdown(commentThenRealHeading, [{ label: '学习' }], day) === `# 日报 · ${day}\n\n## 学习\n- 真正学习\n` &&
+    !scopedManualMarkdown(commentThenRealHeading, [{ label: '学习' }], day).includes('秘密-注释'),
+  JSON.stringify(scopedManualMarkdown(commentThenRealHeading, [{ label: '学习' }], day)),
+)
+const inlineTicksInInfo = '## 工作\n```js``` 表示行内代码\n## 学习\n学习私密内容\n## 研究\n研究内容\n'
+hostCheck(
+  'a backtick line whose info string contains backticks is not a fence opener',
+  manualSections(inlineTicksInInfo).map((section) => section.label).join('|') === '工作|学习|研究' &&
+    scopedManualMarkdown(inlineTicksInInfo, [{ label: '学习' }], day).includes('学习私密内容'),
+  JSON.stringify(manualSections(inlineTicksInInfo).map((section) => section.label)),
+)
+hostCheck(
+  'a real heading after inline backticks is still a section boundary and stays out of work scope',
+  !scopedManualMarkdown(inlineTicksInInfo, [{ label: '工作' }], day).includes('学习私密内容') &&
+    !scopedManualMarkdown(inlineTicksInInfo, [{ label: '工作' }], day).includes('研究内容'),
+)
+
+// A manual body survives entry edits, category renames and rebuilds.
+const addAfterManual = await runTool({ action: 'add-entry', date: day, text: '新增条目-丙', entryKind: 'done', category: 'work' })
+hostCheck('a live entry can be added while the report is manual', addAfterManual.ok === true, addAfterManual.message)
+const afterAdd = await reportNow()
+hostCheck('entry reweave skips the manual body', afterAdd.markdown === manualText && afterAdd.manualMarkdown === manualText && afterAdd.updatedAt === saved.updatedAt)
+const renameWhileManual = await post('categories', { op: 'rename', key: 'research', label: '研究二' })
+const afterRenameWhileManual = await reportNow()
+hostCheck(
+  'category rename reweave skips the manual body',
+  renameWhileManual.status === 200 &&
+    afterRenameWhileManual.markdown === manualText &&
+    afterRenameWhileManual.manualMarkdown === manualText &&
+    afterRenameWhileManual.updatedAt === saved.updatedAt,
+  `rename status ${renameWhileManual.status}`,
+)
+const renameBackWhileManual = await post('categories', { op: 'rename', key: 'research', label: '个人研究' })
+hostCheck('renaming the category back also leaves the manual body alone', renameBackWhileManual.status === 200 && JSON.stringify(await reportNow()) === JSON.stringify(saved))
+
+const { dayWindow } = await import(join(PLUGIN_DIR, 'lib/dates.js'))
+const win = dayWindow(day)
+const originalListSessions = sessionQuery.listSessions
+const originalTitles = sessionQuery.readTitleSnapshots
+const originalReadSession = sessionQuery.readSession
+sessionQuery.listSessions = async () => [{ header: { id: 'manual-build-session', createdAt: win.from + 3600000, cwd: PLUGIN_DIR } }]
+sessionQuery.readTitleSnapshots = async (ids) => ids.map(() => ({ status: 'fulfilled', value: { title: '手工期间的新会话' } }))
+sessionQuery.readSession = async () => ({ events: [{ time: win.from + 3660000, type: 'user/message', data: { content: [{ type: 'text', text: '帮我看一下这个报错' }] } }] })
+try {
+  await runTool({ action: 'build', date: day })
+} finally {
+  sessionQuery.listSessions = originalListSessions
+  sessionQuery.readTitleSnapshots = originalTitles
+  sessionQuery.readSession = originalReadSession
+}
+const built = await reportNow()
+hostCheck(
+  'build keeps the manual body while refreshing snapshot and stats',
+  built.markdown === manualText &&
+    built.manualMarkdown === manualText &&
+    built.snapshot?.sessions?.length === 1 &&
+    built.snapshot.sessions[0].id === 'manual-build-session' &&
+    built.stats?.sessions === 1 &&
+    built.snapshot?.stats?.sessions === 1 &&
+    built.updatedAt > saved.updatedAt,
+  JSON.stringify({ sessions: built.snapshot?.sessions?.length, stats: built.stats }),
+)
+
+// Exports use the edited body.
+const mdFileReply = await post('export', { date: day, dir: OUT, format: 'md' })
+const mdFile = JSON.parse(mdFileReply.body).file
+const mdWritten = readIcsFile(mdFile, 'utf8')
+hostCheck(
+  'markdown export writes the manual body',
+  mdFileReply.status === 200 && mdWritten.includes('手工-总结句子-丁') && mdWritten.includes('手工-主业句子-甲') && mdWritten.includes('手工-未分类句子-戊') && !mdWritten.includes('改过的完成'),
+  String(mdWritten).slice(0, 80),
+)
+
+// Push: full targets get the manual body verbatim with stats; a scoped target
+// gets only its own manual section and no day-wide totals.
+const manualFullHook = JSON.parse((await post('targets', { kind: 'webhook', url: 'https://example.invalid/manual-full-hook', label: '手工全量钩子' })).body).target
+const manualWorkHook = JSON.parse((await post('targets', { kind: 'webhook', url: 'https://example.invalid/manual-work-hook', label: '手工工作钩子', categories: ['work'] })).body).target
+const manualPushed = []
+const realFetchAgain = globalThis.fetch
+globalThis.fetch = async (url, init) => {
+  manualPushed.push({ url: String(url), body: JSON.parse(String(init?.body ?? '{}')) })
+  return new Response('{"errcode":0}', { status: 200, headers: { 'content-type': 'application/json' } })
+}
+let manualPushReply
+try {
+  manualPushReply = await post('push', { date: day })
+} finally {
+  globalThis.fetch = realFetchAgain
+}
+const manualPushJson = JSON.parse(manualPushReply.body)
+const manualFullCall = manualPushed.find((call) => call.url === 'https://example.invalid/manual-full-hook')
+const manualWorkCall = manualPushed.find((call) => call.url === 'https://example.invalid/manual-work-hook')
+const manualWecomCall = manualPushed.find((call) => call.url.includes('qyapi.weixin.qq.com'))
+hostCheck('manual push reaches all three targets', manualPushReply.status === 200 && manualPushJson.ok === true && manualPushJson.results?.length === 3 && manualPushed.length === 3, manualPushReply.body)
+hostCheck(
+  'full webhook push carries the manual body verbatim with stats',
+  manualFullCall !== undefined &&
+    manualFullCall.body.markdown === manualText &&
+    typeof manualFullCall.body.stats?.sessions === 'number' &&
+    manualFullCall.body.stats.sessions === built.stats.sessions &&
+    manualFullCall.body.markdown.includes('手工-未分类句子-戊') &&
+    !manualFullCall.body.markdown.includes('改过的完成'),
+  JSON.stringify(manualFullCall?.body?.markdown?.slice(0, 60)),
+)
+hostCheck(
+  'scoped webhook push keeps only its manual section and no totals or summary',
+  manualWorkCall !== undefined &&
+    manualWorkCall.body.markdown === expectedWork &&
+    !('stats' in manualWorkCall.body) &&
+    !manualWorkCall.body.markdown.includes('总结') &&
+    !manualWorkCall.body.markdown.includes('手工-学习句子-乙') &&
+    !manualWorkCall.body.markdown.includes('手工-研究句子-丙') &&
+    !manualWorkCall.body.markdown.includes('PRIVATE-PREAMBLE') &&
+    !manualWorkCall.body.markdown.includes('我手写的标题') &&
+    !manualWorkCall.body.markdown.includes('手工-未分类句子-戊'),
+  manualWorkCall?.body?.markdown,
+)
+hostCheck(
+  'wecom push uses the manual body',
+  manualWecomCall?.body?.msgtype === 'markdown' &&
+    manualWecomCall.body.markdown?.content?.includes('手工-总结句子-丁') &&
+    manualWecomCall.body.markdown.content.includes('手工-主业句子-甲') &&
+    !manualWecomCall.body.markdown.content.includes('改过的完成'),
+)
+await post('targets', { op: 'remove', id: manualFullHook.id })
+await post('targets', { op: 'remove', id: manualWorkHook.id })
+
+// Calendar/ics: the whole scope carries the manual body; a category scope only
+// its own section, with no summary block from the rest of the report.
+const icsManualFullReply = await post('ics', { date: day, dir: OUT })
+const icsManualFullJson = JSON.parse(icsManualFullReply.body)
+const icsManualFullText = unfold(readIcsFile(icsManualFullJson.file, 'utf8'))
+hostCheck(
+  'full calendar event description carries the manual body',
+  icsManualFullReply.status === 200 &&
+    icsManualFullJson.calendar?.ok === true &&
+    icsManualFullText.includes('手工-总结句子-丁') &&
+    icsManualFullText.includes('手工-主业句子-甲') &&
+    icsManualFullText.includes('手工-学习句子-乙') &&
+    icsManualFullText.includes('手工-研究句子-丙') &&
+    !icsManualFullText.includes('改过的完成'),
+  icsManualFullText.slice(icsManualFullText.indexOf('DESCRIPTION'), 240),
+)
+const calendarDescFull = calendarSubprocess.calls.at(-1)?.[5] ?? ''
+hostCheck(
+  'the manual body does not leak untouched auto text',
+  !calendarDescFull.includes('改过的完成') && calendarDescFull.includes('手工-主业句子-甲'),
+  String(calendarDescFull).slice(0, 80),
+)
+const scopeWorkAgain = await post('categories', { op: 'calendar-scope', categories: ['work'] })
+hostCheck('calendar scope can be limited to work for manual-body checks', scopeWorkAgain.status === 200)
+const icsManualWorkReply = await post('ics', { date: day, dir: OUT })
+const icsManualWorkJson = JSON.parse(icsManualWorkReply.body)
+const icsManualWorkText = unfold(readIcsFile(icsManualWorkJson.file, 'utf8'))
+hostCheck(
+  'scoped calendar/ics carries only the chosen manual section and no totals or other categories',
+  icsManualWorkReply.status === 200 &&
+    icsManualWorkJson.calendar?.ok === true &&
+    icsManualWorkText.includes('手工-主业句子-甲') &&
+    !icsManualWorkText.includes('手工-总结句子-丁') &&
+    !icsManualWorkText.includes('手工-学习句子-乙') &&
+    !icsManualWorkText.includes('手工-研究句子-丙') &&
+    !icsManualWorkText.includes('PRIVATE-PREAMBLE') &&
+    !icsManualWorkText.includes('我手写的标题') &&
+    !icsManualWorkText.includes('手工-未分类句子-戊') &&
+    !icsManualWorkText.includes('改过的完成'),
+  icsManualWorkText.slice(icsManualWorkText.indexOf('DESCRIPTION'), 240),
+)
+await post('categories', { op: 'calendar-scope', categories: [] })
+
+// Reset: render again from the current snapshot, live entries and categories.
+const resetReply = await post('report-edit', { date: day, reset: true })
+const resetJson = JSON.parse(resetReply.body)
+const resetReport = resetJson.report
+hostCheck(
+  'reset renders again from the current snapshot and live entries and drops manualMarkdown',
+  resetReply.status === 200 &&
+    resetJson.ok === true &&
+    resetReport?.manualMarkdown === undefined &&
+    typeof resetReport?.markdown === 'string' &&
+    resetReport.markdown.includes('改过的完成') &&
+    resetReport.markdown.includes('读书笔记') &&
+    resetReport.markdown.includes('新增条目-丙') &&
+    !resetReport.markdown.includes('手工-主业句子-甲') &&
+    resetReport.updatedAt > built.updatedAt &&
+    JSON.stringify(resetReport.snapshot) === JSON.stringify(built.snapshot) &&
+    JSON.stringify(resetReport.stats) === JSON.stringify(built.stats),
+  resetReport?.markdown?.slice(0, 120),
+)
+const renameAfterReset = await post('categories', { op: 'rename', key: 'study', label: '学习二' })
+const afterResetRename = await reportNow()
+hostCheck('after reset a category rename renders the report again', renameAfterReset.status === 200 && afterResetRename.markdown.includes('## 学习二') && afterResetRename.markdown.includes('读书笔记'))
+const renameBackAfterReset = await post('categories', { op: 'rename', key: 'study', label: '学习' })
+const afterResetRenameBack = await reportNow()
+hostCheck(
+  'renaming back restores the automatic section',
+  renameBackAfterReset.status === 200 && afterResetRenameBack.markdown.includes('## 学习\n') && !afterResetRenameBack.markdown.includes('## 学习二'),
+)
+const finalTargets = JSON.parse((await get('targets')).body).targets
+hostCheck('only the original wecom target remains after the manual push checks', finalTargets?.length === 1, JSON.stringify(finalTargets?.map((t) => t.label)))
+console.log('0.5.1 report-edit integration finished')
