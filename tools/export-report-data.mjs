@@ -59,6 +59,9 @@ export function buildBackup(storage, { includeSecrets = false, now = new Date(),
     repos: cloneTable(tables.repos),
     schedule: cloneTable(tables.schedule),
     tmeet: cloneTable(tables.tmeet),
+    // Schema v6: user category definitions and the calendar scope. Older
+    // storages have no preferences table and export an empty object.
+    preferences: cloneTable(tables.preferences),
   }
   if (includeSecrets) data.targets = cloneTable(tables.targets)
   const omittedTargets = includeSecrets ? 0 : countRows(tables.targets)
@@ -77,6 +80,7 @@ export function buildBackup(storage, { includeSecrets = false, now = new Date(),
       targets: countRows(data.targets),
       schedule: countRows(data.schedule),
       tmeet: countRows(data.tmeet),
+      preferences: countRows(data.preferences),
     },
     ...(omittedTargets > 0 ? { omittedTargets } : {}),
     checksum: checksumOf(data),
@@ -86,20 +90,48 @@ export function buildBackup(storage, { includeSecrets = false, now = new Date(),
 const KIND_TEXT = { done: '完成', doing: '进行中', note: '备注' }
 const CATEGORY_TEXT = { work: '工作', study: '学习', research: '个人研究' }
 
+/**
+ * Resolve category labels for the CSV: the built-in labels first, overridden
+ * by the current definitions in `preferences.categories.value`. A key that is
+ * no longer defined (an old custom category) falls back to the key itself.
+ * @param {unknown} categories - current `[{ key, label }]` definitions.
+ * @returns {Map<string, string>}
+ */
+export function categoryLabels(categories) {
+  const labels = new Map(Object.entries(CATEGORY_TEXT))
+  if (Array.isArray(categories)) {
+    for (const item of categories) {
+      if (
+        item && typeof item.key === 'string' && item.key.length > 0 &&
+        typeof item.label === 'string' && item.label.trim().length > 0
+      ) {
+        labels.set(item.key, item.label.trim())
+      }
+    }
+  }
+  return labels
+}
+
 function csvCell(value) {
   const text = value === null || value === undefined ? '' : String(value)
   return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text
 }
 
-/** One row per hand-written entry, UTF-8 with a BOM so Excel shows Chinese properly. */
-export function toEntriesCsv(entries) {
+/**
+ * One row per hand-written entry, UTF-8 with a BOM so Excel shows Chinese properly.
+ * @param {object} entries - the entries table.
+ * @param {unknown} [categories] - current `preferences.categories.value` definitions;
+ *   omitted means built-in labels, and unknown keys fall back to the raw key.
+ */
+export function toEntriesCsv(entries, categories = []) {
+  const labels = categoryLabels(categories)
   const rows = Object.values(entries && typeof entries === 'object' ? entries : {})
   rows.sort((a, b) => String(a.date ?? '').localeCompare(String(b.date ?? '')) || Number(a.createdAt ?? 0) - Number(b.createdAt ?? 0))
   const header = ['日期', '类型', '类别', '内容', '创建时间']
   const lines = rows.map((entry) => [
     entry.date ?? '',
     KIND_TEXT[entry.kind] ?? entry.kind ?? '',
-    entry.category ? (CATEGORY_TEXT[entry.category] ?? entry.category) : '',
+    entry.category ? (labels.get(entry.category) ?? entry.category) : '',
     entry.text ?? '',
     typeof entry.createdAt === 'number' && Number.isFinite(entry.createdAt) ? new Date(entry.createdAt).toISOString() : '',
   ].map(csvCell).join(','))
@@ -175,7 +207,11 @@ async function main() {
   const backup = buildBackup(storage, { includeSecrets: args.includeSecrets === true, now })
   await mkdir(join(outDir, 'reports'), { recursive: true })
   await writeFile(join(outDir, 'backup.json'), `${JSON.stringify(backup, null, 2)}\n`, 'utf8')
-  await writeFile(join(outDir, 'entries.csv'), toEntriesCsv(storage.tables.entries), 'utf8')
+  await writeFile(
+    join(outDir, 'entries.csv'),
+    toEntriesCsv(storage.tables.entries, storage.tables.preferences?.categories?.value),
+    'utf8',
+  )
   let markdownCount = 0
   for (const [key, record] of Object.entries(backup.data.reports)) {
     if (!record || typeof record.markdown !== 'string') continue

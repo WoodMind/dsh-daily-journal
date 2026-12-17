@@ -717,7 +717,7 @@ async function backendScenarios() {
       const first = await api('POST', 'build', { date: HOST_DAY })
       const firstReport = first.json?.report
       const firstSnap = firstReport?.snapshot?.meetings?.[0]
-      check('first real build succeeds with renderVersion 8 and one summary-ok meeting', [first.status, first.json?.ok, firstReport?.renderVersion, firstSnap?.summaryStatus, firstSnap?.summary], [200, true, 8, 'ok', '确认发布风险，周四前给出回滚方案。'])
+      check('first real build succeeds with renderVersion 9 and one summary-ok meeting', [first.status, first.json?.ok, firstReport?.renderVersion, firstSnap?.summaryStatus, firstSnap?.summary], [200, true, 9, 'ok', '确认发布风险，周四前给出回滚方案。'])
       check('stored snapshot meeting has only the five original fields plus summary fields', Object.keys(firstSnap ?? {}), ['id', 'subject', 'start', 'end', 'durationMinutes', 'summary', 'summaryStatus'])
       check('stored snapshot never carries raw minutes fields', /RAW_POINT|RAW_TODO|RAW_MINUTE_ID|RAW_PARTICIPANT/.test(JSON.stringify(firstReport?.snapshot)), false)
       check('first markdown shows the summary as an exact two-space nested child under the unchanged meeting row', firstReport?.markdown?.includes(`${ROW_A}\n  - 会议摘要：确认发布风险，周四前给出回滚方案。`), true)

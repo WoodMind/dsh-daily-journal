@@ -2,6 +2,35 @@
 
 版本号与 `package.json` 的 `version` 保持一致，封版时打 `v<version>` 标签。
 
+## 0.5.0 — 2026-12-17
+
+**把日报从固定模板变成自己的：手写事项可修改，分类可以自己定，摘要、页签、推送和日历都跟着分类走。**
+
+### 新增
+
+- **分类标签可自定义。** 「设置 → 分类」列出当前全部分类并标注「内置 / 自定义」。内置 `work` / `study` / `research` 默认叫「工作 / 学习 / 个人研究」，可改名但不可删除；自定义分类可添加、改名，并在行内二次确认后删除，key 自动生成（`c-` 加 8 位小写字母数字）且不复用。名称去首尾空白并合并中间空白，需为 1–20 个字、单行、不含控制字符，重名按不区分大小写拒绝。被任意录入、仓库、推送目标或日历范围引用的分类返回 `category-in-use`，面板说明先把引用移走再删除。新分类追加在末尾，立即参与日报页签、每类一行的摘要、录入、Git 目录、推送和日历范围；内置分类改名后仍保留原蓝 / 琥珀 / 紫，自定义分类按创建顺序循环五色（青 / 玫红 / 绿 / 青蓝 / 粉）。新增、改名、删除会立即用当前分类标签与顺序重渲染全部已存日报（新增空分类补占位摘要行，删除后去掉该分类），不回填报告正文快照。
+- **手动录入可编辑。** 「设置 → 手动录入」每条记录新增「编辑」：原地展开，原文（最多 500 字）、类型（完成 / 进行中 / 备注）和分类都可以改，取消还原；空或超 500 字在前端拒绝并保留草稿，服务端同样校验。编辑只更新内容与 `updatedAt`，`id`、日期、`createdAt`、完成状态保留；请求携带未知 id 或跨日期的 id 返回 404，不能借编辑把条目移到另一天。保存成功后提示「已保存修改。」，当天日报立即重渲染。
+- **推送目标可按分类筛选。** 添加推送地址时新增「接收分类」多选，列表每一行也可直接切换；不选是「全部类别」，选了只发所选分类的日报（正文与摘要统计只算这些分类）。定向 Webhook 的 JSON 不含全天 `stats`，未限定范围的接收者仍收到完整日报和 `stats`。不选任何启用目标时的禁用原因和「去设置添加」入口不变。
+- **日历可按分类限定范围。** 「设置 → 分类」底部新增「同步日历的分类」多选，不选表示全部类别；选了以后只把这些分类的条目写入 Calendar.app 和 `.ics`，手动同步、定时写入和 `.ics` 导出共用同一范围。偏好通过 `calendar-scope` 保存，不影响日报正文；日历事件描述改为在导出/同步时读取当时已保存的实时录入，补录或编辑后重新同步即可体现。
+
+### 兼容与迁移
+
+- **存储 schema 升到 6。** 新增 `preferences` 表（key → `{ value }`），保存 `categories`（`[{ key, label, builtin }]`）和 `calendarCategories`（分类 key 数组，空数组 = 全部）；`targets` 及 `repos` 的分类范围保存在各记录的 `categories` 数组，空数组对目录表示按路径猜、对推送目标表示全量。`compatibleVersions` 覆盖 1–5，旧存储缺 `preferences` 时回退三个默认分类与日历全量；旧录入缺少或已失效的分类回退到 `work` / 首个分类。读路径不改写旧记录。
+- **`RENDER_VERSION` 升到 9。** 升级启动时只按当前分类重渲染旧 Markdown 与快照（不补写、不回填）；之后每次分类变更也都从已存数据重新渲染。会议归入 `work` 分类，旧的无分类章节归入首类，自定义分类不参与路径猜测。
+- **接口。** `GET /daily-report/api/categories` 返回分类定义与日历范围；`POST /categories` 接受同源 JSON 的 `op`：`add { label }`、`rename { key, label }`、`remove { key }`、`calendar-scope { categories }`，错误统一带 `code`（400 的 `invalid-label` / `duplicate-label` / `unknown-category` / `invalid-categories` / `builtin-category` / `bad-request`，409 的 `category-in-use`，跨源 403）。`POST /entries` 带已有 `id` 即原地编辑；`POST /targets` 与 `/repos` 接受 `categories`（旧 `category` 参数兼容），响应统一返回按报告顺序的 `categories`。`daily_report` 工具没有新增 action，`categories` 参数现在同时适用于 `add-repo` 和 `add-target`，`add-entry` 的 `category` 接受任意当前分类 key。
+
+### 边界
+
+- 分类是用户可见标签，key 才是数据的稳定引用；改名不会搬动条目或改色，引用检查基于 key。自定义分类只能显式选用，不会被目录路径自动猜出。
+- 推送按分类筛选作用于该目标收到的 Markdown 与 Webhook JSON（Markdown 里的统计按范围重算；非空的 Webhook 目标不携带全天 `stats`）；阅读界面与导出仍展示整份日报。日历范围只控制写入的条目，不改日报和导出。
+- 分类删除不做级联：只要仍有录入、仓库、推送目标或日历范围引用就拒绝，避免静默丢失范围；删除前请先改走引用或清空范围。已被删除分类的历史自定义标签不再可恢复（key 不复用）。
+- 分类改名、新分类、编辑录入与范围筛选均已由离线测试覆盖；截图仍以现有 0.4.x 白卡样张为准，未新增或伪造 0.5.0 截图。
+- **测试结果：** `npm test` exit 0，22 个 node 子测试脚本全部 exit 0，整套 **3130 条 ok、0 FAIL**。新增 `test/categories.mjs` 102/102、`test/routing-050.mjs` 219/219、`test/ui-050.mjs` 32/32；`client 645/645` 且其内 layout 780 checks 全过；`collector 23/23`、`domain 111/111`、`meetings 167/167`、`tmeet 128/128`、`tmeet-login 382/382`、`tmeet-logout 130/130`、`tmeet-qr 82/82`、`tmeet-summary 82/82`、`report 98/98`、`export-data 59/59` 等；`host`、`locale` 无带编号 ok 行，均 exit 0。
+
+### 文档与测试
+
+- 更新 `README.md`、`docs/DETAIL.md`、`docs/BACKUP.md`、本文件，补充分类、编辑、按分类推送与日历范围、schema 6 与 `RENDER_VERSION 9`；`package.json` 与 `docs/market/index.json` 版本升到 0.5.0，`docs/market/index.json` 的 `publishTimestamp` 同步到当前真实时间。`package.json` 的 `scripts.test` 新增 `test/categories.mjs`、`test/routing-050.mjs`、`test/ui-050.mjs`。
+
 ## 0.4.5 — 2026-12-17
 
 **把腾讯会议内容带回日报：生成日报时读取官方「元宝纪要」的摘要，放在每场会议下一行。**

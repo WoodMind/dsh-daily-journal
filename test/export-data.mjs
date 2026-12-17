@@ -13,7 +13,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { buildBackup, checksumOf, stableStringify, toEntriesCsv } from '../tools/export-report-data.mjs'
+import { buildBackup, categoryLabels, checksumOf, stableStringify, toEntriesCsv } from '../tools/export-report-data.mjs'
 
 const HERE = fileURLToPath(new URL('.', import.meta.url))
 const TOOL = join(HERE, '..', 'tools', 'export-report-data.mjs')
@@ -34,8 +34,14 @@ const truthy = (label, value) => check(label, Boolean(value), true)
 
 const now = new Date('2026-12-17T01:00:00.000Z')
 const SECRET = 'https://open.feishu.cn/open-apis/bot/v2/hook/super-secret-token'
+const CATEGORIES = [
+  { key: 'work', label: '主业', builtin: true },
+  { key: 'study', label: '学习', builtin: true },
+  { key: 'research', label: '个人研究', builtin: true },
+  { key: 'c-side01', label: '副业', builtin: false },
+]
 const storage = {
-  unit: { name: 'daily_report', version: 5 },
+  unit: { name: 'daily_report', version: 6 },
   tables: {
     reports: {
       '2026-12-15': { date: '2026-12-15', markdown: '# 12月15日\n\n- 重写了日报面板\n', sessions: 2, updatedAt: 1765800000000 },
@@ -44,6 +50,8 @@ const storage = {
     entries: {
       '2026-12-16#e1': { id: 'e1', date: '2026-12-16', kind: 'done', category: 'work', text: '写日报, 并发布', createdAt: 1765900000000 },
       '2026-12-15#e2': { id: 'e2', date: '2026-12-15', kind: 'note', text: '没有类别', createdAt: 1765800000000 },
+      '2026-12-15#e3': { id: 'e3', date: '2026-12-15', kind: 'done', category: 'c-side01', text: '做副业', createdAt: 1765800001000 },
+      '2026-12-15#e4': { id: 'e4', date: '2026-12-15', kind: 'doing', category: 'c-gone', text: '旧分类', createdAt: 1765800002000 },
     },
     repos: { r1: { id: 'r1', path: '/Users/me/repo', name: 'repo', categories: ['work'] } },
     targets: {
@@ -52,6 +60,10 @@ const storage = {
     },
     schedule: { schedule: { enabled: true, time: '18:00', updatedAt: 1765800000000 } },
     tmeet: { tmeet: { enabled: true, updatedAt: 1765800000000 } },
+    preferences: {
+      categories: { value: CATEGORIES },
+      calendarCategories: { value: ['work', 'c-side01'] },
+    },
   },
 }
 
@@ -62,11 +74,17 @@ check('key order does not change the checksum', checksumOf({ b: 1, a: 2 }), chec
 
 const safe = buildBackup(storage, { now, pluginVersion: '9.9.9' })
 check('backup names its format and version', [safe.format, safe.formatVersion], ['dsh-daily-report-backup', 1])
-check('backup records the plugin and domain version', [safe.pluginVersion, safe.domainVersion], ['9.9.9', 5])
+check('backup records the plugin and domain version', [safe.pluginVersion, safe.domainVersion], ['9.9.9', 6])
 check('backup createdAt is UTC ISO', safe.createdAt, '2026-12-17T01:00:00.000Z')
-check('default backup counts reports, entries, repos, schedule, tmeet', safe.counts, { reports: 2, entries: 2, repos: 1, targets: 0, schedule: 1, tmeet: 1 })
+check('default backup counts reports, entries, repos, schedule, tmeet, preferences', safe.counts, { reports: 2, entries: 4, repos: 1, targets: 0, schedule: 1, tmeet: 1, preferences: 2 })
 check('backup carries the tmeet switch', safe.data.tmeet, storage.tables.tmeet)
+check('backup carries preferences: custom categories and calendar scope', safe.data.preferences, storage.tables.preferences)
+check('backup preferences is a copy, not the live table', safe.data.preferences !== storage.tables.preferences, true)
 check('an older storage without tmeet still exports an empty table', buildBackup({ unit: { version: 4 }, tables: { reports: {}, entries: {}, repos: {}, targets: {}, schedule: {} } }).counts.tmeet, 0)
+check('an older storage without preferences exports an empty table and zero count', (() => {
+  const old = buildBackup({ unit: { version: 4 }, tables: { reports: {}, entries: {}, repos: {}, targets: {}, schedule: {} } })
+  return [old.data.preferences, old.counts.preferences]
+})(), [{}, 0])
 check('default backup leaves out push targets', ['targets' in safe.data, safe.containsSecrets], [false, false])
 check('default backup says how many targets were skipped', safe.omittedTargets, 2)
 check('checksum covers data exactly as stored', safe.checksum, checksumOf(safe.data))
@@ -80,13 +98,21 @@ check('includeSecrets keeps the target rows untouched', full.data.targets, stora
 check('includeSecrets reports no omitted targets', 'omittedTargets' in full, false)
 check('includeSecrets checksum covers targets too', full.checksum, checksumOf(full.data))
 
-const csv = toEntriesCsv(storage.tables.entries)
+const csv = toEntriesCsv(storage.tables.entries, storage.tables.preferences.categories.value)
 truthy('CSV starts with a UTF-8 BOM for Excel', csv.startsWith('\ufeff'))
 check('CSV header is readable Chinese', csv.replace('\ufeff', '').split('\r\n')[0], '日期,类型,类别,内容,创建时间')
 truthy('CSV quotes a field containing a comma', csv.includes('"写日报, 并发布"'))
-truthy('CSV translates kind and category', csv.includes('完成,工作'))
+truthy('CSV uses the current custom label for a renamed category', csv.includes('完成,主业'))
+truthy('CSV uses the current label for a custom category', csv.includes('完成,副业'))
+truthy('CSV falls back to the raw key for an unknown category', csv.includes('进行中,c-gone'))
 truthy('CSV writes an ISO time from createdAt', csv.includes(new Date(1765900000000).toISOString()))
 truthy('CSV leaves a missing category empty instead of guessing', csv.includes('2026-12-15,备注,,没有类别'))
+check('categoryLabels seeds built-ins and applies overrides', [...categoryLabels(CATEGORIES).entries()], [
+  ['work', '主业'], ['study', '学习'], ['research', '个人研究'], ['c-side01', '副业'],
+])
+const legacyCsv = toEntriesCsv(storage.tables.entries)
+truthy('entries exported without preferences keep the built-in labels', legacyCsv.includes('完成,工作'))
+truthy('a renamed label replaces the old label on that row', !legacyCsv.includes('完成,主业'))
 
 // ---- CLI ------------------------------------------------------------------
 const dir = await mkdtemp(join(tmpdir(), 'dr-export-test-'))
@@ -96,7 +122,7 @@ try {
   const before = await readFile(source, 'utf8')
   const out = join(dir, 'out')
   const stdout = execFileSync(process.execPath, [TOOL, '--storage', source, '--out', out], { encoding: 'utf8' })
-  truthy('CLI prints a short Chinese summary', stdout.includes('已导出 2 篇日报、2 条手动录入、1 个 Git 目录'))
+  truthy('CLI prints a short Chinese summary', stdout.includes('已导出 2 篇日报、4 条手动录入、1 个 Git 目录'))
   truthy('CLI mentions skipped push targets', stdout.includes('已跳过 2 个推送地址'))
   check('CLI does not modify the source file', await readFile(source, 'utf8'), before)
 
@@ -106,10 +132,11 @@ try {
   check('backup.json checksum verifies after reload', written.checksum, checksumOf(written.data))
   truthy('backup.json encrypts nothing and carries no webhook URL by default', !JSON.stringify(written).includes('secret-token'))
   check('backup.json has no targets by default', 'targets' in written.data, false)
-  check('backup.json counts match the export', written.counts, { reports: 2, entries: 2, repos: 1, targets: 0, schedule: 1, tmeet: 1 })
+  check('backup.json counts match the export', written.counts, { reports: 2, entries: 4, repos: 1, targets: 0, schedule: 1, tmeet: 1, preferences: 2 })
+  check('backup.json carries the current preferences', written.data.preferences, storage.tables.preferences)
   check('report Markdown file matches stored report', await readFile(join(out, 'reports', '2026-12-15.md'), 'utf8'), '# 12月15日\n\n- 重写了日报面板\n')
   truthy('a second report Markdown file was written', existsSync(join(out, 'reports', '2026-12-16.md')))
-  check('entries.csv matches the table', await readFile(join(out, 'entries.csv'), 'utf8'), toEntriesCsv(storage.tables.entries))
+  check('entries.csv matches the table with the current category labels', await readFile(join(out, 'entries.csv'), 'utf8'), csv)
   truthy('README explains what was exported', (await readFile(join(out, 'README.txt'), 'utf8')).includes('不包含推送地址'))
 
   const secretsOut = join(dir, 'secrets')
@@ -118,6 +145,20 @@ try {
   check('--include-secrets carries the target rows', withSecrets.data.targets, storage.tables.targets)
   check('--include-secrets marks containsSecrets', withSecrets.containsSecrets, true)
   truthy('README warns that the secrets copy is sensitive', (await readFile(join(secretsOut, 'README.txt'), 'utf8')).includes('敏感文件'))
+
+  // A storage written before schema v6 has no preferences table: the export
+  // must stay valid and the CSV must use the built-in category labels.
+  const legacy = {
+    unit: { name: 'daily_report', version: 4 },
+    tables: { reports: {}, entries: storage.tables.entries, repos: {}, schedule: {}, tmeet: {} },
+  }
+  const legacySource = join(dir, 'legacy.json')
+  await writeFile(legacySource, JSON.stringify(legacy), 'utf8')
+  const legacyOut = join(dir, 'legacy-out')
+  execFileSync(process.execPath, [TOOL, '--storage', legacySource, '--out', legacyOut], { encoding: 'utf8' })
+  const legacyBackup = JSON.parse(await readFile(join(legacyOut, 'backup.json'), 'utf8'))
+  check('legacy backup exports an empty preferences table with zero count', [legacyBackup.data.preferences, legacyBackup.counts.preferences], [{}, 0])
+  truthy('legacy entries still use built-in labels in entries.csv', (await readFile(join(legacyOut, 'entries.csv'), 'utf8')).includes('完成,工作'))
 
   const help = execFileSync(process.execPath, [TOOL, '--help'], { encoding: 'utf8' })
   truthy('--help explains the three options', help.includes('--storage') && help.includes('--out') && help.includes('--include-secrets'))

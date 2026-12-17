@@ -1,6 +1,6 @@
 // The storage domain contract: the tmeet settings table, its defaults and
 // validation, and the promise that a unit written by any earlier release
-// (versions 1-4) still opens, keeps its rows, and gains an empty tmeet table.
+// (versions 1-5) still opens, keeps its rows, and gains the tables it lacks.
 //
 // The real host's `storageDomain` is not available under plain node, so the
 // fake below implements only the contract `lib/domain.js` relies on:
@@ -8,7 +8,7 @@
 // or listed in `compatibleVersions`, creates tables this build knows but the
 // unit lacks, bumps the unit to the build's version, and validates writes
 // through each table's `valueSchema`. No file, no network, no real storage.
-import { dailyReportDomain, openStore, tmeetRecord, reportRecord } from '../lib/domain.js'
+import { dailyReportDomain, openStore, preferenceRecord, tmeetRecord, reportRecord } from '../lib/domain.js'
 
 let failures = 0
 
@@ -58,6 +58,9 @@ function seedUnit(version) {
   }
   if (version >= 4) {
     tables.schedule = new Map([['schedule', { enabled: false, time: '07:30', updatedAt: 1 }]])
+  }
+  if (version >= 5) {
+    tables.tmeet = new Map([['tmeet', { enabled: false, updatedAt: 1 }]])
   }
   return { name: 'daily_report', version, tables }
 }
@@ -115,14 +118,26 @@ function memoryHost(seed) {
 
 console.log('--- domain version ---')
 check('the domain is still named daily_report', dailyReportDomain.name === 'daily_report', dailyReportDomain.name)
-check('the domain version is bumped to 5', dailyReportDomain.version === 5, String(dailyReportDomain.version))
-equal('compatibleVersions lists every older version 1-4', dailyReportDomain.compatibleVersions, [1, 2, 3, 4])
+check('the domain version is bumped to 6', dailyReportDomain.version === 6, String(dailyReportDomain.version))
+equal('compatibleVersions lists every older version 1-5', dailyReportDomain.compatibleVersions, [1, 2, 3, 4, 5])
 check('the new tmeet table is declared and uses tmeetRecord', dailyReportDomain.tables.tmeet?.valueSchema === tmeetRecord)
+check('the new preferences table is declared and uses preferenceRecord', dailyReportDomain.tables.preferences?.valueSchema === preferenceRecord)
 equal(
   'all previous tables are still declared',
   Object.keys(dailyReportDomain.tables).sort(),
-  ['entries', 'reports', 'repos', 'schedule', 'targets', 'tmeet'],
+  ['entries', 'preferences', 'reports', 'repos', 'schedule', 'targets', 'tmeet'],
 )
+
+// -------------------------------------------------------- preferences schema ---
+
+console.log('--- preferenceRecord ---')
+equal('an empty preference row stores a null value', preferenceRecord.parse({}), { value: null })
+equal('a category list value is kept as given', preferenceRecord.parse({ value: [{ key: 'work', label: '工作', builtin: true }] }), { value: [{ key: 'work', label: '工作', builtin: true }] })
+equal('a calendar scope is kept as given', preferenceRecord.parse({ value: ['work'] }), { value: ['work'] })
+for (const value of [null, undefined, [], 'work', 1, true]) {
+  const error = thrown(() => preferenceRecord.parse(value))
+  check(`a non-object preference row (${JSON.stringify(value)}) is rejected`, error instanceof Error && /expected an object/.test(error.message), String(error?.message))
+}
 
 // ------------------------------------------------------------- tmeet schema ---
 
@@ -154,27 +169,32 @@ for (const updatedAt of ['now', null, NaN, Infinity, -Infinity, {}, []]) {
 // ----------------------------------------------------- old units still open ---
 
 console.log('--- older units load and migrate ---')
-for (const version of [1, 2, 3, 4]) {
+for (const version of [1, 2, 3, 4, 5]) {
   const host = memoryHost(seedUnit(version))
   const store = await openStore(host.ctx)
   const report = store.table.get('2026-12-15')
   check(`unit v${version}: opens and the stored report is intact`, report?.date === '2026-12-15' && report?.stats?.sessions === 2 && String(report?.markdown).startsWith('# 日报'))
-  check(`unit v${version}: the unit is marked as version 5 after opening`, host.unit.version === 5, String(host.unit.version))
+  check(`unit v${version}: the unit is marked as version 6 after opening`, host.unit.version === 6, String(host.unit.version))
   if (version >= 2) check(`unit v${version}: push targets survive`, store.targets.get('t-1')?.label === '测试')
   if (version >= 3) {
     check(`unit v${version}: repos survive`, store.repos.get('r-1')?.path === '/Users/example/work/app')
     check(`unit v${version}: hand-written entries survive`, store.entries.get('2026-12-15#e-1')?.text === '写了日报')
   }
   if (version >= 4) check(`unit v${version}: the saved schedule survives`, store.schedule.get('schedule')?.time === '07:30' && store.schedule.get('schedule')?.enabled === false)
-  check(`unit v${version}: the new tmeet table loads empty`, store.tmeet.get('tmeet') === undefined && store.tmeet.size === 0)
-  equal(`unit v${version}: an absent tmeet row means enabled=true`, tmeetRecord.parse(store.tmeet.get('tmeet') ?? {}), { enabled: true, updatedAt: 0 })
+  if (version < 5) {
+    check(`unit v${version}: the new tmeet table loads empty`, store.tmeet.get('tmeet') === undefined && store.tmeet.size === 0)
+    equal(`unit v${version}: an absent tmeet row means enabled=true`, tmeetRecord.parse(store.tmeet.get('tmeet') ?? {}), { enabled: true, updatedAt: 0 })
+  } else {
+    check(`unit v${version}: the saved tmeet row survives`, store.tmeet.get('tmeet')?.enabled === false)
+  }
+  check(`unit v${version}: the preferences table loads empty`, store.preferences.size === 0)
   await store.close()
   check(`unit v${version}: close reaches the host unit`, host.closed.length === 1)
 }
 
 // A unit from the future (or an unknown older one) must be refused, not opened
 // under a version contract that was never declared.
-for (const version of [0, 6, 99]) {
+for (const version of [0, 7, 99]) {
   const host = memoryHost(seedUnit(4))
   host.unit.version = version
   const error = await openStore(host.ctx).then(() => null, (failure) => failure)
@@ -190,9 +210,9 @@ console.log('--- saving and reading tmeet ---')
   const store = await openStore(host.ctx)
   check('openStore exposes a tmeet accessor beside schedule', typeof store.tmeet?.get === 'function' && typeof store.tmeet?.put === 'function' && typeof store.schedule?.get === 'function')
   equal(
-    'openStore returns all six table accessors: reports, targets, repos, entries, schedule, tmeet',
-    ['table', 'targets', 'repos', 'entries', 'schedule', 'tmeet'].map((key) => typeof store[key]?.get),
-    ['function', 'function', 'function', 'function', 'function', 'function'],
+    'openStore returns all seven table accessors: reports, targets, repos, entries, schedule, tmeet, preferences',
+    ['table', 'targets', 'repos', 'entries', 'schedule', 'tmeet', 'preferences'].map((key) => typeof store[key]?.get),
+    ['function', 'function', 'function', 'function', 'function', 'function', 'function'],
   )
 
   const saved = await store.tmeet.put('tmeet', { enabled: false, updatedAt: 1700000000000 })
@@ -217,8 +237,23 @@ console.log('--- saving and reading tmeet ---')
   // Re-open the same unit: the choice survives a restart, and the version stays 5.
   const reopened = await openStore(host.ctx)
   equal('a saved disabled choice survives a reopen', reopened.tmeet.get('tmeet'), { enabled: false, updatedAt: 1700000000001 })
-  check('reopening keeps the unit at version 5', host.unit.version === 5, String(host.unit.version))
+  check('reopening keeps the unit at version 6', host.unit.version === 6, String(host.unit.version))
   check('the earlier report is still there after the tmeet write', reopened.table.get('2026-12-15')?.date === '2026-12-15')
+  await reopened.close()
+}
+
+console.log('--- preferences persist ---')
+{
+  const host = memoryHost(seedUnit(4))
+  const store = await openStore(host.ctx)
+  const categories = [{ key: 'work', label: '工作', builtin: true }]
+  await store.preferences.put('categories', { value: categories })
+  await store.preferences.put('calendarCategories', { value: ['work'] })
+  check('a preference row is stored only under its key', store.preferences.size === 2 && store.preferences.keys().includes('categories'))
+  await store.close()
+  const reopened = await openStore(host.ctx)
+  equal('the saved category list survives a reopen', reopened.preferences.get('categories')?.value, categories)
+  equal('the saved calendar scope survives a reopen', reopened.preferences.get('calendarCategories')?.value, ['work'])
   await reopened.close()
 }
 

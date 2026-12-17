@@ -462,3 +462,268 @@ if (tmeetLastJson?.tmeet?.last?.ok !== true || tmeetLastJson?.tmeet?.last?.count
 }
 const tmeetOffAgain = await post('tmeet', { enabled: false })
 console.log('POST tmeet false (restore) ->', tmeetOffAgain.status, JSON.stringify(tmeetCapability.resolveCalls))
+
+// --------------------------------------------- 0.5.0 categories (HTTP + build) ---
+console.log('--- 0.5.0 categories ---')
+const hostCheck = (name, ok, detail) => {
+  if (!ok) {
+    console.log(`FAIL: ${name}${detail === undefined ? '' : ` — ${detail}`}`)
+    process.exitCode = 1
+  }
+}
+const postRaw = async (method, raw, headers = {}) => {
+  const r = respond()
+  await route.handler(
+    {
+      method: 'POST',
+      url: `/daily-report/api/${method}`,
+      headers,
+      [Symbol.asyncIterator]: async function* () {
+        yield Buffer.from(raw)
+      },
+    },
+    r.res,
+  )
+  return r.out
+}
+const categoriesGet = async () => JSON.parse((await get('categories')).body)
+
+const catDefault = await categoriesGet()
+hostCheck(
+  'GET categories defaults',
+  catDefault.ok === true &&
+    sameList(catDefault.categories.map((c) => c.key), ['work', 'study', 'research']) &&
+    sameList(catDefault.categories.map((c) => c.label), ['工作', '学习', '个人研究']) &&
+    catDefault.categories.every((c) => c.builtin === true) &&
+    sameList(catDefault.calendarCategories, []),
+  JSON.stringify(catDefault),
+)
+
+const catAdded = await post('categories', { op: 'add', label: ' 生活 ' })
+const catAddedJson = JSON.parse(catAdded.body)
+const life = catAddedJson.categories?.find((c) => c.builtin === false)
+hostCheck(
+  'POST categories add',
+  catAdded.status === 200 &&
+    catAddedJson.ok === true &&
+    catAddedJson.categories.length === 4 &&
+    life !== undefined &&
+    life.label === '生活' &&
+    /^c-[0-9a-z]{8}$/.test(life.key ?? '') &&
+    life.builtin === false &&
+    sameList(catAddedJson.calendarCategories, []),
+  catAdded.body,
+)
+const storedCategories = namedTables.get('preferences')?.get('categories')?.value
+hostCheck('category definitions persist in preferences', Array.isArray(storedCategories) && storedCategories.length === 4 && storedCategories[3].key === life.key, JSON.stringify(storedCategories))
+const dupAdd = await post('categories', { op: 'add', label: '学习' })
+hostCheck('duplicate label is refused', dupAdd.status === 400 && JSON.parse(dupAdd.body).code === 'duplicate-label', dupAdd.body)
+const badLabel = await post('categories', { op: 'add', label: '   ' })
+hostCheck('blank label is refused', badLabel.status === 400 && JSON.parse(badLabel.body).code === 'invalid-label', badLabel.body)
+hostCheck('refused adds do not change the list', (await categoriesGet()).categories.length === 4)
+
+const catRenamed = await post('categories', { op: 'rename', key: 'work', label: '主业' })
+const catRenamedJson = JSON.parse(catRenamed.body)
+hostCheck(
+  'POST categories rename keeps the key',
+  catRenamed.status === 200 &&
+    catRenamedJson.categories[0].key === 'work' &&
+    catRenamedJson.categories[0].label === '主业' &&
+    catRenamedJson.categories[0].builtin === true,
+  catRenamed.body,
+)
+const reportAfterRename = JSON.parse((await get(`get?date=${day}`)).body)?.report
+hostCheck(
+  'rename reweaves the stored report',
+  reportAfterRename?.renderVersion === 9 &&
+    reportAfterRename?.markdown?.includes('## 主业') &&
+    reportAfterRename?.markdown?.includes('**主业**') === true &&
+    reportAfterRename?.markdown?.includes('## 工作') === false,
+  reportAfterRename?.markdown?.slice(0, 300),
+)
+const dupRename = await post('categories', { op: 'rename', key: 'work', label: '学习' })
+hostCheck('rename onto an existing label is refused', dupRename.status === 400 && JSON.parse(dupRename.body).code === 'duplicate-label', dupRename.body)
+const unknownRename = await post('categories', { op: 'rename', key: 'nope', label: 'X' })
+hostCheck('rename of an unknown key is refused', unknownRename.status === 400 && JSON.parse(unknownRename.body).code === 'unknown-category', unknownRename.body)
+hostCheck('refused renames do not change the list', (await categoriesGet()).categories[0].label === '主业')
+
+// Entries can now be edited in place, and a category can be changed.
+const entryRowsNow = JSON.parse((await get(`entries?date=${day}`)).body).entries
+const eWork = entryRowsNow.find((e) => e.text === '手写一条完成')
+const eStudy = entryRowsNow.find((e) => e.text === '读了一章书')
+const eNote = entryRowsNow.find((e) => e.text === '备注一句')
+hostCheck('the three existing entries are present', entryRowsNow.length === 3 && eWork !== undefined && eStudy !== undefined && eNote !== undefined, JSON.stringify(entryRowsNow))
+const moved = await post('entries', { id: eWork.id, date: day, text: '改过的完成', category: 'study' })
+const movedEntry = JSON.parse(moved.body).entry
+hostCheck(
+  'POST entries edits text and category in place',
+  moved.status === 200 &&
+    movedEntry?.id === eWork.id &&
+    movedEntry?.createdAt === eWork.createdAt &&
+    movedEntry?.kind === 'done' &&
+    movedEntry?.category === 'study' &&
+    movedEntry?.text === '改过的完成' &&
+    typeof movedEntry?.updatedAt === 'number' &&
+    movedEntry?.updatedAt >= eWork.updatedAt,
+  moved.body,
+)
+const studyToWork = await post('entries', { id: eStudy.id, date: day, text: '读书笔记', category: 'work' })
+hostCheck('entry moves from study to work', studyToWork.status === 200 && JSON.parse(studyToWork.body).entry?.category === 'work' && JSON.parse(studyToWork.body).entry?.text === '读书笔记' && JSON.parse(studyToWork.body).entry?.kind === 'done', studyToWork.body)
+const noteToLife = await post('entries', { id: eNote.id, date: day, text: '生活备注', category: life.key })
+hostCheck('a note entry moves to the custom category and keeps its kind', noteToLife.status === 200 && JSON.parse(noteToLife.body).entry?.category === life.key && JSON.parse(noteToLife.body).entry?.kind === 'note' && JSON.parse(noteToLife.body).entry?.text === '生活备注', noteToLife.body)
+const rowsAfterEdit = JSON.parse((await get(`entries?date=${day}`)).body).entries
+hostCheck('edits do not create extra entries', rowsAfterEdit.length === 3 && rowsAfterEdit.find((e) => e.text === '手写一条完成') === undefined, JSON.stringify(rowsAfterEdit))
+const unknownEntry = await post('entries', { id: 'e-does-not-exist', date: day, text: '不应写入' })
+hostCheck('editing an unknown entry id is 404', unknownEntry.status === 404 && (await get(`entries?date=${day}`)).body.includes('不应写入') === false, unknownEntry.body)
+const crossDate = await post('entries', { id: eWork.id, date: '2026-12-02', text: '跨日修改' })
+hostCheck('an id cannot edit another day', crossDate.status === 404 && JSON.parse((await get(`entries?date=${day}`)).body).entries.find((e) => e.id === eWork.id)?.text === '改过的完成' && JSON.parse((await get('entries?date=2026-12-02')).body).entries.length === 0, crossDate.body)
+const reportAfterEdits = JSON.parse((await get(`get?date=${day}`)).body)?.report?.markdown ?? ''
+hostCheck(
+  'entry edits reweave into the right category sections',
+  reportAfterEdits.includes('## 学习') &&
+    reportAfterEdits.includes('## 主业') &&
+    reportAfterEdits.includes('## 生活') &&
+    reportAfterEdits.includes('改过的完成') &&
+    reportAfterEdits.includes('读书笔记') &&
+    reportAfterEdits.includes('生活备注'),
+)
+
+// Targets and repos accept the same category key list.
+const lifeTargetReply = await post('targets', { kind: 'webhook', url: 'https://example.invalid/life-hook', label: '生活钩子', categories: [life.key] })
+const lifeTarget = JSON.parse(lifeTargetReply.body).target
+hostCheck('a target can be limited to a custom category', lifeTargetReply.status === 200 && sameList(lifeTarget?.categories, [life.key]), lifeTargetReply.body)
+const repoToLife = await post('repos', { id: repoSaved.id, path: repoSaved.path, categories: [life.key, 'work'] })
+const repoToLifeJson = JSON.parse(repoToLife.body)
+hostCheck('a repo keeps several categories in report order', repoToLife.status === 200 && sameList(repoToLifeJson.repo?.categories, ['work', life.key]), repoToLife.body)
+const inUseReply = await post('categories', { op: 'remove', key: life.key })
+hostCheck('removing an in-use category is 409 category-in-use', inUseReply.status === 409 && JSON.parse(inUseReply.body).code === 'category-in-use', inUseReply.body)
+hostCheck('the refused removal leaves the category in place', (await categoriesGet()).categories.length === 4)
+await post('repos', { id: repoSaved.id, path: repoSaved.path, categories: [] })
+const stillInUse = await post('categories', { op: 'remove', key: life.key })
+hostCheck('a target still in use blocks removal', stillInUse.status === 409, stillInUse.body)
+const removedLifeTarget = await post('targets', { op: 'remove', id: lifeTarget.id })
+hostCheck('the temporary target can be removed', removedLifeTarget.status === 200, removedLifeTarget.body)
+const stillInUseByEntry = await post('categories', { op: 'remove', key: life.key })
+hostCheck('an entry still in use blocks removal', stillInUseByEntry.status === 409, stillInUseByEntry.body)
+const entryBackToWork = await post('entries', { id: eNote.id, date: day, text: '生活备注', category: 'work' })
+hostCheck('the note can move back to work', entryBackToWork.status === 200 && JSON.parse(entryBackToWork.body).entry?.category === 'work', entryBackToWork.body)
+
+// Calendar scope: empty means everything, a list limits the .ics and the event.
+const scopeSet = await post('categories', { op: 'calendar-scope', categories: ['study'] })
+hostCheck('calendar-scope persists the chosen keys', scopeSet.status === 200 && sameList(JSON.parse(scopeSet.body).calendarCategories, ['study']), scopeSet.body)
+const badScopeKey = await post('categories', { op: 'calendar-scope', categories: ['nope'] })
+hostCheck('calendar-scope refuses unknown keys', badScopeKey.status === 400 && JSON.parse(badScopeKey.body).code === 'unknown-category', badScopeKey.body)
+const badScopeShape = await post('categories', { op: 'calendar-scope', categories: 'work' })
+hostCheck('calendar-scope requires an array', badScopeShape.status === 400 && JSON.parse(badScopeShape.body).code === 'invalid-categories', badScopeShape.body)
+const calendarSubprocess = {
+  calls: [],
+  async resolveExecutable(name) {
+    return name === 'osascript' ? '/stub/osascript' : `/stub/${name}`
+  },
+  spawn({ argv }) {
+    this.calls.push(argv)
+    const stream = (text) => ({ readFrom: (offset) => ({ text: text.slice(offset), nextOffset: text.length, lossy: false }) })
+    return {
+      done: Promise.resolve({ exitCode: 0, signal: null }),
+      collected: { stdout: stream('created'), stderr: stream('') },
+    }
+  },
+}
+subprocessCapability = calendarSubprocess
+// The original calendar assertions above ran before this fake was installed;
+// with no subprocess the event write failed but the route still returned 200.
+const { readFileSync: readIcsFile } = await import('node:fs')
+const unfold = (text) => text.replace(/\r\n[ \t]+/g, '')
+const icsStudy = await post('ics', { date: day, dir: OUT })
+const icsStudyText = unfold(readIcsFile(JSON.parse(icsStudy.body).file, 'utf8'))
+hostCheck(
+  'calendar scoped to study carries only study work',
+  icsStudy.status === 200 &&
+    JSON.parse(icsStudy.body).calendar?.ok === true &&
+    icsStudyText.includes('改过的完成') &&
+    !icsStudyText.includes('读书笔记') &&
+    !icsStudyText.includes('生活备注'),
+  icsStudyText.slice(icsStudyText.indexOf('DESCRIPTION'), 400),
+)
+await post('categories', { op: 'calendar-scope', categories: ['work'] })
+const icsWork = await post('ics', { date: day, dir: OUT })
+const icsWorkText = unfold(readIcsFile(JSON.parse(icsWork.body).file, 'utf8'))
+hostCheck(
+  'calendar scoped to work excludes other categories',
+  icsWork.status === 200 &&
+    icsWorkText.includes('读书笔记') &&
+    !icsWorkText.includes('改过的完成') &&
+    !icsWorkText.includes('生活备注'),
+)
+const scopeCleared = await post('categories', { op: 'calendar-scope', categories: [] })
+hostCheck('empty calendar scope stores an empty list (everything)', scopeCleared.status === 200 && sameList(JSON.parse(scopeCleared.body).calendarCategories, []), scopeCleared.body)
+const icsAll = await post('ics', { date: day, dir: OUT })
+const icsAllText = unfold(readIcsFile(JSON.parse(icsAll.body).file, 'utf8'))
+hostCheck('empty calendar scope includes every category', icsAll.status === 200 && icsAllText.includes('改过的完成') && icsAllText.includes('读书笔记'), icsAllText.slice(icsAllText.indexOf('DESCRIPTION'), 300))
+
+// Push: a scoped target sends only its categories and no day-wide totals.
+const fullHookReply = await post('targets', { kind: 'webhook', url: 'https://example.invalid/full-hook', label: '全量钩子' })
+const fullHook = JSON.parse(fullHookReply.body).target
+hostCheck('a full target stores an empty category list', fullHookReply.status === 200 && sameList(fullHook?.categories, []), fullHookReply.body)
+const workHookReply = await post('targets', { kind: 'webhook', url: 'https://example.invalid/work-hook', label: '工作钩子', categories: ['work'] })
+const workHook = JSON.parse(workHookReply.body).target
+hostCheck('a scoped target stores its category', workHookReply.status === 200 && sameList(workHook?.categories, ['work']), workHookReply.body)
+const pushed = []
+const realFetch = globalThis.fetch
+globalThis.fetch = async (url, init) => {
+  pushed.push({ url: String(url), body: JSON.parse(String(init?.body ?? '{}')) })
+  return new Response('{"errcode":0}', { status: 200, headers: { 'content-type': 'application/json' } })
+}
+let pushReply
+try {
+  pushReply = await post('push', { date: day })
+} finally {
+  globalThis.fetch = realFetch
+}
+const pushJson = JSON.parse(pushReply.body)
+hostCheck('push reaches the wecom target and both webhooks', pushReply.status === 200 && pushJson.ok === true && pushJson.results?.length === 3 && pushJson.results.every((r) => r.ok === true) && pushed.length === 3, pushReply.body)
+const fullCall = pushed.find((call) => call.url === 'https://example.invalid/full-hook')
+const workCall = pushed.find((call) => call.url === 'https://example.invalid/work-hook')
+const wecomCall = pushed.find((call) => call.url.includes('qyapi.weixin.qq.com'))
+hostCheck(
+  'full webhook carries the whole day and stats',
+  fullCall !== undefined &&
+    typeof fullCall.body.stats?.sessions === 'number' &&
+    fullCall.body.markdown.includes('改过的完成') &&
+    fullCall.body.markdown.includes('读书笔记') &&
+    fullCall.body.markdown.includes('生活备注'),
+  JSON.stringify(fullCall).slice(0, 300),
+)
+hostCheck(
+  'scoped webhook carries only the work category and no totals',
+  workCall !== undefined &&
+    !('stats' in workCall.body) &&
+    workCall.body.markdown.includes('读书笔记') &&
+    workCall.body.markdown.includes('生活备注') &&
+    !workCall.body.markdown.includes('改过的完成'),
+  JSON.stringify(workCall).slice(0, 300),
+)
+hostCheck('wecom full target still receives all categories', wecomCall?.body?.msgtype === 'markdown' && wecomCall.body.markdown.content.includes('改过的完成') && wecomCall.body.markdown.content.includes('读书笔记'), JSON.stringify(wecomCall).slice(0, 200))
+await post('targets', { op: 'remove', id: fullHook.id })
+await post('targets', { op: 'remove', id: workHook.id })
+
+// Removed category: no target/repo/entry uses it any more.
+const catRemoved = await post('categories', { op: 'remove', key: life.key })
+const catRemovedJson = JSON.parse(catRemoved.body)
+hostCheck('an unused custom category can be removed', catRemoved.status === 200 && catRemovedJson.categories?.length === 3 && catRemovedJson.categories.every((c) => c.key !== life.key), catRemoved.body)
+const reportAfterRemove = JSON.parse((await get(`get?date=${day}`)).body)?.report
+hostCheck('removal reweaves the stored report without the old section', reportAfterRemove?.markdown?.includes('## 生活') === false && reportAfterRemove?.markdown?.includes('## 主业') === true, reportAfterRemove?.markdown?.slice(0, 250))
+const builtinRemove = await post('categories', { op: 'remove', key: 'work' })
+hostCheck('built-in categories cannot be removed', builtinRemove.status === 400 && JSON.parse(builtinRemove.body).code === 'builtin-category', builtinRemove.body)
+const badOp = await post('categories', { op: 'explode' })
+hostCheck('unknown category ops are 400 bad-request', badOp.status === 400 && JSON.parse(badOp.body).code === 'bad-request', badOp.body)
+const notJson = await postRaw('categories', '{not json')
+hostCheck('malformed JSON is 400 bad-request', notJson.status === 400 && JSON.parse(notJson.body).code === 'bad-request', notJson.body)
+const arrayBody = await postRaw('categories', '[1,2]')
+hostCheck('a non-object body is 400 bad-request', arrayBody.status === 400 && JSON.parse(arrayBody.body).code === 'bad-request', arrayBody.body)
+const crossOrigin = await postRaw('categories', JSON.stringify({ op: 'add', label: '越权' }), { origin: 'https://evil.example' })
+hostCheck('a cross-origin category write is 403 forbidden', crossOrigin.status === 403 && JSON.parse(crossOrigin.body).error === 'forbidden', crossOrigin.body)
+const finalCat = await categoriesGet()
+hostCheck('final category list is the default three, renamed work, empty calendar scope', sameList(finalCat.categories.map((c) => c.key), ['work', 'study', 'research']) && finalCat.categories[0].label === '主业' && sameList(finalCat.calendarCategories, []), JSON.stringify(finalCat))
+hostCheck('the earlier wecom target is still the only target left', JSON.parse((await get('targets')).body).targets?.length === 1)
+console.log('0.5.0 category integration finished')

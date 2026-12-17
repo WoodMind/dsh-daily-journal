@@ -243,6 +243,34 @@ window.__ModuleLoader__.load({
       summaryEmpty: '今天没有记录。',
       checkSummary: '{ok} 个目录可用 · 最近 7 天读到 {commits} 条提交',
       checkSummaryBad: '{ok} 个目录可用、{bad} 个不可用 · 最近 7 天读到 {commits} 条提交',
+      entryEdit: '编辑',
+      entrySave: '保存',
+      entryUpdated: '已保存修改。',
+      categoriesTab: '分类',
+      categoriesTitle: '分类标签',
+      categoriesHint: '给工作、学习和个人研究换一个名字，也可以添加自己的分类。分类会用在页签、摘要、录入、目录和推送范围里。',
+      categoryNameLabel: '分类名称',
+      categoryPlaceholder: '例如：阅读',
+      categoryRenameLabel: '分类名称',
+      categoryRename: '改名',
+      categoryAddOpen: '＋ 添加分类',
+      categoryBuiltinTag: '内置',
+      categoryCustomTag: '自定义',
+      categoryBuiltinHint: '内置分类可以改名，但不能删除。',
+      categoryBuiltinLocked: '不可删除',
+      calendarScopeTitle: '同步日历的分类',
+      calendarScopeHint: '不选则同步全部类别；选了以后只把这些分类的条目写入日历。',
+      targetCategoriesLabel: '接收分类',
+      targetCategoriesHint: '不选则推送全部类别；选了以后只推送这些分类的条目。',
+      targetAllCategories: '全部类别',
+      listSeparator: '、',
+      saveLabel: '保存',
+      errCategoryDuplicate: '已经有同名分类了。',
+      errCategoryInvalid: '分类设置未能保存，请刷新后再试。',
+      errCategoryLabel: '分类名称需为 1–20 个字，且不能换行。',
+      errCategoryBuiltin: '内置分类不能删除。',
+      errCategoryInUse: '这个分类仍被条目、目录、推送目标或日历范围使用，先移走再删除。',
+      errCategoryUnknown: '找不到这个分类，请刷新后再试。',
       errServer: '服务端出错了。',
     }
     const en = {
@@ -467,6 +495,34 @@ window.__ModuleLoader__.load({
       summaryEmpty: 'No record today.',
       checkSummary: '{ok} directories available · {commits} commits read in the last 7 days',
       checkSummaryBad: '{ok} available, {bad} unavailable · {commits} commits in the last 7 days',
+      entryEdit: 'Edit',
+      entrySave: 'Save',
+      entryUpdated: 'Changes saved.',
+      categoriesTab: 'Categories',
+      categoriesTitle: 'Categories',
+      categoriesHint: 'Rename work, study and research, or add categories of your own. Categories drive the tabs, summary, entries, directories and push scope.',
+      categoryNameLabel: 'Category name',
+      categoryPlaceholder: 'e.g. Reading',
+      categoryRenameLabel: 'Category name',
+      categoryRename: 'Rename',
+      categoryAddOpen: '+ Add category',
+      categoryBuiltinTag: 'Built-in',
+      categoryCustomTag: 'Custom',
+      categoryBuiltinHint: 'Built-in categories can be renamed but not deleted.',
+      categoryBuiltinLocked: 'Locked',
+      calendarScopeTitle: 'Categories in the calendar',
+      calendarScopeHint: 'With none selected every category is written to the calendar. Select categories to include only those entries.',
+      targetCategoriesLabel: 'Categories to send',
+      targetCategoriesHint: 'With none selected every category is sent. Select categories to send only those entries.',
+      targetAllCategories: 'All categories',
+      listSeparator: ', ',
+      saveLabel: 'Save',
+      errCategoryDuplicate: 'A category with that name already exists.',
+      errCategoryInvalid: 'The category change could not be saved. Refresh and try again.',
+      errCategoryLabel: 'A category name must be 1–20 characters on one line.',
+      errCategoryBuiltin: 'Built-in categories cannot be deleted.',
+      errCategoryInUse: 'This category is still used by entries, directories, push targets or the calendar scope. Move those first.',
+      errCategoryUnknown: 'That category no longer exists. Refresh and try again.',
       errServer: 'The server failed.',
     }
 
@@ -487,6 +543,17 @@ window.__ModuleLoader__.load({
       return new URL(String(path).replace(/^\/+/, ''), base).href
     }
 
+    /**
+     * The error a failed API answer should surface as. The server's message is
+     * kept for the generic fallbacks, while its stable `code` lets the panel
+     * choose a translated sentence of its own.
+     */
+    function apiFailure(parsed, status) {
+      const failure = new Error(parsed?.error ?? `HTTP ${status}`)
+      if (typeof parsed?.code === 'string' && parsed.code.length > 0) failure.code = parsed.code
+      return failure
+    }
+
     /** One JSON request against this plugin's API. `signal` lets a poll stop an in-flight read. */
     async function call(method, body, signal) {
       const url = apiUrl(`daily-report/api/${method}`)
@@ -503,7 +570,7 @@ window.__ModuleLoader__.load({
       } catch {
         throw new Error(`unexpected response: ${text.slice(0, 120)}`)
       }
-      if (!response.ok || parsed.ok === false) throw new Error(parsed.error ?? `HTTP ${response.status}`)
+      if (!response.ok || parsed.ok === false) throw apiFailure(parsed, response.status)
       return parsed
     }
 
@@ -526,7 +593,7 @@ window.__ModuleLoader__.load({
       } catch {
         throw new Error(`unexpected response: ${text.slice(0, 120)}`)
       }
-      if (!response.ok || parsed.ok === false) throw new Error(parsed.error ?? `HTTP ${response.status}`)
+      if (!response.ok || parsed.ok === false) throw apiFailure(parsed, response.status)
       return parsed
     }
 
@@ -647,6 +714,14 @@ window.__ModuleLoader__.load({
       const raw = String(cause?.message ?? cause ?? '').trim()
       const lower = raw.toLowerCase()
       if (lower.length === 0) return t('errGeneric')
+      // The category API answers with a stable `code`; the server's own prose
+      // is never shown for those, so both languages read the same.
+      if (cause?.code === 'duplicate-label') return t('errCategoryDuplicate')
+      if (cause?.code === 'invalid-label') return t('errCategoryLabel')
+      if (cause?.code === 'builtin-category') return t('errCategoryBuiltin')
+      if (cause?.code === 'category-in-use') return t('errCategoryInUse')
+      if (cause?.code === 'unknown-category') return t('errCategoryUnknown')
+      if (cause?.code === 'invalid-categories' || cause?.code === 'bad-request') return t('errCategoryInvalid')
       if (lower.includes('failed to fetch') || lower.includes('networkerror') || lower.includes('load failed')) {
         return t('errNetwork')
       }
@@ -1543,7 +1618,13 @@ window.__ModuleLoader__.load({
       ])
     }
 
-    const CATEGORY_ORDER = ['work', 'study', 'research']
+    // The three built-ins always exist (they can be renamed, never removed);
+    // user-defined categories follow and draw from a small accent palette.
+    const DEFAULT_CATEGORIES = [
+      { key: 'work', label: '工作', builtin: true },
+      { key: 'study', label: '学习', builtin: true },
+      { key: 'research', label: '个人研究', builtin: true },
+    ]
     const CATEGORY_LOCALE = { work: 'categoryWork', study: 'categoryStudy', research: 'categoryResearch' }
     const KIND_ORDER = [['done', 'kindDone'], ['doing', 'kindDoing'], ['note', 'kindNote']]
     const MONO = 'var(--drj-mono, ui-monospace, "SF Mono", Menlo, monospace)'
@@ -1584,6 +1665,91 @@ window.__ModuleLoader__.load({
       if (key === 'study') return t('categoryStudy')
       if (key === 'research') return t('categoryResearch')
       return key
+    }
+
+    /** Keep whatever the host sent that still looks like a category row. */
+    function normaliseCategories(list) {
+      const fallback = () => DEFAULT_CATEGORIES.map((cat) => ({ ...cat }))
+      if (!Array.isArray(list)) return fallback()
+      const rows = []
+      const seen = new Set()
+      for (const raw of list) {
+        if (raw === null || typeof raw !== 'object') continue
+        const key = typeof raw.key === 'string' ? raw.key.trim() : ''
+        const label = typeof raw.label === 'string' ? raw.label.trim() : ''
+        if (key.length === 0 || label.length === 0 || seen.has(key)) continue
+        seen.add(key)
+        rows.push({ key, label, builtin: raw.builtin === true })
+      }
+      return rows.length > 0 ? rows : fallback()
+    }
+
+    function categoryList(categories) {
+      return Array.isArray(categories) && categories.length > 0 ? categories : DEFAULT_CATEGORIES
+    }
+
+    /**
+     * The display name of one category. A built-in that still carries its
+     * shipped label follows the UI language; anything renamed (or added) is
+     * shown exactly as the person wrote it.
+     */
+    function categoryName(key, t, categories) {
+      const list = categoryList(categories)
+      const cat = list.find((item) => item.key === key)
+      if (!cat) return key
+      const shipped = DEFAULT_CATEGORIES.find((item) => item.key === key)
+      if (shipped && cat.label === shipped.label && CATEGORY_LOCALE[key]) return t(CATEGORY_LOCALE[key])
+      return cat.label
+    }
+
+    /**
+     * One colour per category. The built-ins keep their long-standing tokens;
+     * custom categories walk a five-colour palette in their own order so a
+     * renamed built-in never changes colour.
+     */
+    function categoryTone(key, categories) {
+      if (key === 'work' || key === 'study' || key === 'research') return `var(--drj-${key})`
+      const list = categoryList(categories)
+      const custom = list.filter((item) => item.key !== 'work' && item.key !== 'study' && item.key !== 'research')
+      const index = custom.findIndex((item) => item.key === key)
+      if (index < 0) return 'var(--drj-tertiary)'
+      return `var(--drj-pal${(index % 5) + 1})`
+    }
+
+    function categoryColor(key, categories) {
+      return categoryTone(key, categories)
+    }
+
+    function categoryInk(key, categories) {
+      const tone = categoryTone(key, categories)
+      if (tone === 'var(--drj-tertiary)') return tone
+      return `${tone.slice(0, -1)}-ink)`
+    }
+
+    /**
+     * Map a lower-cased label, key or shipped word back to its category key.
+     * Reports spell categories as their *labels*, so a renamed category has to
+     * stay readable in previously generated Markdown too.
+     */
+    function categoryLookup(categories, t) {
+      const lookup = new Map()
+      const add = (label, key) => {
+        const lower = String(label ?? '').trim().toLowerCase()
+        if (lower.length > 0 && !lookup.has(lower)) lookup.set(lower, key)
+      }
+      const list = categoryList(categories)
+      for (const cat of list) add(cat.label, cat.key)
+      for (const cat of DEFAULT_CATEGORIES) {
+        add(cat.key, cat.key)
+        if (CATEGORY_LOCALE[cat.key]) add(t(CATEGORY_LOCALE[cat.key]), cat.key)
+      }
+      return lookup
+    }
+
+    function categoryLabels(categories, t) {
+      const labels = new Map()
+      for (const cat of categoryList(categories)) labels.set(cat.key, categoryName(cat.key, t, categories))
+      return labels
     }
 
     function kindLabel(key, t) {
@@ -1836,48 +2002,66 @@ window.__ModuleLoader__.load({
 
     const SUMMARY_CATEGORY = { 工作: 'work', 学习: 'study', 个人研究: 'research', work: 'work', study: 'study', research: 'research' }
 
-    function summaryItems(section) {
+    function summaryItems(section, categories, t) {
       const rows = []
       if (!section) return rows
+      const lookup = categoryLookup(categories, t)
+      const labels = categoryLabels(categories, t)
       for (const block of section.blocks) {
         if (block.kind === 'list' || block.kind === 'ordered') {
           for (const item of block.items) {
             const text = typeof item === 'string' ? item : item.text
-            rows.push(summaryRow(text))
+            rows.push(summaryRow(text, lookup, labels))
           }
         } else if (block.kind === 'paragraph') {
-          rows.push(summaryRow(block.text))
+          rows.push(summaryRow(block.text, lookup, labels))
         }
       }
       return rows
     }
 
-    function summaryRow(raw) {
-      // Only the generated `**工作**：` prefix is markup here. Everything after
-      // it is the person's own text (a commit subject, todo or handwritten
-      // line) and may contain literal backticks or `**` — stripping those
-      // blindly used to turn "a**b" into "ab" and "**x** ... **y**" into
-      // garbage. Keep the body raw and let `inline()` parse real pairs.
+    function summaryRow(raw, lookup, labels) {
+      // Only the generated `**Label**：` prefix is markup here. The label is
+      // whatever the category is called *now*; a summary written before a
+      // rename still recognises its old name through the fallback words.
+      // Everything after the prefix is the person's own text (a commit
+      // subject, todo or handwritten line) and may contain literal backticks
+      // or `**` — keep the body raw and let `inline()` parse real pairs.
       const source = String(raw ?? '')
-      let m = /^\*\*(工作|学习|个人研究|work|study|research)\*\*\s*[:：]\s*(.*)$/i.exec(source)
-      if (m === null) m = /^(工作|学习|个人研究|work|study|research)\s*[:：]\s*(.*)$/i.exec(source)
-      const body = m ? m[2] : source
-      const category = m ? (SUMMARY_CATEGORY[m[1]] ?? SUMMARY_CATEGORY[m[1].toLowerCase()] ?? '') : ''
+      const table = lookup instanceof Map ? lookup : new Map(Object.entries(SUMMARY_CATEGORY))
+      const names = labels instanceof Map ? labels : null
+      let m = /^\*\*([^*]+)\*\*\s*[:：]\s*(.*)$/.exec(source)
+      if (m === null) m = /^([^:：]{1,40}?)\s*[:：]\s*(.*)$/.exec(source)
+      const head = m ? String(m[1]).trim() : ''
+      const key = m && table.has(head.toLowerCase()) ? table.get(head.toLowerCase()) : ''
+      const body = key !== '' ? m[2] : source
+      const labelKey = key !== '' && CATEGORY_LOCALE[key] ? CATEGORY_LOCALE[key] : ''
+      const labelText = key !== '' ? (names ? (names.get(key) ?? key) : key) : ''
       const cut = body.indexOf('重点：')
       if (cut < 0) {
-        return { category, labelKey: category ? CATEGORY_LOCALE[category] : '', text: body, meta: '', points: [] }
+        return { category: key, labelKey, labelText, text: body, meta: '', points: [] }
       }
       // Counts never intentionally contain markup; unescape only the meta
       // part, never the highlights.
       const meta = body.slice(0, cut).replace(/\*\*([^*]+)\*\*/g, '$1').replace(/`([^`]+)`/g, '$1').replace(/[。.\s]+$/, '')
       const points = body.slice(cut + 3).split(' ｜ ').map((point) => point.trim()).filter((point) => point.length > 0)
-      return { category, labelKey: category ? CATEGORY_LOCALE[category] : '', text: body, meta, points }
+      return { category: key, labelKey, labelText, text: body, meta, points }
     }
 
-    function categoryOfTitle(title) {
-      if (title.startsWith('工作') || /^work\b/i.test(title)) return 'work'
-      if (title.startsWith('学习') || /^study\b/i.test(title)) return 'study'
-      if (title.startsWith('个人研究') || /^research\b/i.test(title)) return 'research'
+    function categoryOfTitle(title, lookup) {
+      const text = String(title ?? '').trim()
+      if (lookup instanceof Map && lookup.size > 0) {
+        // Longest label first so "工作台" wins over "工作" inside a heading.
+        let best = ''
+        let found = ''
+        for (const [label, key] of lookup) {
+          if (label.length > best.length && text.toLowerCase().startsWith(label)) { best = label; found = key }
+        }
+        if (found !== '') return found
+      }
+      if (text.startsWith('工作') || /^work\b/i.test(text)) return 'work'
+      if (text.startsWith('学习') || /^study\b/i.test(text)) return 'study'
+      if (text.startsWith('个人研究') || /^research\b/i.test(text)) return 'research'
       return ''
     }
 
@@ -1890,7 +2074,7 @@ window.__ModuleLoader__.load({
       }, 0)
     }
 
-    function buildReportModel(source, t) {
+    function buildReportModel(source, t, categories) {
       const blocks = parseMarkdown(source)
       const sections = []
       let current = { title: '', blocks: [] }
@@ -1906,7 +2090,11 @@ window.__ModuleLoader__.load({
       if (current.title.length > 0 || current.blocks.length > 0) sections.push(current)
 
       let summary = null
-      const groups = { work: [], study: [], research: [], other: [] }
+      const list = categoryList(categories)
+      const lookup = categoryLookup(list, t)
+      const groups = new Map()
+      for (const cat of list) groups.set(cat.key, [])
+      const other = []
       for (const section of sections) {
         const title = section.title.trim()
         if (title === '数据概览' || title === 'Overview') continue
@@ -1916,20 +2104,20 @@ window.__ModuleLoader__.load({
         }
         if (title.length === 0) {
           const rest = section.blocks.filter((b) => b.kind !== 'quote')
-          if (rest.length > 0) groups.other.push({ title: '', blocks: rest })
+          if (rest.length > 0) other.push({ title: '', blocks: rest })
           continue
         }
-        const category = categoryOfTitle(title)
-        if (category) groups[category].push(section)
-        else groups.other.push(section)
+        const category = categoryOfTitle(title, lookup)
+        if (category !== '' && groups.has(category)) groups.get(category).push(section)
+        else other.push(section)
       }
 
-      const tabs = CATEGORY_ORDER.map((key) => {
-        const list = groups[key]
-        return { key, label: categoryLabel(key, t), sections: list, count: list.reduce((n, s) => n + countBlocks(s.blocks), 0) }
+      const tabs = list.map((cat) => {
+        const bucket = groups.get(cat.key) ?? []
+        return { key: cat.key, label: categoryName(cat.key, t, list), sections: bucket, count: bucket.reduce((n, s) => n + countBlocks(s.blocks), 0) }
       })
-      if (groups.other.length > 0) {
-        tabs.push({ key: 'other', label: t('other'), sections: groups.other, count: groups.other.reduce((n, s) => n + countBlocks(s.blocks), 0) })
+      if (other.length > 0) {
+        tabs.push({ key: 'other', label: t('other'), sections: other, count: other.reduce((n, s) => n + countBlocks(s.blocks), 0) })
       }
       return { summary, tabs }
     }
@@ -2074,15 +2262,17 @@ window.__ModuleLoader__.load({
     function CategoryChips(props) {
       const t = props.t
       const value = Array.isArray(props.value) ? props.value : []
-      return h('div', { role: 'group', 'aria-label': t('categoryPick'), title: t('categoryHint'), className: 'dsh-dr-chips' }, CATEGORY_ORDER.map((key) => {
+      const list = categoryList(props.categories)
+      return h('div', { role: 'group', 'aria-label': props.label ?? t('categoryPick'), title: props.title ?? t('categoryHint'), className: 'dsh-dr-chips' }, list.map((cat) => {
+        const key = cat.key
         const active = value.includes(key)
         return h('button', {
           key, type: 'button', className: 'dsh-dr-chip' + (active ? ' is-on' : ''),
           'aria-pressed': active, disabled: props.busy === true,
           onClick: () => props.onToggle(key),
         }, [
-          h('span', { key: 'd', className: 'dsh-dr-dot', style: { background: `var(--drj-${key})` } }),
-          h('span', { key: 'l' }, categoryLabel(key, t)),
+          h('span', { key: 'd', className: 'dsh-dr-dot', style: { background: categoryColor(key, list) } }),
+          h('span', { key: 'l' }, categoryName(key, t, list)),
         ])
       }))
     }
@@ -2116,6 +2306,16 @@ window.__ModuleLoader__.load({
   --drj-study-ink: #92400e;
   --drj-research: #7c3aed;
   --drj-research-ink: #5b2bb0;
+  --drj-pal1: #0d9488;
+  --drj-pal1-ink: #0f766e;
+  --drj-pal2: #e11d48;
+  --drj-pal2-ink: #be123c;
+  --drj-pal3: #16a34a;
+  --drj-pal3-ink: #15803d;
+  --drj-pal4: #0891b2;
+  --drj-pal4-ink: #0e7490;
+  --drj-pal5: #db2777;
+  --drj-pal5-ink: #be185d;
   --drj-stat1: #2563eb;
   --drj-stat2: #7c3aed;
   --drj-stat3: #0f766e;
@@ -2174,6 +2374,16 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
   --drj-study-ink: #fbbf5a;
   --drj-research: #a78bfa;
   --drj-research-ink: #c4b0ff;
+  --drj-pal1: #2dd4bf;
+  --drj-pal1-ink: #5eead4;
+  --drj-pal2: #fb7185;
+  --drj-pal2-ink: #fda4af;
+  --drj-pal3: #4ade80;
+  --drj-pal3-ink: #86efac;
+  --drj-pal4: #22d3ee;
+  --drj-pal4-ink: #67e8f9;
+  --drj-pal5: #f472b6;
+  --drj-pal5-ink: #f9a8d4;
   --drj-stat1: #6ea2ff;
   --drj-stat2: #b095ff;
   --drj-stat3: #2dd4bf;
@@ -2484,14 +2694,11 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
 .dsh-dr-tab:hover:not(:disabled) { color: var(--drj-text); }
 .dsh-dr-tab:disabled { opacity: .45; cursor: default; }
 .dsh-dr-tab.is-on { color: var(--drj-text); font-weight: 600; }
-.dsh-dr-tab.is-on[data-cat="work"] { border-bottom-color: var(--drj-work); }
-.dsh-dr-tab.is-on[data-cat="study"] { border-bottom-color: var(--drj-study); }
-.dsh-dr-tab.is-on[data-cat="research"] { border-bottom-color: var(--drj-research); }
+/* Category tabs pick their colour per row (inline accent = the category's
+ * token), so a renamed or user-defined category underlines itself. Only the
+ * neutral "other" bucket keeps a fixed rule here. */
 .dsh-dr-tab.is-on[data-cat="other"] { border-bottom-color: var(--drj-second); }
 .dsh-dr-tabcount { font-size: 10.5px; font-weight: 600; color: var(--drj-tertiary); }
-.dsh-dr-tab.is-on[data-cat="work"] .dsh-dr-tabcount { color: var(--drj-work-ink); }
-.dsh-dr-tab.is-on[data-cat="study"] .dsh-dr-tabcount { color: var(--drj-study-ink); }
-.dsh-dr-tab.is-on[data-cat="research"] .dsh-dr-tabcount { color: var(--drj-research-ink); }
 .dsh-dr-tab.is-on[data-cat="other"] .dsh-dr-tabcount { color: var(--drj-second); }
 .dsh-dr-detail .dsh-dr-tabs { border-bottom: 0; margin-bottom: -1px; }
 .dsh-dr-detail .dsh-dr-tabsbar { border-bottom: 1px solid var(--drj-hairline); }
@@ -2674,6 +2881,36 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
 }
 
 /* -------------------------------------------------------------- responsive --- */
+/* ------------------------------------------------------ configurable categories --- */
+/* One label row: name + badge on the left, rename / remove on the right. The
+ * inline rename form takes the whole row so a long name never squashes the
+ * buttons. */
+.dsh-dr-catrow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 11px 0; border-bottom: 1px solid var(--drj-hairline); min-width: 0; }
+.dsh-dr-catrow:last-child { border-bottom: 0; padding-bottom: 2px; }
+.dsh-dr-catmain { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
+.dsh-dr-catname { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; font-size: 13px; font-weight: 600; color: var(--drj-text); overflow-wrap: anywhere; }
+.dsh-dr-catrow .dsh-dr-dot { width: 7px; height: 7px; }
+.dsh-dr-catactions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex: 0 0 auto; flex-wrap: wrap; padding-top: 1px; }
+.dsh-dr-catlock { font-size: 11.5px; color: var(--drj-tertiary); white-space: nowrap; }
+.dsh-dr-catedit { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.dsh-dr-catedit .dsh-dr-input { flex: 1 1 160px; min-width: 100px; height: 32px; }
+.dsh-dr-addhint { font-size: 11.5px; line-height: 1.6; color: var(--drj-second); }
+.dsh-dr-range { font-size: 11.5px; line-height: 1.6; color: var(--drj-second); overflow-wrap: anywhere; }
+.dsh-dr-catblock { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--drj-hairline); min-width: 0; }
+.dsh-dr-catsubtitle { margin: 0; font-size: 13px; font-weight: 600; color: var(--drj-text); }
+.dsh-dr-catsubhint { margin: 4px 0 7px; font-size: 12px; line-height: 1.6; color: var(--drj-second); }
+
+/* Inline entry editor: sits where the entry's row was, so nothing jumps. */
+.dsh-dr-itemediting { padding-top: 9px; }
+.dsh-dr-editform { flex: 1 0 100%; min-width: 0; display: flex; flex-direction: column; gap: 7px; padding: 10px 11px; border-radius: 11px; background: var(--drj-tile); }
+.dsh-dr-editform .dsh-dr-textarea { width: 100%; min-height: 64px; resize: vertical; padding: 8px 10px; border: 1px solid var(--drj-border); border-radius: 10px; background: var(--drj-card); color: var(--drj-text); font-family: inherit; font-size: 13px; line-height: 1.6; }
+.dsh-dr-editform .dsh-dr-textarea:focus { border-color: var(--drj-primary); outline: none; box-shadow: 0 0 0 3px var(--drj-blue-soft); }
+.dsh-dr-editfields { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; margin-top: 2px; min-width: 0; }
+.dsh-dr-editfield { display: flex; flex-direction: column; gap: 3px; flex: 1 1 120px; min-width: 0; }
+.dsh-dr-editfield .dsh-dr-select { width: 100%; height: 34px; font-size: 12.5px; }
+.dsh-dr-editform .dsh-dr-formactions { margin-top: 2px; }
+.dsh-dr-editform .dsh-dr-sheeterror { margin: 0; }
+
 @container (min-width: 760px) {
   .dsh-dr-top { padding: 12px 24px 12px; }
   .dsh-dr-content { padding: 8px 24px 40px; }
@@ -2937,7 +3174,29 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
       const [timer] = useState(() => ({ id: null }))
       const [addLock] = useState(() => ({ active: false }))
       const [sheetFrom] = useState(() => ({ current: '' }))
+      // Category configuration owns every tab, chip and summary label. The
+      // built-ins are shown until the first answer so the panel never opens
+      // without its three long-standing buckets.
+      const [categories, setCategories] = useState(() => DEFAULT_CATEGORIES.map((cat) => ({ ...cat })))
+      const [calendarCategories, setCalendarCategories] = useState([])
+      const [catBusy, setCatBusy] = useState('')
+      const [categoryError, setCategoryError] = useState('')
+      const [catFormOpen, setCatFormOpen] = useState(false)
+      const [newCatLabel, setNewCatLabel] = useState('')
+      const [renamingKey, setRenamingKey] = useState('')
+      const [renamingLabel, setRenamingLabel] = useState('')
+      // Inline entry editing: one entry at a time, edited in its own row.
+      const [editId, setEditId] = useState('')
+      const [editText, setEditText] = useState('')
+      const [editKind, setEditKind] = useState('done')
+      const [editCategory, setEditCategory] = useState('work')
+      const [editError, setEditError] = useState('')
+      const [editBusy, setEditBusy] = useState(false)
+      const [newTargetCategories, setNewTargetCategories] = useState([])
+      const [categoriesSeq] = useState(() => ({ current: 0 }))
       viewRef.current = date
+      const categoryKeySet = new Set(categories.map((cat) => cat.key))
+      const calendarScope = Array.isArray(calendarCategories) ? calendarCategories : []
 
       const notify = useCallback((message) => {
         if (typeof message !== 'string' || message.length === 0) return
@@ -3008,6 +3267,8 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
           setEntries([]); setEntriesFor(''); setEntriesPending(false); setEntriesError('')
           return
         }
+        setEditId('')
+        setEditError('')
         setEntriesPending(true)
         setEntriesError('')
         try {
@@ -3041,6 +3302,22 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         setSchedEnabled(cfg.scheduleEnabled !== false)
         setSchedTime(typeof cfg.scheduleTime === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(cfg.scheduleTime) ? cfg.scheduleTime : '09:00')
       }, [])
+
+      // Categories are configuration, like push targets: read once on mount
+      // and again whenever the reader refreshes. A failed read keeps whatever
+      // is already on screen (the built-ins on a cold start) instead of
+      // turning the whole panel into an error page.
+      const loadCategories = useCallback(async () => {
+        const seq = ++categoriesSeq.current
+        try {
+          const result = await call('categories')
+          if (seq !== categoriesSeq.current) return
+          setCategories(normaliseCategories(result?.categories))
+          setCalendarCategories(Array.isArray(result?.calendarCategories) ? result.calendarCategories.filter((key) => typeof key === 'string') : [])
+        } catch {
+          // keep the current list
+        }
+      }, [categoriesSeq])
 
       // Tencent Meeting is a setting of its own: the pane reads and writes it
       // through the same `tmeet` endpoint, independent of the report date.
@@ -3148,10 +3425,13 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         void loadSettings().catch(() => {})
         void loadTmeet()
         void loadTmeetLogin()
-      }, [loadTargets, loadRepos, loadSettings, loadTmeet, loadTmeetLogin])
+        void loadCategories()
+      }, [loadTargets, loadRepos, loadSettings, loadTmeet, loadTmeetLogin, loadCategories])
 
       useEffect(() => {
         setDetailTab('')
+        setEditId('')
+        setEditError('')
         if (date.length === 0) return
         void loadReport(date)
         void loadEntries(date).catch((cause) => setError(describeError(cause, t)))
@@ -3256,8 +3536,8 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
       const pushLine = lastPush
         ? `${t('pushLine')}: ${lastPush.target} · ${lastPush.ok === false ? `${t('pushFailed')}${lastPush.error ? ` (${lastPush.error})` : ''}` : t('pushOk')}`
         : ''
-      const model = useMemo(() => buildReportModel(hasReport ? record.markdown : '', t), [hasReport, record?.markdown, t])
-      const summaryRows = model.summary ? summaryItems(model.summary) : []
+      const model = useMemo(() => buildReportModel(hasReport ? record.markdown : '', t, categories), [hasReport, record?.markdown, t, categories])
+      const summaryRows = model.summary ? summaryItems(model.summary, categories, t) : []
 
       const options = useMemo(() => {
         const map = new Map()
@@ -3304,6 +3584,8 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         setMenu('')
         setConfirm('')
         setFormOpen('')
+        setEditId('')
+        setEditError('')
         setDate(next)
         scrollToTop(`${uid}-body`)
       }
@@ -3348,6 +3630,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         if (entriesRef.current) await loadEntries(entriesRef.current)
         await loadTmeet()
         await loadTmeetLogin()
+        await loadCategories()
         return t('refreshed')
       })
 
@@ -3382,7 +3665,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
 
       const retryAll = () => {
         setError('')
-        const tasks = [refreshList(), loadTargets(), loadRepos(), loadSettings(), loadTmeet(), loadTmeetLogin()]
+        const tasks = [refreshList(), loadTargets(), loadRepos(), loadSettings(), loadTmeet(), loadTmeetLogin(), loadCategories()]
         if (date) { tasks.push(loadReport(date), loadEntries(date)) }
         return Promise.allSettled(tasks).then((results) => {
           const failed = results.find((result) => result.status === 'rejected')
@@ -3447,9 +3730,10 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
       const addTarget = () => act('addTarget', async () => {
         const url = newUrl.trim()
         if (!url) return ''
-        await call('targets', { kind: newKind, url })
+        await call('targets', { kind: newKind, url, categories: newTargetCategories })
         setNewUrl('')
         setNewKind('webhook')
+        setNewTargetCategories([])
         setFormOpen('')
         await loadTargets()
         return t('saved')
@@ -3490,10 +3774,168 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         setRepoStatus(map)
         return ''
       })
+      // ------------------------------------------------- category configuration ---
+
+      const applyCategoriesResult = (result) => {
+        setCategories(normaliseCategories(result?.categories))
+        setCalendarCategories(Array.isArray(result?.calendarCategories) ? result.calendarCategories.filter((key) => typeof key === 'string') : [])
+      }
+
+      const addCategory = async () => {
+        if (catBusy !== '' || busy !== '') return
+        const label = newCatLabel.trim()
+        if (label.length === 0) { setCategoryError(t('errCategoryLabel')); return }
+        setCatBusy('add')
+        setCategoryError('')
+        try {
+          const result = await call('categories', { op: 'add', label })
+          applyCategoriesResult(result)
+          setNewCatLabel('')
+          setCatFormOpen(false)
+          notify(t('saved'))
+          void loadReport(viewRef.current)
+        } catch (cause) {
+          setCategoryError(describeError(cause, t))
+        } finally {
+          setCatBusy('')
+        }
+      }
+
+      const startRenameCategory = (cat) => {
+        if (catBusy !== '' || busy !== '') return
+        setConfirm('')
+        setCategoryError('')
+        setRenamingKey(cat.key)
+        setRenamingLabel(cat.label)
+        nextFrame(() => focusEl(`${uid}-cat-rename-${cat.key}`))
+      }
+
+      const cancelRenameCategory = () => {
+        if (catBusy !== '') return
+        setRenamingKey('')
+        setCategoryError('')
+      }
+
+      const saveRenameCategory = async (key) => {
+        if (catBusy !== '' || busy !== '') return
+        const label = renamingLabel.trim()
+        if (label.length === 0) { setCategoryError(t('errCategoryLabel')); return }
+        setCatBusy('rename')
+        setCategoryError('')
+        try {
+          const result = await call('categories', { op: 'rename', key, label })
+          applyCategoriesResult(result)
+          setRenamingKey('')
+          notify(t('saved'))
+          void loadReport(viewRef.current)
+        } catch (cause) {
+          setCategoryError(describeError(cause, t))
+        } finally {
+          setCatBusy('')
+        }
+      }
+
+      // Removing reuses the inline confirm every other list already has. The
+      // server refuses a category still in use; its code maps to one sentence.
+      const removeCategory = (key) => act('removeCategory', async () => {
+        const result = await call('categories', { op: 'remove', key })
+        applyCategoriesResult(result)
+        setConfirm('')
+        if (detailTab === key) setDetailTab('')
+        await loadTargets().catch(() => {})
+        await loadRepos().catch(() => {})
+        void loadReport(viewRef.current)
+        return t('removed')
+      })
+
+      const toggleCalendarCategory = async (key) => {
+        if (catBusy !== '' || busy !== '') return
+        const next = calendarScope.includes(key) ? calendarScope.filter((item) => item !== key) : [...calendarScope, key]
+        setCatBusy('scope')
+        setCategoryError('')
+        try {
+          const result = await call('categories', { op: 'calendar-scope', categories: next })
+          applyCategoriesResult(result)
+          notify(t('saved'))
+        } catch (cause) {
+          setCategoryError(describeError(cause, t))
+        } finally {
+          setCatBusy('')
+        }
+      }
+
+      // ------------------------------------------------------- inline editing ---
+
+      const startEditEntry = (entry) => {
+        if (busy !== '' || editBusy) return
+        setConfirm('')
+        setEditId(entry.id)
+        setEditText(typeof entry.text === 'string' ? entry.text : '')
+        setEditKind(SHEET_KIND[entry.kind] ? entry.kind : 'done')
+        setEditCategory(categoryKeySet.has(entry.category) ? entry.category : 'work')
+        setEditError('')
+        nextFrame(() => focusEl(`${uid}-edit-text`))
+      }
+
+      const cancelEditEntry = () => {
+        if (editBusy) return
+        const key = editId
+        setEditId('')
+        setEditError('')
+        nextFrame(() => focusEl(`${uid}-edit-${key}`))
+      }
+
+      const saveEditEntry = async () => {
+        if (editBusy || addLock.active) return
+        const text = editText.trim()
+        if (text.length === 0) { setEditError(t('errEmptyText')); return }
+        if (text.length > 500) { setEditError(t('errTextTooLong')); return }
+        const day = date
+        const id = editId
+        if (!day || !id) return
+        const kind = SHEET_KIND[editKind] ? editKind : 'done'
+        const category = categoryKeySet.has(editCategory) ? editCategory : 'work'
+        addLock.active = true
+        setEditBusy(true)
+        setEditError('')
+        try {
+          const result = await call('entries', { date: day, id, kind, text, category })
+          if (entriesRef.current === day && Array.isArray(result?.entries)) {
+            setEntries(result.entries)
+            setEntriesFor(day)
+          }
+          setEditId('')
+          setDetailTab(category)
+          notify(fill(t('entryUpdated'), { category: categoryName(category, t, categories), kind: kindLabel(kind, t) }))
+          try {
+            await Promise.all([loadReport(day), refreshList()])
+          } catch (cause) {
+            setError(describeError(cause, t))
+          }
+        } catch (cause) {
+          setEditError(describeError(cause, t))
+        } finally {
+          addLock.active = false
+          setEditBusy(false)
+        }
+      }
+
+      const toggleTargetCategory = (target, key) => act('toggleTarget', async () => {
+        const current = Array.isArray(target.categories) ? target.categories : []
+        const next = current.includes(key) ? current.filter((item) => item !== key) : [...current, key]
+        const result = await call('targets', { id: target.id, categories: next })
+        if (Array.isArray(result?.targets)) setTargets(result.targets)
+        else await loadTargets()
+        await loadReport(viewRef.current)
+        return t('saved')
+      })
+
       const removeEntry = (id) => act('removeEntry', async () => {
         const day = date
         const result = await call('entries', { op: 'remove', date: day, id })
         setConfirm('')
+        setEditId('')
+        setEditError('')
         if (entriesRef.current === day && Array.isArray(result?.entries)) {
           setEntries(result.entries)
           setEntriesFor(day)
@@ -3506,7 +3948,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
 
       const openSheet = (from) => {
         if (busy !== '' || !date) return
-        const category = CATEGORY_ORDER.includes(detailTab) ? detailTab : 'work'
+        const category = categoryKeySet.has(detailTab) ? detailTab : 'work'
         sheetFrom.current = from
         setSheetKind('done')
         setSheetCategory(category)
@@ -3537,7 +3979,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         setSheetError('')
         const day = date
         const kind = SHEET_KIND[sheetKind] ? sheetKind : 'done'
-        const category = CATEGORY_ORDER.includes(sheetCategory) ? sheetCategory : 'work'
+        const category = categoryKeySet.has(sheetCategory) ? sheetCategory : 'work'
         try {
           const result = await call('entries', { date: day, kind, text, category })
           // The save response carries the authoritative list for this day.
@@ -3546,7 +3988,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
             setEntriesFor(day)
           }
           setDetailTab(category)
-          notify(fill(t('entrySaved'), { category: categoryLabel(category, t), kind: kindLabel(kind, t) }))
+          notify(fill(t('entrySaved'), { category: categoryName(category, t, categories), kind: kindLabel(kind, t) }))
           setSheetOpen(false)
           setSheetText('')
           nextFrame(() => focusEl(`${uid}-add-${sheetFrom.current}`))
@@ -3760,14 +4202,14 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         ? (summaryRows.length === 0
             ? h('div', { key: 'summary', className: 'dsh-dr-summarysection' }, h('p', { key: 'empty', className: 'dsh-dr-catempty', style: { padding: '8px 0 0', textAlign: 'left' } }, t('summaryEmpty')))
             : h('div', { key: 'summary', className: 'dsh-dr-summarysection' }, h('ul', { key: 'list', className: 'dsh-dr-summarylist' }, summaryRows.map((row, i) => {
-                const color = row.category === 'work' ? 'var(--drj-work)' : row.category === 'study' ? 'var(--drj-study)' : row.category === 'research' ? 'var(--drj-research)' : 'var(--drj-tertiary)'
-                const labelText = row.labelKey ? categoryLabel(row.category, t) : ''
+                const color = categoryColor(row.category, categories)
+                const labelText = row.category ? (row.labelText || categoryName(row.category, t, categories)) : ''
                 const isEmpty = row.points.length === 0 && row.meta.length === 0
                 return h('li', { key: i, className: 'dsh-dr-summaryrow' + (row.category ? ` dsh-dr-cat-${row.category}` : '') }, [
                   h('span', { key: 'dot', className: 'dsh-dr-summarydot', style: { background: color } }),
                   h('div', { key: 'body', className: 'dsh-dr-summarybody' }, [
                     h('div', { key: 'head', className: 'dsh-dr-summaryhead' }, [
-                      labelText ? h('span', { key: 'l', className: 'dsh-dr-summarylabel' }, labelText) : null,
+                      labelText ? h('span', { key: 'l', className: 'dsh-dr-summarylabel', style: row.category ? { color: categoryInk(row.category, categories) } : undefined }, labelText) : null,
                       row.meta.length > 0
                         ? h('span', { key: 'm', className: 'dsh-dr-summarymeta' }, row.meta)
                         : h('span', { key: 't', className: 'dsh-dr-summarytext' + (isEmpty ? ' is-empty' : '') }, inline(row.text, `sum-${i}`)),
@@ -3832,14 +4274,14 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
       const visibleEntries = entriesFor === date ? entries.filter((entry) => entry && typeof entry === 'object') : []
       const entryTabs = model.tabs.map((tab) => ({
         ...tab,
-        count: tab.count + (CATEGORY_ORDER.includes(tab.key) ? visibleEntries.filter((entry) => entry.category === tab.key).length : 0),
+        count: tab.count + (categoryKeySet.has(tab.key) ? visibleEntries.filter((entry) => entry.category === tab.key).length : 0),
       }))
       const activeTab = entryTabs.find((tab) => tab.key === detailTab) ?? entryTabs.find((tab) => tab.count > 0) ?? entryTabs[0]
 
       const detailGroups = (tab) => {
         const base = tabGroups(tab)
         const list = base.groups.map((group) => ({ ...group, manual: [] }))
-        if (CATEGORY_ORDER.includes(tab.key) && visibleEntries.length > 0) {
+        if (categoryKeySet.has(tab.key) && visibleEntries.length > 0) {
           for (const [kind] of KIND_ORDER) {
             const mine = visibleEntries.filter((entry) => entry.kind === kind && entry.category === tab.key)
             if (mine.length === 0) continue
@@ -3909,15 +4351,20 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         h('div', { key: 'bar', className: 'dsh-dr-tabsbar' }, [
           h('div', { key: 'tabs', className: 'dsh-dr-tabs', role: 'tablist', 'aria-label': t('tabsLabel') }, entryTabs.map((tab, index) => {
             const active = tab.key === activeTab.key
+            // The underline carries the category's own colour, so built-ins,
+            // renamed categories and user-defined ones all read correctly.
+            const accent = active && categoryKeySet.has(tab.key) ? categoryColor(tab.key, categories) : ''
+            const accentInk = active && categoryKeySet.has(tab.key) ? categoryInk(tab.key, categories) : ''
             return h('button', {
               key: tab.key, id: `${uid}-dt-${tab.key}`, type: 'button', role: 'tab', 'data-cat': tab.key,
               className: 'dsh-dr-tab' + (active ? ' is-on' : ''), 'aria-selected': active,
+              style: accent.length > 0 ? { borderBottomColor: accent } : undefined,
               'aria-controls': `${uid}-dp-${tab.key}`, tabIndex: active ? 0 : -1,
               onClick: () => setDetailTab(tab.key),
               onKeyDown: (event) => handleTabKey(event, entryTabs, index, `${uid}-dt-`, setDetailTab),
             }, [
               h('span', { key: 'l' }, tab.label),
-              h('span', { key: 'c', className: 'dsh-dr-tabcount' }, String(tab.count)),
+              h('span', { key: 'c', className: 'dsh-dr-tabcount', style: accentInk.length > 0 ? { color: accentInk } : undefined }, String(tab.count)),
             ])
           })),
           h('button', {
@@ -4014,6 +4461,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
       const managePanes = [
         { key: 'entries', label: t('entries'), count: entries.length },
         { key: 'repos', label: t('repos'), count: repos.length },
+        { key: 'categories', label: t('categoriesTab'), count: categories.length },
         { key: 'targets', label: t('targets'), count: targets.length },
         { key: 'tmeet', label: t('tabTmeet'), count: tmeet === undefined ? '' : tmeetEnabled ? t('tmeetOnShort') : t('tmeetOffShort') },
         {
@@ -4059,20 +4507,69 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         return entries.map((entry) => {
           const removeKey = 'entry:' + entry.id
           const confirming = confirm === removeKey
+          const editing = editId === entry.id
+          if (editing) {
+            return h('div', { key: entry.id, className: 'dsh-dr-item dsh-dr-itemediting' }, [
+              h('form', {
+                key: 'edit', className: 'dsh-dr-editform', 'aria-label': t('entryEdit'),
+                onSubmit: (event) => { if (event && typeof event.preventDefault === 'function') event.preventDefault(); void saveEditEntry() },
+              }, [
+                h('label', { key: 'lb', className: 'dsh-dr-fieldlabel', htmlFor: `${uid}-edit-text` }, t('entryTextLabel')),
+                h('textarea', {
+                  key: 'ta', id: `${uid}-edit-text`, className: 'dsh-dr-textarea', value: editText, rows: 3, maxLength: 500,
+                  placeholder: t('entryPlaceholder'), disabled: editBusy,
+                  onChange: (event) => { setEditText(String(event?.target?.value ?? '')); setEditError('') },
+                  onKeyDown: (event) => {
+                    if (event?.key === 'Enter' && (event.metaKey === true || event.ctrlKey === true)) {
+                      if (typeof event.preventDefault === 'function') event.preventDefault()
+                      void saveEditEntry()
+                    }
+                  },
+                }),
+                h('div', { key: 'fields', className: 'dsh-dr-editfields' }, [
+                  h('label', { key: 'kind', className: 'dsh-dr-editfield' }, [
+                    h('span', { key: 'l', className: 'dsh-dr-fieldlabel' }, t('sheetKindLabel')),
+                    h('select', {
+                      key: 's', className: 'dsh-dr-select', value: editKind, disabled: editBusy, 'aria-label': t('sheetKindLabel'),
+                      onChange: (event) => { setEditKind(String(event?.target?.value ?? 'done')); setEditError('') },
+                    }, KIND_ORDER.map(([kind, labelKey]) => h('option', { key: kind, value: kind }, t(labelKey)))),
+                  ]),
+                  h('label', { key: 'cat', className: 'dsh-dr-editfield' }, [
+                    h('span', { key: 'l', className: 'dsh-dr-fieldlabel' }, t('sheetCategoryLabel')),
+                    h('select', {
+                      key: 's', className: 'dsh-dr-select', value: editCategory, disabled: editBusy, 'aria-label': t('sheetCategoryLabel'),
+                      onChange: (event) => { setEditCategory(String(event?.target?.value ?? '')); setEditError('') },
+                    }, categories.map((cat) => h('option', { key: cat.key, value: cat.key }, categoryName(cat.key, t, categories)))),
+                  ]),
+                ]),
+                editError.length > 0 ? h('p', { key: 'err', className: 'dsh-dr-sheeterror', role: 'alert' }, editError) : null,
+                h('div', { key: 'actions', className: 'dsh-dr-formactions' }, [
+                  h('button', { key: 'cancel', type: 'button', className: 'dsh-dr-ghost', disabled: editBusy, onClick: cancelEditEntry }, t('cancel')),
+                  h('button', { key: 'save', type: 'submit', className: 'dsh-dr-primary', disabled: editBusy || editText.trim().length === 0 }, editBusy ? t('workingSave') : t('entrySave')),
+                ]),
+              ]),
+            ])
+          }
           return h('div', { key: entry.id, className: 'dsh-dr-item' }, [
             h('div', { key: 'm', className: 'dsh-dr-itemmain' }, [
               h('div', { key: 't', className: 'dsh-dr-itemtitle' }, entry.text),
               h('div', { key: 'meta', className: 'dsh-dr-entrymeta' }, [
                 h('span', { key: 'kind', className: 'dsh-dr-tag' }, kindLabel(entry.kind, t)),
-                entry.category && CATEGORY_ORDER.includes(entry.category)
+                entry.category && categoryKeySet.has(entry.category)
                   ? h('span', { key: 'cat', className: 'dsh-dr-tag' }, [
-                      h('span', { key: 'd', className: 'dsh-dr-dot', style: { background: `var(--drj-${entry.category})` } }),
-                      h('span', { key: 'l' }, categoryText(entry.category, t)),
+                      h('span', { key: 'd', className: 'dsh-dr-dot', style: { background: categoryColor(entry.category, categories) } }),
+                      h('span', { key: 'l' }, categoryName(entry.category, t, categories)),
                     ])
                   : null,
               ]),
             ]),
-            confirming ? null : h('div', { key: 's', className: 'dsh-dr-itemside' }, renderRemove(removeKey, () => removeEntry(entry.id), 'removeEntry')),
+            confirming ? null : h('div', { key: 's', className: 'dsh-dr-itemside' }, [
+              h('button', {
+                key: 'edit', id: `${uid}-edit-${entry.id}`, type: 'button', className: 'dsh-dr-linkbtn',
+                disabled: busy !== '' || editBusy, onClick: () => startEditEntry(entry),
+              }, t('entryEdit')),
+              renderRemove(removeKey, () => removeEntry(entry.id), 'removeEntry'),
+            ]),
             confirming ? h('div', { key: 'c', className: 'dsh-dr-confirmrow' }, renderRemove(removeKey, () => removeEntry(entry.id), 'removeEntry')) : null,
           ])
         })
@@ -4151,8 +4648,17 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
             ]),
           ]),
         ]),
+        h('div', { key: 'cats', className: 'dsh-dr-sheetfield' }, [
+          h('span', { key: 'l', className: 'dsh-dr-fieldlabel' }, t('targetCategoriesLabel')),
+          h(CategoryChips, {
+            key: 'chips', t, categories, value: newTargetCategories, busy: busy !== '',
+            label: t('targetCategoriesLabel'), title: t('targetCategoriesHint'),
+            onToggle: (key) => setNewTargetCategories((current) => (current.includes(key) ? current.filter((item) => item !== key) : [...current, key])),
+          }),
+          h('span', { key: 'h', className: 'dsh-dr-addhint' }, t('targetCategoriesHint')),
+        ]),
         h('div', { key: 'actions', className: 'dsh-dr-formactions' }, [
-          h('button', { key: 'cancel', type: 'button', className: 'dsh-dr-ghost', disabled: busy !== '', onClick: () => { setFormOpen(''); setNewUrl('') } }, t('cancel')),
+          h('button', { key: 'cancel', type: 'button', className: 'dsh-dr-ghost', disabled: busy !== '', onClick: () => { setFormOpen(''); setNewUrl(''); setNewTargetCategories([]) } }, t('cancel')),
           h('button', { key: 'send', type: 'submit', className: 'dsh-dr-primary', disabled: busy !== '' || newUrl.trim().length === 0 }, busy === 'addTarget' ? t('workingSave') : t('add')),
         ]),
       ]) : null
@@ -4193,7 +4699,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
                 h('div', { key: 'm', className: 'dsh-dr-itemmain' }, [
                   h('div', { key: 't', className: 'dsh-dr-itemtitle' }, repo.label || repo.path),
                   h('div', { key: 'p', className: 'dsh-dr-itemmeta', title: repo.display || repo.path }, repo.display || repo.path),
-                  h(CategoryChips, { key: 'chips', t, value: repo.categories, busy: busy !== '', onToggle: (key) => { void toggleRepoCategory(repo, key) } }),
+                  h(CategoryChips, { key: 'chips', t, categories, value: repo.categories, busy: busy !== '', onToggle: (key) => { void toggleRepoCategory(repo, key) } }),
                   probe ? h('div', { key: 'probe', className: 'dsh-dr-probe' }, h('span', {
                     className: 'dsh-dr-badge ' + (probe.ok ? 'is-ok' : 'is-bad'),
                   }, probe.ok ? `${t('available')}${typeof probe.count === 'number' ? ` · ${probe.count}` : ''}` : `${t('badLabel')} · ${probe.reason ?? ''}`)) : null,
@@ -4214,10 +4720,18 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
           : targets.map((target) => {
               const removeKey = 'target:' + target.id
               const confirming = confirm === removeKey
+              const selected = (Array.isArray(target.categories) ? target.categories : []).filter((key) => categoryKeySet.has(key))
+              const rangeText = selected.length === 0 ? t('targetAllCategories') : selected.map((key) => categoryName(key, t, categories)).join(t('listSeparator'))
               return h('div', { key: target.id, className: 'dsh-dr-item' }, [
                 h('div', { key: 'm', className: 'dsh-dr-itemmain' }, [
                   h('div', { key: 't', className: 'dsh-dr-itemtitle' }, target.label || target.kind),
                   h('div', { key: 'p', className: 'dsh-dr-itemmeta', title: target.url }, `${t(target.kind === 'feishu' ? 'kindFeishu' : target.kind === 'wecom' ? 'kindWecom' : 'kindWebhook')} · ${target.url}`),
+                  h('div', { key: 'range', className: 'dsh-dr-range' }, rangeText),
+                  h(CategoryChips, {
+                    key: 'chips', t, categories, value: Array.isArray(target.categories) ? target.categories : [], busy: busy !== '',
+                    label: t('targetCategoriesLabel'), title: t('targetCategoriesHint'),
+                    onToggle: (key) => { void toggleTargetCategory(target, key) },
+                  }),
                 ]),
                 h('div', { key: 's', className: 'dsh-dr-itemside' }, [
                   h('span', { key: 'b', className: 'dsh-dr-badge' + (target.enabled ? ' is-ok' : '') }, target.enabled ? t('enabled') : t('disabled')),
@@ -4381,6 +4895,81 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         ]),
       ])
 
+      // ------------------------------------------------------ category settings ---
+      // One row per category: in-place rename, an add form, the same inline
+      // confirm as every other list for removal (custom ones only), then the
+      // calendar scope chips.
+      const categoriesPane = h('section', { key: 'categories', id: `${uid}-mp-categories`, role: 'tabpanel', 'aria-labelledby': `${uid}-mt-categories`, className: 'dsh-dr-card dsh-dr-pane dsh-dr-catpane' }, [
+        paneHead(t('categoriesTitle'), t('categoriesHint'), catFormOpen ? null : h('button', {
+          key: 'add', type: 'button', className: 'dsh-dr-addbtn', disabled: catBusy !== '' || busy !== '',
+          onClick: () => { setCatFormOpen(true); setNewCatLabel(''); setRenamingKey(''); setCategoryError('') },
+        }, t('categoryAddOpen'))),
+        catFormOpen ? h('form', {
+          key: 'addform', className: 'dsh-dr-addform',
+          onSubmit: (event) => { if (event && typeof event.preventDefault === 'function') event.preventDefault(); void addCategory() },
+        }, [
+          h('div', { key: 'row', className: 'dsh-dr-addrow' }, [
+            h('label', { key: 'wrap', className: 'dsh-dr-inputwrap' }, [
+              h('span', { key: 'l', className: 'dsh-dr-sr' }, t('categoryNameLabel')),
+              h('input', {
+                key: 'i', type: 'text', className: 'dsh-dr-input', value: newCatLabel, placeholder: t('categoryPlaceholder'), maxLength: 20, autoFocus: true,
+                'aria-label': t('categoryNameLabel'), disabled: catBusy !== '',
+                onChange: (event) => { setNewCatLabel(String(event?.target?.value ?? '')); setCategoryError('') },
+              }),
+            ]),
+            h('button', { key: 'cancel', type: 'button', className: 'dsh-dr-ghost', disabled: catBusy !== '', onClick: () => { setCatFormOpen(false); setNewCatLabel(''); setCategoryError('') } }, t('cancel')),
+            h('button', { key: 'send', type: 'submit', className: 'dsh-dr-primary', disabled: catBusy !== '' || newCatLabel.trim().length === 0 }, catBusy === 'add' ? t('workingSave') : t('add')),
+          ]),
+        ]) : null,
+        categoryError.length > 0 ? h('div', { key: 'cerr', className: 'dsh-dr-inlineerror', role: 'alert', style: { marginTop: 8 } }, [
+          h('span', { key: 't', className: 'dsh-dr-inlinerrtext' }, categoryError),
+        ]) : null,
+        h('div', { key: 'list', className: 'dsh-dr-listwrap' }, h('div', { key: 'catlist', className: 'dsh-dr-catlist' }, categories.map((cat) => {
+          const key = cat.key
+          const builtin = cat.builtin === true
+          const removeKey = 'category:' + key
+          const confirming = confirm === removeKey
+          const renaming = renamingKey === key
+          return h('div', { key, className: 'dsh-dr-catrow' }, renaming
+            ? h('form', {
+                key: 'rename', className: 'dsh-dr-catedit',
+                onSubmit: (event) => { if (event && typeof event.preventDefault === 'function') event.preventDefault(); void saveRenameCategory(key) },
+              }, [
+                h('span', { key: 'dot', className: 'dsh-dr-dot', style: { background: categoryColor(key, categories) }, 'aria-hidden': 'true' }),
+                h('input', {
+                  key: 'i', id: `${uid}-cat-rename-${key}`, type: 'text', className: 'dsh-dr-input', value: renamingLabel, maxLength: 20, autoFocus: true,
+                  'aria-label': t('categoryRenameLabel'), disabled: catBusy !== '',
+                  onChange: (event) => { setRenamingLabel(String(event?.target?.value ?? '')); setCategoryError('') },
+                }),
+                h('button', { key: 'c', type: 'button', className: 'dsh-dr-ghost', disabled: catBusy !== '', onClick: cancelRenameCategory }, t('cancel')),
+                h('button', { key: 's', type: 'submit', className: 'dsh-dr-primary', disabled: catBusy !== '' || renamingLabel.trim().length === 0 }, catBusy === 'rename' ? t('workingSave') : t('saveLabel')),
+              ])
+            : [
+                h('div', { key: 'main', className: 'dsh-dr-catmain' }, h('div', { key: 'name', className: 'dsh-dr-catname' }, [
+                  h('span', { key: 'dot', className: 'dsh-dr-dot', style: { background: categoryColor(key, categories) }, 'aria-hidden': 'true' }),
+                  h('span', { key: 't' }, categoryName(key, t, categories)),
+                  h('span', { key: 'tag', className: 'dsh-dr-tag', title: builtin ? t('categoryBuiltinHint') : undefined }, builtin ? t('categoryBuiltinTag') : t('categoryCustomTag')),
+                ])),
+                confirming ? null : h('div', { key: 'side', className: 'dsh-dr-catactions' }, [
+                  h('button', { key: 'r', id: `${uid}-cat-renamebtn-${key}`, type: 'button', className: 'dsh-dr-linkbtn', disabled: busy !== '' || catBusy !== '', onClick: () => startRenameCategory(cat) }, t('categoryRename')),
+                  builtin
+                    ? h('span', { key: 'lock', className: 'dsh-dr-catlock', title: t('categoryBuiltinHint') }, t('categoryBuiltinLocked'))
+                    : renderRemove(removeKey, () => removeCategory(key), 'removeCategory'),
+                ]),
+                confirming ? h('div', { key: 'c', className: 'dsh-dr-confirmrow' }, renderRemove(removeKey, () => removeCategory(key), 'removeCategory')) : null,
+              ])
+        }))),
+        h('div', { key: 'scope', className: 'dsh-dr-catblock' }, [
+          h('h4', { key: 't', className: 'dsh-dr-catsubtitle' }, t('calendarScopeTitle')),
+          h('p', { key: 'h', className: 'dsh-dr-catsubhint' }, t('calendarScopeHint')),
+          h(CategoryChips, {
+            key: 'chips', t, categories, value: calendarScope, busy: catBusy !== '' || busy !== '',
+            label: t('calendarScopeTitle'), title: t('calendarScopeHint'),
+            onToggle: (key) => { void toggleCalendarCategory(key) },
+          }),
+        ]),
+      ])
+
       const manageView = h('div', { key: 'manage', className: 'dsh-dr-settings' }, [
         h('div', { key: 'head', className: 'dsh-dr-settingshead' }, [
           h('h1', { key: 'title', className: 'dsh-dr-settingstitle' }, t('settingsTitle')),
@@ -4399,7 +4988,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
             h('span', { key: 'c', className: 'dsh-dr-tabcount' }, String(item.count)),
           ])
         })),
-        activePane.key === 'entries' ? entriesPane : activePane.key === 'repos' ? reposPane : activePane.key === 'targets' ? targetsPane : activePane.key === 'tmeet' ? tmeetPane : schedulePane,
+        activePane.key === 'entries' ? entriesPane : activePane.key === 'repos' ? reposPane : activePane.key === 'categories' ? categoriesPane : activePane.key === 'targets' ? targetsPane : activePane.key === 'tmeet' ? tmeetPane : schedulePane,
       ])
 
       // ----------------------------------------------------------- sheet + root ---
@@ -4421,13 +5010,16 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
           ]),
           h('div', { key: 'cat', className: 'dsh-dr-sheetfield' }, [
             h('span', { key: 'l', className: 'dsh-dr-fieldlabel' }, t('sheetCategoryLabel')),
-            h('div', { key: 'picks', className: 'dsh-dr-picks', role: 'group', 'aria-label': t('sheetCategoryLabel') }, CATEGORY_ORDER.map((key) => h('button', {
-              key, type: 'button', className: 'dsh-dr-pick' + (sheetCategory === key ? ' is-on' : ''), 'aria-pressed': sheetCategory === key,
-              disabled: sheetBusy, onClick: () => { setSheetCategory(key); setSheetError('') },
-            }, [
-              h('span', { key: 'd', className: 'dsh-dr-dot', style: { background: `var(--drj-${key})` } }),
-              h('span', { key: 'l' }, categoryLabel(key, t)),
-            ]))),
+            h('div', { key: 'picks', className: 'dsh-dr-picks', role: 'group', 'aria-label': t('sheetCategoryLabel') }, categories.map((cat) => {
+              const key = cat.key
+              return h('button', {
+                key, type: 'button', className: 'dsh-dr-pick' + (sheetCategory === key ? ' is-on' : ''), 'aria-pressed': sheetCategory === key,
+                disabled: sheetBusy, onClick: () => { setSheetCategory(key); setSheetError('') },
+              }, [
+                h('span', { key: 'd', className: 'dsh-dr-dot', style: { background: categoryColor(key, categories) } }),
+                h('span', { key: 'l' }, categoryName(key, t, categories)),
+              ])
+            })),
           ]),
           h('div', { key: 'text', className: 'dsh-dr-sheetfield' }, [
             h('label', { key: 'l', className: 'dsh-dr-fieldlabel', htmlFor: `${uid}-sheet-text` }, t('entryTextLabel')),
@@ -4444,7 +5036,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
             }),
           ]),
           h('div', { key: 'meta', className: 'dsh-dr-sheetmeta' }, [
-            h('span', { key: 'hint', className: 'dsh-dr-sheethint' }, fill(t('sheetHint'), { category: categoryLabel(sheetCategory, t), kind: kindLabel(SHEET_KIND[sheetKind] ? sheetKind : 'done', t) })),
+            h('span', { key: 'hint', className: 'dsh-dr-sheethint' }, fill(t('sheetHint'), { category: categoryName(categoryKeySet.has(sheetCategory) ? sheetCategory : 'work', t, categories), kind: kindLabel(SHEET_KIND[sheetKind] ? sheetKind : 'done', t) })),
             h('span', { key: 'count', className: 'dsh-dr-sheetcount' }, `${sheetText.length}/500`),
           ]),
           sheetError.length > 0 ? h('p', { key: 'err', className: 'dsh-dr-sheeterror', role: 'alert' }, sheetError) : null,

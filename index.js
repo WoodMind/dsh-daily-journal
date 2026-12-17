@@ -22,7 +22,7 @@ import { openStore } from './lib/domain.js'
 import { collect } from './lib/collector.js'
 import { collectMeetings } from './lib/meetings.js'
 import { createTmeetLogin } from './lib/tmeet-login.js'
-import { renderMarkdown } from './lib/render.js'
+import { categoryGroups, renderMarkdown } from './lib/render.js'
 import { pushTo } from './lib/push.js'
 import { renderDocx } from './lib/docx.js'
 import { PUSH_KINDS, labelOf, normaliseTarget, redactTarget } from './lib/targets.js'
@@ -32,6 +32,15 @@ import { descriptionOf, renderIcs, summaryOf } from './lib/ics.js'
 import { writeCalendarEvent } from './lib/calendar.js'
 import { startDailyRunner } from './lib/scheduler.js'
 import { dayWindow, localDateKey, shiftDate, windowOf } from './lib/dates.js'
+import {
+  CategoryError,
+  addCategory,
+  categoryKeys,
+  normaliseCalendarCategories,
+  normaliseCategoriesConfig,
+  removeCategory,
+  renameCategory,
+} from './lib/categories.js'
 
 /** Cordis plugin name. */
 export const name = 'daily-report'
@@ -44,7 +53,7 @@ export const inject = ['tools', 'sessionQuery', 'storageDomain']
  * Reports written by an older renderer are re-rendered from their snapshot
  * when the plugin loads, so a fix reaches reports that already exist.
  */
-const RENDER_VERSION = 8
+const RENDER_VERSION = 9
 
 /**
  * A fixed, safe summary for the last tmeet failure.
@@ -298,6 +307,113 @@ export async function apply(ctx, config) {
    */
   const categoryRules = () => [...store.repos.entries()].map(([, record]) => ({ path: record.path, categories: record.categories ?? [] }))
 
+  // ------------------------------------------------------------ categories ---
+  //
+  // The life areas are data, not a constant: the panel can rename a built-in
+  // category, add/remove a custom one and limit the calendar to some of them.
+  // Preferences live in their own table; an absent row means the defaults, so
+  // a unit from before categories were configurable opens unchanged.
+  const PREF_CATEGORIES = 'categories'
+  const PREF_CALENDAR_CATEGORIES = 'calendarCategories'
+
+  /** Current category definitions, read live from the store. */
+  const currentCategories = () => normaliseCategoriesConfig(store.preferences.get(PREF_CATEGORIES)?.value)
+
+  /** Current category keys in report order. */
+  const currentCategoryKeys = () => categoryKeys(currentCategories())
+
+  /** Category keys the calendar is limited to; an empty list means "everything". */
+  const currentCalendarCategories = () =>
+    normaliseCalendarCategories(store.preferences.get(PREF_CALENDAR_CATEGORIES)?.value, currentCategories())
+
+  /** The public category configuration returned by GET and POST /categories. */
+  const categoriesState = () => ({
+    categories: currentCategories(),
+    calendarCategories: currentCalendarCategories(),
+  })
+
+  /**
+   * A copy of one stored report limited to the given categories.
+   *
+   * Scoped push targets and the category-limited calendar read this copy
+   * instead of the full record. Everything a downstream formatter touches —
+   * markdown, snapshot, hand-written entries and stats — is rebuilt from the
+   * scoped groups, so another category's work (and even its counts) cannot
+   * leak through the header, a webhook payload or a calendar popover.
+   * @param {object} record - the stored report.
+   * @param {Array<{key: string, label: string, builtin: boolean}>} chosen - the categories in scope.
+   * @returns {object} the scoped report record.
+   */
+  function scopedView(record, chosen) {
+    const all = currentCategories()
+    const keys = categoryKeys(chosen)
+    const rules = categoryRules()
+    const snapshot = record.snapshot ?? {}
+    const entries = entriesOf(store.entries, record.date)
+    const groups = categoryGroups(snapshot, entries, rules, all)
+    const included = keys.map((key) => groups.get(key)).filter((group) => group !== undefined)
+    const unique = (field) => {
+      const seen = new Set()
+      const out = []
+      for (const group of included) {
+        for (const item of group[field] ?? []) {
+          if (seen.has(item)) continue
+          seen.add(item)
+          out.push(item)
+        }
+      }
+      return out
+    }
+    const sessions = unique('sessions')
+    const commits = unique('commits')
+    const todos = [...unique('todosDone'), ...unique('todosOpen')]
+    const meetings = unique('meetings')
+    const scopedEntries = { done: unique('entriesDone'), doing: unique('entriesDoing'), note: unique('entriesNote') }
+    const fileSet = new Set()
+    for (const session of sessions) {
+      for (const file of Array.isArray(session.files) ? session.files : []) fileSet.add(file)
+    }
+    const sum = (list, field) => list.reduce((total, item) => total + (Number.isFinite(item?.[field]) ? item[field] : 0), 0)
+    const scopedStats = {
+      sessions: sessions.length,
+      turns: sum(sessions, 'turns'),
+      userMessages: sum(sessions, 'userMessages'),
+      toolCalls: sum(sessions, 'toolCalls'),
+      filesChanged: fileSet.size,
+      commits: commits.length,
+      todosDone: todos.filter((todo) => todo.status === 'completed').length,
+      todosOpen: todos.filter((todo) => todo.status !== 'completed').length,
+    }
+    const scopedSnapshot = {
+      ...snapshot,
+      sessions,
+      commits,
+      todos,
+      meetings,
+      files: (Array.isArray(snapshot.files) ? snapshot.files : []).filter((file) => fileSet.has(file?.file)),
+      stats: scopedStats,
+    }
+    const markdown = renderMarkdown(scopedSnapshot, { entries: scopedEntries, repos: rules, categories: chosen })
+    return {
+      ...record,
+      markdown,
+      renderVersion: RENDER_VERSION,
+      snapshot: scopedSnapshot,
+      stats: scopedStats,
+      entries: hasEntries(scopedEntries)
+        ? {
+            done: scopedEntries.done.map((entry) => entry.text),
+            doing: scopedEntries.doing.map((entry) => entry.text),
+            note: scopedEntries.note.map((entry) => entry.text),
+          }
+        : { done: [], doing: [], note: [] },
+      sources: {
+        sessionIds: sessions.map((session) => session.id),
+        repos: [...new Set(commits.map((commit) => commit.repo))],
+      },
+    }
+  }
+
   /** Build (and store) one day's report. */
   async function build(date, options = {}) {
     const window = dayWindow(date)
@@ -375,7 +491,7 @@ export async function apply(ctx, config) {
     // Hand-written lines are read fresh on every build: they are the person's
     // own words about the day, and re-building must never drop them.
     const entries = entriesOf(store.entries, date)
-    const markdown = options.markdown ?? renderMarkdown(snapshot, { entries, repos: categoryRules() })
+    const markdown = options.markdown ?? renderMarkdown(snapshot, { entries, repos: categoryRules(), categories: currentCategories() })
     const now = Date.now()
     const record = {
       date,
@@ -471,7 +587,7 @@ export async function apply(ctx, config) {
     for (const entry of config.pushTargets ?? []) {
       if (typeof entry?.url !== 'string' || entry.url.trim().length === 0) continue
       try {
-        const record = normaliseTarget(entry)
+        const record = normaliseTarget(entry, undefined, currentCategoryKeys())
         await store.targets.put(record.id, record)
       } catch (error) {
         logger.warn(`daily-report: ignoring configured push target: ${error instanceof Error ? error.message : String(error)}`)
@@ -493,7 +609,7 @@ export async function apply(ctx, config) {
    */
   async function saveTarget(input) {
     const previous = typeof input?.id === 'string' ? store.targets.get(input.id) : undefined
-    const record = normaliseTarget(input, previous)
+    const record = normaliseTarget(input, previous, currentCategoryKeys())
     await store.targets.put(record.id, record)
     return redactTarget(record)
   }
@@ -525,7 +641,7 @@ export async function apply(ctx, config) {
    */
   async function saveRepo(input) {
     const previous = typeof input?.id === 'string' ? store.repos.get(input.id) : undefined
-    const record = normaliseRepo(input, previous)
+    const record = normaliseRepo(input, previous, currentCategoryKeys())
     await store.repos.put(record.id, record)
     // Which life area a directory belongs to decides where every item from it
     // is listed, so a change re-renders the stored snapshots it appears in.
@@ -600,7 +716,7 @@ export async function apply(ctx, config) {
     const date = String(input?.date ?? '')
     const key = typeof input?.id === 'string' ? entryKey(date, input.id) : undefined
     const previous = key === undefined ? undefined : store.entries.get(key)
-    const record = normaliseEntry({ ...input, date }, previous)
+    const record = normaliseEntry({ ...input, date }, previous, currentCategoryKeys())
     await store.entries.put(entryKey(record.date, record.id), record)
     await reweave(record.date)
     return record
@@ -632,7 +748,11 @@ export async function apply(ctx, config) {
   async function reweave(date, { touch = true } = {}) {
     const record = read(date)
     if (record === undefined) return
-    const markdown = renderMarkdown(record.snapshot ?? {}, { entries: entriesOf(store.entries, date), repos: categoryRules() })
+    const markdown = renderMarkdown(record.snapshot ?? {}, {
+      entries: entriesOf(store.entries, date),
+      repos: categoryRules(),
+      categories: currentCategories(),
+    })
     await store.table.put(date, { ...record, markdown, renderVersion: RENDER_VERSION, updatedAt: touch ? Date.now() : record.updatedAt })
   }
 
@@ -649,7 +769,87 @@ export async function apply(ctx, config) {
     }
   }
 
+  // -------------------------------------------------- category management ---
+
+  /** Whether any stored entry, directory, target or the calendar scope still names a key. */
+  function categoryInUse(key) {
+    for (const [, entry] of store.entries.entries()) if (entry?.category === key) return true
+    for (const [, repo] of store.repos.entries()) if (Array.isArray(repo?.categories) && repo.categories.includes(key)) return true
+    for (const [, target] of store.targets.entries()) if (Array.isArray(target?.categories) && target.categories.includes(key)) return true
+    return currentCalendarCategories().includes(key)
+  }
+
+  /** Re-render every stored report with the current category definitions. */
+  async function reweaveAll() {
+    for (const date of [...store.table.entries()].map(([date]) => date).sort()) await reweave(date)
+  }
+
+  /**
+   * Apply one category configuration change and persist it. Adding, renaming
+   * or removing a category re-renders every stored report (a label, a newly
+   * added empty summary line, or a removed section); changing the calendar
+   * scope only persists a preference.
+   * @param {object} body - `{ op: 'add' | 'rename' | 'remove' | 'calendar-scope', ... }`.
+   * @throws {CategoryError} when the change is refused.
+   */
+  async function applyCategoriesOp(body) {
+    const op = body?.op
+    const current = currentCategories()
+    if (op === 'add') {
+      const next = addCategory(current, body.label)
+      await store.preferences.put(PREF_CATEGORIES, { value: next })
+      await reweaveAll()
+      return
+    }
+    if (op === 'rename') {
+      const next = renameCategory(current, body.key, body.label)
+      await store.preferences.put(PREF_CATEGORIES, { value: next })
+      await reweaveAll()
+      return
+    }
+    if (op === 'remove') {
+      const next = removeCategory(current, body.key)
+      if (categoryInUse(body.key)) throw new CategoryError('category-in-use', `category "${body.key}" is still in use`)
+      await store.preferences.put(PREF_CATEGORIES, { value: next })
+      await reweaveAll()
+      return
+    }
+    if (op === 'calendar-scope') {
+      if (!Array.isArray(body.categories)) {
+        throw new CategoryError('invalid-categories', 'categories must be an array of category keys')
+      }
+      const allowed = categoryKeys(current)
+      const chosen = []
+      for (const key of body.categories) {
+        if (typeof key !== 'string' || !allowed.includes(key)) {
+          throw new CategoryError('unknown-category', `unknown category "${String(key)}"`)
+        }
+        if (!chosen.includes(key)) chosen.push(key)
+      }
+      const ordered = allowed.filter((key) => chosen.includes(key))
+      await store.preferences.put(PREF_CALENDAR_CATEGORIES, { value: ordered })
+      return
+    }
+    throw new CategoryError('bad-request', 'op must be "add", "rename", "remove" or "calendar-scope"')
+  }
+
   // --------------------------------------------------------------- calendar ---
+
+  /**
+   * The record the calendar sees: the whole report, or the scope-limited view.
+   *
+   * Both branches rebuild from the live entry table through `scopedView`.
+   * The stored record's `entries` snapshot predates hand-written edits since
+   * the last build (reweave only refreshes the markdown), so returning it
+   * as-is would put stale lines in the event description.
+   */
+  function calendarRecord(record) {
+    const all = currentCategories()
+    const stored = store.preferences.get(PREF_CALENDAR_CATEGORIES)?.value
+    if (!Array.isArray(stored) || stored.length === 0) return scopedView(record, all)
+    const scope = currentCalendarCategories()
+    return scopedView(record, all.filter((category) => scope.includes(category.key)))
+  }
 
   /**
    * Write one report as an `.ics` file, for readers other than Calendar.app.
@@ -663,7 +863,7 @@ export async function apply(ctx, config) {
     const directory = exportDirOf(config, dir)
     const file = join(directory, `${date}.ics`)
     await mkdir(dirname(file), { recursive: true })
-    await writeFile(file, renderIcs(record, { prefix: config.calendarName, calendarName: config.calendarName }), 'utf8')
+    await writeFile(file, renderIcs(calendarRecord(record), { prefix: config.calendarName, calendarName: config.calendarName }), 'utf8')
     return file
   }
 
@@ -680,11 +880,12 @@ export async function apply(ctx, config) {
   async function putInCalendar(date) {
     const record = read(date)
     if (record === undefined) throw new Error(`no report for ${date}`)
-    return writeCalendarEvent(ctx.get('subprocess') ?? undefined, record, {
+    const visible = calendarRecord(record)
+    return writeCalendarEvent(ctx.get('subprocess') ?? undefined, visible, {
       calendarName: config.calendarName,
       prefix: config.calendarName,
-      summary: summaryOf(record, config.calendarName),
-      description: descriptionOf(record),
+      summary: summaryOf(visible, config.calendarName),
+      description: descriptionOf(visible),
       signal: lifetime.signal,
     })
   }
@@ -717,7 +918,17 @@ export async function apply(ctx, config) {
     for (const [, target] of store.targets.entries()) {
       if (target.enabled === false) continue
       if (!PUSH_KINDS.includes(target.kind)) continue
-      const outcome = await pushTo(target, record, lifetime.signal)
+      const rawScope = Array.isArray(target.categories) ? target.categories : []
+      let report = record
+      if (rawScope.length > 0) {
+        const scope = normaliseCalendarCategories(rawScope, currentCategories())
+        const view = scopedView(record, currentCategories().filter((category) => scope.includes(category.key)))
+        // The webhook body carries `stats`; a total for the whole day would
+        // reveal the categories that are out of scope, so a scoped push sends
+        // no totals at all, only the scoped markdown.
+        report = { ...view, stats: undefined }
+      }
+      const outcome = await pushTo(target, report, lifetime.signal)
       results.push({ target: labelOf(target), ok: outcome.ok, at: Date.now(), error: outcome.error ?? '' })
     }
     if (results.length > 0) {
@@ -837,13 +1048,12 @@ export async function apply(ctx, config) {
               },
               categories: {
                 type: 'array',
-                items: { type: 'string', enum: ['work', 'study', 'research'] },
-                description: 'For "add-repo": the life areas the directory belongs to (work, study, research). A directory may be in several at once; an empty list goes back to guessing from the path.',
+                items: { type: 'string' },
+                description: 'For "add-repo" and "add-target": category keys from the current category list (GET /daily-report/api/categories). A directory may be in several at once; an empty list goes back to guessing from the path. A target with an empty list receives the whole report; a non-empty list only receives those categories.',
               },
               category: {
                 type: 'string',
-                enum: ['work', 'study', 'research'],
-                description: 'For "add-entry": which life area the hand-written line belongs to. Defaults to "work".',
+                description: 'For "add-entry": which life area the hand-written line belongs to. Defaults to "work"; any key from the current category list is accepted.',
               },
             },
             output: {
@@ -893,6 +1103,7 @@ export async function apply(ctx, config) {
                         url: { type: 'string' },
                         token: { type: 'string' },
                         enabled: { type: 'boolean' },
+                        categories: { type: 'array', items: { type: 'string' } },
                         createdAt: { type: 'number' },
                         updatedAt: { type: 'number' },
                       },
@@ -1060,7 +1271,7 @@ export async function apply(ctx, config) {
                   }
                 }
                 if (action === 'add-target') {
-                  const saved = await saveTarget({ kind: args.kind, url: args.url })
+                  const saved = await saveTarget({ kind: args.kind, url: args.url, categories: args.categories })
                   return { ok: true, action, targets: [saved], message: `已添加推送目标:${saved.label}(${saved.kind})` }
                 }
                 if (action === 'remove-target') {
@@ -1310,6 +1521,32 @@ export async function apply(ctx, config) {
                 sendJson(res, 200, { ok: true, login: tmeetLogin.snapshot() })
                 return
               }
+              if (method === 'categories' && req.method === 'GET') {
+                sendJson(res, 200, { ok: true, ...categoriesState() })
+                return
+              }
+              if (method === 'categories' && req.method === 'POST') {
+                if (!sameOriginRequest(req)) {
+                  sendJson(res, 403, { ok: false, error: 'forbidden' })
+                  return
+                }
+                const body = await readJsonObject(req)
+                if (body === null) {
+                  sendJson(res, 400, { ok: false, code: 'bad-request', error: 'request body must be a JSON object' })
+                  return
+                }
+                try {
+                  await applyCategoriesOp(body)
+                } catch (error) {
+                  if (error instanceof CategoryError) {
+                    sendJson(res, error.code === 'category-in-use' ? 409 : 400, { ok: false, code: error.code, error: error.message })
+                    return
+                  }
+                  throw error
+                }
+                sendJson(res, 200, { ok: true, ...categoriesState() })
+                return
+              }
               if (method === 'targets' && req.method === 'GET') {
                 sendJson(res, 200, { ok: true, targets: listTargets() })
                 return
@@ -1337,6 +1574,7 @@ export async function apply(ctx, config) {
                   token: body.token,
                   label: body.label,
                   enabled: body.enabled,
+                  categories: body.categories ?? body.category,
                 })
                 sendJson(res, 200, { ok: true, target: saved, targets: listTargets() })
                 return
@@ -1399,7 +1637,21 @@ export async function apply(ctx, config) {
                   sendJson(res, removed ? 200 : 404, removed ? { ok: true, entries: listEntries(String(body.date ?? '')) } : { ok: false, error: 'not found' })
                   return
                 }
-                const saved = await saveEntry({ date: body.date, kind: body.kind, text: body.text, category: body.category })
+                // An edit carries the id of an existing line. The line is
+                // looked up under the requested date, so an id alone cannot
+                // move an entry from another day's report.
+                const editing = typeof body.id === 'string'
+                if (editing && store.entries.get(entryKey(String(body.date ?? ''), body.id)) === undefined) {
+                  sendJson(res, 404, { ok: false, error: 'not found' })
+                  return
+                }
+                const saved = await saveEntry({
+                  id: editing ? body.id : undefined,
+                  date: body.date,
+                  kind: body.kind,
+                  text: body.text,
+                  category: body.category,
+                })
                 sendJson(res, 200, { ok: true, entry: saved, entries: listEntries(saved.date) })
                 return
               }

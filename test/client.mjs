@@ -180,6 +180,13 @@ let timerSeq = 0
 /** The one-time authorization URL the fake host hands the panel while pending. */
 const TMEET_AUTH_URL = 'https://meeting.tencent.com/authorize?code=one-time-ticket'
 
+/** The three built-in categories every fresh panel starts from. */
+const BASE_CATEGORIES = [
+  { key: 'work', label: '工作', builtin: true },
+  { key: 'study', label: '学习', builtin: true },
+  { key: 'research', label: '个人研究', builtin: true },
+]
+
 /** What the fake server answers with; the tests change it per case. */
 const server = {
   reports: [],
@@ -188,6 +195,9 @@ const server = {
   targets: [],
   pushes: [],
   config: {},
+  categories: BASE_CATEGORIES.map((row) => ({ ...row })),
+  calendarCategories: [],
+  categoriesFails: false,
   failWith: '',
   listFails: false,
   getFails: false,
@@ -312,11 +322,18 @@ const sandbox = {
       if (path === 'targets') {
         if (payload?.op === 'remove') {
           server.targets = server.targets.filter((t) => t.id !== payload.id)
-        } else {
-          const clean = String(payload?.url ?? '').replace(/^https?:\/\//, '')
-          server.targets.push({ id: 't-new', kind: payload?.kind, label: clean.split('/')[0], enabled: true, url: `…/${clean.slice(-4)}` })
+          return reply(200, { ok: true, targets: server.targets })
         }
-        return reply(200, { ok: true })
+        if (typeof payload?.id === 'string') {
+          const target = server.targets.find((t) => t.id === payload.id)
+          if (target === undefined) return reply(404, { ok: false, error: 'not found' })
+          if (Array.isArray(payload.categories)) target.categories = payload.categories.slice()
+          return reply(200, { ok: true, target, targets: server.targets })
+        }
+        const clean = String(payload?.url ?? '').replace(/^https?:\/\//, '')
+        const added = { id: 't-new', kind: payload?.kind, label: clean.split('/')[0], enabled: true, url: `…/${clean.slice(-4)}`, categories: Array.isArray(payload?.categories) ? payload.categories.slice() : [] }
+        server.targets.push(added)
+        return reply(200, { ok: true, target: added, targets: server.targets })
       }
       if (path === 'repos') {
         if (payload?.op === 'remove') {
@@ -335,10 +352,58 @@ const sandbox = {
       if (path === 'entries') {
         if (payload?.op === 'remove') {
           server.entries = server.entries.filter((e) => e.id !== payload.id)
-        } else {
-          server.entries.push({ id: 'e-new', date: payload.date, kind: payload.kind, text: payload.text, category: payload.category })
+          return reply(200, { ok: true, entries: server.entries.filter((e) => e.date === payload.date) })
         }
-        return reply(200, { ok: true, entries: server.entries.filter((e) => e.date === payload.date) })
+        if (typeof payload?.id === 'string') {
+          const entry = server.entries.find((e) => e.id === payload.id)
+          if (entry === undefined) return reply(404, { ok: false, error: 'not found' })
+          if (typeof payload.text === 'string') entry.text = payload.text
+          if (typeof payload.kind === 'string') entry.kind = payload.kind
+          if (typeof payload.category === 'string') entry.category = payload.category
+          return reply(200, { ok: true, entry, entries: server.entries.filter((e) => e.date === entry.date) })
+        }
+        const added = { id: 'e-new', date: payload.date, kind: payload.kind, text: payload.text, category: payload.category }
+        server.entries.push(added)
+        return reply(200, { ok: true, entry: added, entries: server.entries.filter((e) => e.date === payload.date) })
+      }
+      if (path === 'categories') {
+        const list = Array.isArray(server.categories) ? server.categories : []
+        const state = () => ({ ok: true, categories: server.categories, calendarCategories: server.calendarCategories })
+        const label = String(payload?.label ?? '').trim()
+        const labelOk = label.length > 0 && label.length <= 20 && !/[\r\n]/.test(label)
+        if (payload?.op === 'add') {
+          if (!labelOk) return reply(400, { ok: false, code: 'invalid-label', error: 'invalid label' })
+          if (list.some((row) => row.label.toLowerCase() === label.toLowerCase())) return reply(400, { ok: false, code: 'duplicate-label', error: 'duplicate label' })
+          server.categories = [...list, { key: `c-${list.length}`, label, builtin: false }]
+          return reply(200, state())
+        }
+        if (payload?.op === 'rename') {
+          if (!labelOk) return reply(400, { ok: false, code: 'invalid-label', error: 'invalid label' })
+          const target = list.find((row) => row.key === payload.key)
+          if (target === undefined) return reply(400, { ok: false, code: 'unknown-category', error: 'unknown category' })
+          if (list.some((row) => row.key !== payload.key && row.label.toLowerCase() === label.toLowerCase())) return reply(400, { ok: false, code: 'duplicate-label', error: 'duplicate label' })
+          server.categories = list.map((row) => (row.key === payload.key ? { ...row, label } : row))
+          return reply(200, state())
+        }
+        if (payload?.op === 'remove') {
+          const target = list.find((row) => row.key === payload.key)
+          if (target === undefined) return reply(400, { ok: false, code: 'unknown-category', error: 'unknown category' })
+          if (target.builtin === true) return reply(400, { ok: false, code: 'builtin-category', error: 'builtin category' })
+          const used = server.entries.some((e) => e.category === payload.key) ||
+            server.targets.some((t) => Array.isArray(t.categories) && t.categories.includes(payload.key)) ||
+            server.repos.some((r) => Array.isArray(r.categories) && r.categories.includes(payload.key)) ||
+            server.calendarCategories.includes(payload.key)
+          if (used) return reply(409, { ok: false, code: 'category-in-use', error: 'category in use' })
+          server.categories = list.filter((row) => row.key !== payload.key)
+          return reply(200, state())
+        }
+        if (payload?.op === 'calendar-scope') {
+          const wanted = Array.isArray(payload.categories) ? payload.categories : []
+          if (wanted.some((key) => !list.some((row) => row.key === key))) return reply(400, { ok: false, code: 'invalid-categories', error: 'invalid categories' })
+          server.calendarCategories = list.map((row) => row.key).filter((key) => wanted.includes(key))
+          return reply(200, state())
+        }
+        return reply(400, { ok: false, code: 'bad-request', error: 'bad request' })
       }
       if (path === 'schedule') {
         server.config = { ...server.config, scheduleEnabled: payload?.enabled !== false, scheduleTime: payload?.time ?? '09:00' }
@@ -380,6 +445,10 @@ const sandbox = {
       }
       if (fail) return reply(500, { ok: false, error: 'entries boom' })
       return reply(200, { ok: true, entries: snapshot })
+    }
+    if (path === 'categories') {
+      if (server.categoriesFails) return reply(500, { ok: false, error: 'categories boom' })
+      return reply(200, { ok: true, categories: server.categories, calendarCategories: server.calendarCategories })
     }
     if (path === 'targets') return reply(200, { ok: true, targets: server.targets })
     if (path === 'repos') return reply(200, { ok: true, repos: server.repos })
@@ -497,9 +566,12 @@ function baseline(overrides = {}) {
     { id: 'e-bbb', date: YESTERDAY, kind: 'note', text: '明天再补测试', category: 'research' },
   ]
   server.targets = [
-    { id: 't-aaa', kind: 'feishu', label: 'open.feishu.cn', enabled: true, url: '…/abc…456' },
-    { id: 't-bbb', kind: 'wecom', label: 'qyapi.weixin.qq.com', enabled: false, url: '…/send' },
+    { id: 't-aaa', kind: 'feishu', label: 'open.feishu.cn', enabled: true, url: '…/abc…456', categories: [] },
+    { id: 't-bbb', kind: 'wecom', label: 'qyapi.weixin.qq.com', enabled: false, url: '…/send', categories: [] },
   ]
+  server.categories = BASE_CATEGORIES.map((row) => ({ ...row }))
+  server.calendarCategories = []
+  server.categoriesFails = false
   server.pushes = [{ target: 'open.feishu.cn', ok: true, at: Date.now() }]
   server.config = { scheduleEnabled: true, scheduleTime: '09:00', calendarEnabled: true, calendarName: 'DSH 日报' }
   server.failWith = ''
@@ -2670,6 +2742,248 @@ console.log('panel: Tencent Meeting sign-in runs inside Settings with an inline 
   check('the over-capacity fallback keeps cancel, the manual opener and the text keys intact', findButton(rows, '取消登录') !== undefined && findButton(rows, OPEN_INLINE) !== undefined && loginRow() !== undefined)
 
   check('no rejected sidebar open escapes as an unhandled rejection', unhandled.length === 0, unhandled.map(String).join(' / '))
+}
+
+// --- 0.5.0: configurable categories -------------------------------------
+console.log('categories: built-ins, rename, add and the tabs/summary follow')
+{
+  baseline()
+  let rows = await renderTab()
+  rows = await openManagePane('分类')
+  check('the settings tab bar gains a 分类 pane', tabOf(rows, '分类') !== undefined)
+  check('the category pane title and hint are shown', hasText(rows, '分类标签') && hasText(rows, '给工作、学习和个人研究换一个名字'))
+  let catRows = rowsByClass(rows, 'dsh-dr-catrow')
+  check('three built-in category rows are listed', catRows.length === 3, `rows=${catRows.length}`)
+  check('built-in rows are tagged 内置 with a 不可删除 lock and no delete link', catRows.every((row) => textOf(row).includes('内置') && textOf(row).includes('不可删除')) && !buttonsOf(rows).some((b) => textOf(b) === '删除'))
+  check('every built-in row offers 改名', catRows.every((row) => buttonsOf(flatten(row)).some((b) => textOf(b) === '改名')))
+  check('the calendar scope block offers one chip per category and explains empty=all', rowsByClass(rows, 'dsh-dr-catblock').length === 1 && rowsByClass(rows, 'dsh-dr-catblock').flatMap((b) => rowsByClass(flatten(b), 'dsh-dr-chip')).length === 3 && hasText(rows, '不选则同步全部类别'))
+
+  // rename work → 主业
+  const work = catRows.find((row) => textOf(row).startsWith('工作'))
+  buttonsOf(flatten(work)).find((b) => textOf(b) === '改名')?.props?.onClick?.()
+  rows = await settle(10)
+  let input = rows.find((n) => n.type === 'input' && String(n.props?.id ?? '').includes('-cat-rename-work'))
+  check('改名 turns the row into an inline form prefilled with the label', input !== undefined && input.props.value === '工作', String(input?.props?.value))
+  input?.props?.onChange?.({ target: { value: '主业' } })
+  await sleep(10)
+  rows = await rerender()
+  formsOf(rows).find((f) => classesOf(f).includes('dsh-dr-catedit'))?.props?.onSubmit?.({ preventDefault() {} })
+  rows = await settle(60)
+  const renamePost = posts.filter((p) => p.path === 'categories').pop()
+  check('saving a rename posts { op: rename, key, label }', JSON.stringify(renamePost?.body) === JSON.stringify({ op: 'rename', key: 'work', label: '主业' }), JSON.stringify(renamePost?.body))
+  check('the renamed label is shown on the row and the 分类 tab still reads 3', server.categories[0].label === '主业' && hasText(rows, '主业') && tabCount(rows, '分类') === '3')
+  rows = await selectTab(rows, '看日报')
+  const sumLabels = rowsByClass(rows, 'dsh-dr-summarylabel').map((n) => textOf(n))
+  check('the detail tabs use the renamed label instead of 工作', tabOf(rows, '主业') !== undefined && tabOf(rows, '工作') === undefined)
+  check('the summary uses the renamed label as well', sumLabels.includes('主业'), sumLabels.join(' / '))
+
+  // add a custom category
+  rows = await openManagePane('分类')
+  findButton(rows, '＋ 添加分类')?.props?.onClick?.()
+  rows = await settle(10)
+  const addInput = inputsOf(rows).find((n) => n.props?.['aria-label'] === '分类名称')
+  check('＋ 添加分类 opens an inline form with its placeholder', addInput !== undefined && addInput.props?.placeholder === '例如：阅读' && findButton(rows, '添加')?.props?.disabled === true)
+  rows = await typeInto(addInput, '阅读')
+  check('typing enables 添加', findButton(rows, '添加')?.props?.disabled === false)
+  formsOf(rows).find((f) => classesOf(f).includes('dsh-dr-addform'))?.props?.onSubmit?.({ preventDefault() {} })
+  rows = await settle(60)
+  const addPost = posts.filter((p) => p.path === 'categories').pop()
+  check('adding posts { op: add, label }', JSON.stringify(addPost?.body) === JSON.stringify({ op: 'add', label: '阅读' }), JSON.stringify(addPost?.body))
+  const custom = server.categories.find((c) => c.builtin === false)
+  check('the custom category is stored after the add', custom?.label === '阅读', JSON.stringify(server.categories))
+  catRows = rowsByClass(rows, 'dsh-dr-catrow')
+  check('a fourth row appears tagged 自定义 with a delete link', catRows.length === 4 && catRows.some((row) => textOf(row).includes('自定义') && buttonsOf(flatten(row)).some((b) => textOf(b) === '删除' && classesOf(b).includes('dsh-dr-danger'))), `rows=${catRows.length}`)
+
+  // the entry sheet picks the custom category and files a new entry under it
+  rows = await openSheet()
+  const picks = pickButtons(rows)
+  check('the entry sheet lists four category picks including 阅读', picks.length === 4 && picks.some((b) => textOf(b) === '阅读'), picks.map(textOf).join(' / '))
+  picks.find((b) => textOf(b) === '阅读')?.props?.onClick?.()
+  rows = await settle(10)
+  rows = await typeInto(rows.find((n) => n.type === 'textarea'), '读了一章《置身事内》')
+  findButton(rows, '记下来')?.props?.onClick?.()
+  rows = await settle(60)
+  const entryPost = posts.filter((p) => p.path === 'entries').pop()
+  check('the new entry is filed under the custom category key', entryPost?.body?.category === custom?.key && entryPost?.body?.text === '读了一章《置身事内》', JSON.stringify(entryPost?.body ?? null))
+  check('the reading view opens the new 阅读 tab with the entry in it', tabOf(rows, '阅读') !== undefined && tabOf(rows, '阅读')?.props?.['aria-selected'] === true && hasText(rows, '读了一章《置身事内》'))
+  check('the saved entry is stored with the custom key', server.entries.some((e) => e.text === '读了一章《置身事内》' && e.category === custom?.key))
+}
+
+console.log('categories: error mapping, custom delete and the calendar scope')
+{
+  baseline({ categories: [...BASE_CATEGORIES.map((row) => ({ ...row })), { key: 'c-9', label: '阅读', builtin: false }] })
+  let rows = await renderTab()
+  rows = await openManagePane('分类')
+  check('the custom row is listed alongside the three built-ins', rowsByClass(rows, 'dsh-dr-catrow').length === 4)
+  const study = rowsByClass(rows, 'dsh-dr-catrow').find((row) => textOf(row).includes('学习'))
+  buttonsOf(flatten(study)).find((b) => textOf(b) === '改名')?.props?.onClick?.()
+  rows = await settle(10)
+  const input = rows.find((n) => n.type === 'input' && String(n.props?.id ?? '').includes('-cat-rename-study'))
+  input?.props?.onChange?.({ target: { value: '阅读' } })
+  await sleep(10)
+  rows = await rerender()
+  formsOf(rows).find((f) => classesOf(f).includes('dsh-dr-catedit'))?.props?.onSubmit?.({ preventDefault() {} })
+  rows = await settle(40)
+  let alertNode = rows.find((n) => n.props?.role === 'alert' && classesOf(n).includes('dsh-dr-inlineerror'))
+  check('a duplicate label maps the server code to the fixed copy', alertNode !== undefined && textOf(alertNode).includes('已经有同名分类了。'), textOf(alertNode))
+  check('the rejected rename leaves the stored label untouched', server.categories.find((c) => c.key === 'study').label === '学习')
+
+  rows = await openManagePane('分类')
+  let customRow = rowsByClass(rows, 'dsh-dr-catrow').find((row) => textOf(row).includes('阅读'))
+  buttonsOf(flatten(customRow)).find((b) => textOf(b) === '删除')?.props?.onClick?.()
+  rows = await settle(10)
+  check('the custom row asks for confirmation before deleting', dangerButton(rows) !== undefined)
+  dangerButton(rows)?.props?.onClick?.()
+  rows = await settle(50)
+  const delPost = posts.filter((p) => p.path === 'categories').pop()
+  check('confirming the delete posts { op: remove, key }', JSON.stringify(delPost?.body) === JSON.stringify({ op: 'remove', key: 'c-9' }), JSON.stringify(delPost?.body))
+  check('the deleted row disappears from the pane', !rowsByClass(rows, 'dsh-dr-catrow').some((row) => textOf(row).includes('阅读')) && !server.categories.some((c) => c.key === 'c-9'))
+
+  // a custom category still used by an entry cannot be deleted
+  server.categories = [...server.categories, { key: 'c-9', label: '阅读', builtin: false }]
+  server.entries = [...server.entries, { id: 'e-ccc', date: YESTERDAY, kind: 'note', text: '读了一章', category: 'c-9' }]
+  await renderTab()
+  rows = await openManagePane('分类')
+  customRow = rowsByClass(rows, 'dsh-dr-catrow').find((row) => textOf(row).includes('阅读'))
+  buttonsOf(flatten(customRow)).find((b) => textOf(b) === '删除')?.props?.onClick?.()
+  rows = await settle(10)
+  dangerButton(rows)?.props?.onClick?.()
+  rows = await settle(40)
+  alertNode = rows.find((n) => n.props?.role === 'alert' && classesOf(n).includes('dsh-dr-inlineerror'))
+  check('deleting a category still in use shows the fixed error and keeps it', hasText(rows, '先移走再删除') && server.categories.some((c) => c.key === 'c-9'), textsOf(rows).filter((x) => x.includes('分类')).join(' / '))
+
+  // calendar scope chips
+  rows = await renderTab()
+  rows = await openManagePane('分类')
+  let chips = rowsByClass(rows, 'dsh-dr-chip')
+  check('the calendar scope offers every category as an unpressed chip', chips.length === 4 && chips.every((c) => c.props?.['aria-pressed'] === false), chips.map((c) => `${textOf(c)}:${c.props?.['aria-pressed']}`).join(','))
+  chips.find((c) => textOf(c) === '工作')?.props?.onClick?.()
+  rows = await settle(40)
+  const scopePost = posts.filter((p) => p.path === 'categories').pop()
+  check('toggling a calendar chip posts the full selected key list', JSON.stringify(scopePost?.body) === JSON.stringify({ op: 'calendar-scope', categories: ['work'] }), JSON.stringify(scopePost?.body))
+  chips = rowsByClass(rows, 'dsh-dr-chip')
+  check('the chip reads pressed and the saved scope is reflected', chips.find((c) => textOf(c) === '工作')?.props?.['aria-pressed'] === true && server.calendarCategories.join(',') === 'work' && hasText(rows, '已保存'))
+  server.failWith = 'calendar boom'
+  rowsByClass(rows, 'dsh-dr-chip').find((c) => textOf(c) === '学习')?.props?.onClick?.()
+  rows = await settle(40)
+  server.failWith = ''
+  alertNode = rows.find((n) => n.props?.role === 'alert' && classesOf(n).includes('dsh-dr-inlineerror'))
+  check('a failed scope save shows the error and keeps the previous selection', alertNode !== undefined && textOf(alertNode).includes('calendar boom') && server.calendarCategories.join(',') === 'work', textOf(alertNode) ?? '')
+  check('the failed chip stays unpressed', rowsByClass(rows, 'dsh-dr-chip').find((c) => textOf(c) === '学习')?.props?.['aria-pressed'] === false)
+}
+
+// --- 0.5.0: manual entries become editable -----------------------------
+console.log('manual entries: inline edit, validation, cancel and reload clearing')
+{
+  baseline()
+  await renderTab()
+  let rows = await openManagePane('手动录入')
+  check('each manual entry row offers an 编辑 action', buttonsOf(rows).filter((b) => textOf(b) === '编辑').length === 2)
+  buttonsOf(rows).find((b) => textOf(b) === '编辑')?.props?.onClick?.()
+  rows = await settle(10)
+  let form = formsOf(rows).find((f) => classesOf(f).includes('dsh-dr-editform'))
+  let ta = rows.find((n) => n.type === 'textarea')
+  let kindSelect = rows.find((n) => n.type === 'select' && n.props?.['aria-label'] === '这一笔是')
+  let catSelect = rows.find((n) => n.type === 'select' && n.props?.['aria-label'] === '归到')
+  check('编辑 replaces the row with a prefilled inline form', form !== undefined && ta !== undefined && ta.props.value === '把面板重写了一遍' && String(ta.props.id ?? '').endsWith('-edit-text'))
+  check('the form carries the entry kind and category as selects', kindSelect?.props?.value === 'done' && catSelect?.props?.value === 'work' && optionTexts(kindSelect).join('/') === '完成/进行中/备注', optionTexts(kindSelect).join('/'))
+  check('the category select is built from the current categories', catSelect !== undefined && optionTexts(catSelect).join('/') === '工作/学习/个人研究', optionTexts(catSelect).join('/'))
+  check('编辑 also offers a 取消 and a 保存 button', findButton(rows, '取消') !== undefined && findButton(rows, '保存') !== undefined)
+
+  rows = await typeInto(ta, '把面板重写了一遍（改过）')
+  kindSelect = rows.find((n) => n.type === 'select' && n.props?.['aria-label'] === '这一笔是')
+  kindSelect?.props?.onChange?.({ target: { value: 'doing' } })
+  await sleep(10)
+  rows = await rerender()
+  catSelect = rows.find((n) => n.type === 'select' && n.props?.['aria-label'] === '归到')
+  catSelect?.props?.onChange?.({ target: { value: 'research' } })
+  await sleep(10)
+  rows = await rerender()
+  form = formsOf(rows).find((f) => classesOf(f).includes('dsh-dr-editform'))
+  form?.props?.onSubmit?.({ preventDefault() {} })
+  rows = await settle(60)
+  const editPost = posts.filter((p) => p.path === 'entries').pop()
+  check('saving posts the same id and date with the new text, kind and category', editPost?.body?.id === 'e-aaa' && editPost?.body?.date === YESTERDAY && editPost?.body?.kind === 'doing' && editPost?.body?.text === '把面板重写了一遍（改过）' && editPost?.body?.category === 'research', JSON.stringify(editPost?.body ?? null))
+  check('the form closes and the row shows the edited copy', formsOf(rows).every((f) => !classesOf(f).includes('dsh-dr-editform')) && hasText(rows, '把面板重写了一遍（改过）'))
+  check('the toast confirms the update', textOf(toastOf(rows)).includes('已保存修改。'), textOf(toastOf(rows)))
+  rows = await selectTab(rows, '看日报')
+  check('the edited entry now reads under the 个人研究 tab', tabOf(rows, '个人研究')?.props?.['aria-selected'] === true && hasText(rows, '把面板重写了一遍（改过）'))
+  fireToastTimer()
+  rows = await openManagePane('手动录入')
+
+  // validation: blank and over-long text never post
+  const postsBefore = posts.filter((p) => p.path === 'entries').length
+  buttonsOf(rows).find((b) => textOf(b) === '编辑')?.props?.onClick?.()
+  rows = await settle(10)
+  ta = rows.find((n) => n.type === 'textarea')
+  rows = await typeInto(ta, '   ')
+  check('保存 is disabled when the edited text is blank', findButton(rows, '保存')?.props?.disabled === true)
+  formsOf(rows).find((f) => classesOf(f).includes('dsh-dr-editform'))?.props?.onSubmit?.({ preventDefault() {} })
+  rows = await settle(20)
+  check('submitting a blank edit shows the fixed empty-text error without a POST', hasText(rows, '内容不能为空。') && posts.filter((p) => p.path === 'entries').length === postsBefore)
+  ta = rows.find((n) => n.type === 'textarea')
+  rows = await typeInto(ta, '字'.repeat(501))
+  formsOf(rows).find((f) => classesOf(f).includes('dsh-dr-editform'))?.props?.onSubmit?.({ preventDefault() {} })
+  rows = await settle(20)
+  check('a text longer than 500 characters shows the fixed length error without a POST', hasText(rows, '一条录入最多 500 字，请拆成多条。') && posts.filter((p) => p.path === 'entries').length === postsBefore)
+
+  // cancel keeps the stored copy
+  findButton(rows, '取消')?.props?.onClick?.()
+  await sleep(10)
+  rows = await rerender()
+  check('取消 closes the form and keeps the previously saved text', formsOf(rows).every((f) => !classesOf(f).includes('dsh-dr-editform')) && hasText(rows, '把面板重写了一遍（改过）') && posts.filter((p) => p.path === 'entries').length === postsBefore)
+
+  // moving to another day clears the open edit
+  buttonsOf(rows).find((b) => textOf(b) === '编辑')?.props?.onClick?.()
+  rows = await settle(10)
+  check('the edit form can be opened again', formsOf(rows).some((f) => classesOf(f).includes('dsh-dr-editform')))
+  iconButton(rows, '前一天')?.props?.onClick?.()
+  rows = await settle(40)
+  check('switching to another day closes the edit form', formsOf(rows).every((f) => !classesOf(f).includes('dsh-dr-editform')))
+}
+
+// --- 0.5.0: push targets can pick the categories they receive -----------
+console.log('push targets: receiving-category chips and per-row scope')
+{
+  baseline()
+  await renderTab()
+  let rows = await openManagePane('推送地址')
+  let targetRow = rowsByClass(rows, 'dsh-dr-item').find((r) => textOf(r).includes('open.feishu.cn'))
+  check('a target without a scope says 全部类别', targetRow !== undefined && rowsByClass(flatten(targetRow), 'dsh-dr-range').some((d) => textOf(d) === '全部类别'))
+  let chips = buttonsOf(flatten(targetRow)).filter((b) => classesOf(b).includes('dsh-dr-chip'))
+  check('each target row offers one chip per category, none pressed yet', chips.length === 3 && chips.every((c) => c.props?.['aria-pressed'] === false), chips.map((c) => `${textOf(c)}:${c.props?.['aria-pressed']}`).join(','))
+  chips.find((c) => textOf(c) === '工作')?.props?.onClick?.()
+  rows = await settle(60)
+  const post = posts.filter((p) => p.path === 'targets').pop()
+  check('toggling a target chip posts just the id and the selected keys', post?.body?.id === 't-aaa' && JSON.stringify(post?.body?.categories) === JSON.stringify(['work']) && post?.body?.url === undefined && post?.body?.kind === undefined, JSON.stringify(post?.body ?? null))
+  const stored = server.targets.find((t) => t.id === 't-aaa')
+  check('the server target keeps its label/url and gains the scope', stored?.label === 'open.feishu.cn' && stored?.categories?.join(',') === 'work' && stored?.url === '…/abc…456')
+  targetRow = rowsByClass(rows, 'dsh-dr-item').find((r) => textOf(r).includes('open.feishu.cn'))
+  check('the row now names 工作 instead of 全部类别', rowsByClass(flatten(targetRow), 'dsh-dr-range').some((d) => textOf(d) === '工作'))
+  check('the toggle reports 已保存', hasText(rows, '已保存'))
+
+  // the add form carries the same chips and posts the picked keys
+  findButton(rows, '＋ 添加地址')?.props?.onClick?.()
+  rows = await settle(10)
+  rows = await typeInto(rows.find((n) => n.type === 'input' && n.props?.placeholder === 'https://…'), 'https://example.org/hook')
+  let form = addForm(rows)
+  let formChips = buttonsOf(flatten(form)).filter((b) => classesOf(b).includes('dsh-dr-chip'))
+  check('the add form offers receiving-category chips, none selected by default', formChips.length === 3 && formChips.every((b) => b.props?.['aria-pressed'] === false), formChips.map((c) => textOf(c)).join('/'))
+  formChips.find((b) => textOf(b) === '学习')?.props?.onClick?.()
+  rows = await settle(10)
+  addForm(rows)?.props?.onSubmit?.({ preventDefault() {} })
+  rows = await settle(60)
+  const added = posts.filter((p) => p.path === 'targets').pop()
+  check('the new target is posted with the chosen categories', added?.body?.url === 'https://example.org/hook' && JSON.stringify(added?.body?.categories) === JSON.stringify(['study']) && added?.body?.id === undefined, JSON.stringify(added?.body ?? null))
+  const newRow = rowsByClass(rows, 'dsh-dr-item').find((r) => textOf(r).includes('example.org'))
+  check('the new row names 学习 as its scope', newRow !== undefined && rowsByClass(flatten(newRow), 'dsh-dr-range').some((d) => textOf(d) === '学习'))
+
+  // a failed toggle keeps the previous selection and surfaces the error
+  server.failWith = 'targets boom'
+  buttonsOf(flatten(newRow)).find((b) => classesOf(b).includes('dsh-dr-chip') && textOf(b) === '工作')?.props?.onClick?.()
+  rows = await settle(40)
+  server.failWith = ''
+  check('a failed target toggle keeps the old scope and shows the error', server.targets.find((t) => t.id === 't-new')?.categories?.join(',') === 'study' && hasText(rows, 'targets boom'), textsOf(rows).filter((x) => x.includes('boom')).join(' / '))
 }
 
 console.log('')

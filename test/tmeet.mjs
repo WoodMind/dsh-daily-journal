@@ -360,11 +360,11 @@ async function main() {
   const host = await openHost(backing, sub)
 
   // ------------------------------------------------------------- bootstrap ---
-  check('the plugin opens the daily_report v5 domain and asks for its tmeet table', {
+  check('the plugin opens the daily_report v6 domain and asks for its tmeet table', {
     name: host.state.domain?.name,
     version: host.state.domain?.version,
     hasTmeet: typeof host.state.domain?.tables?.tmeet === 'object',
-  }, { name: 'daily_report', version: 5, hasTmeet: true })
+  }, { name: 'daily_report', version: 6, hasTmeet: true })
   check('apply registers the daily_report tool and the api prefix route', {
     tool: dailyTool(host)?.name,
     route: apiRoute(host)?.path,
@@ -405,10 +405,10 @@ async function main() {
   const built = await api(host, 'POST', 'build', { date: DAY_OK })
   const okEnd = Date.now()
 
-  check('POST build succeeds with a meeting response and stores a v8 report', {
+  check('POST build succeeds with a meeting response and stores a v9 report', {
     status: built.status, ok: built.json?.ok, date: built.json?.report?.date,
     reportStatus: built.json?.report?.status, renderVersion: built.json?.report?.renderVersion,
-  }, { status: 200, ok: true, date: DAY_OK, reportStatus: 'ready', renderVersion: 8 })
+  }, { status: 200, ok: true, date: DAY_OK, reportStatus: 'ready', renderVersion: 9 })
   check('snapshot.meetings holds the normalized, start-sorted meeting list', built.json?.report?.snapshot?.meetings, expectedMeetings)
 
   const okStatus = built.json?.report?.snapshot?.meetingStatus
