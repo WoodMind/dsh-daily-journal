@@ -1447,7 +1447,7 @@ console.log('panel: export is a split button whose menu remembers the format')
   check('the format menu is anchored inside the export split control, not the whole action row', exportWrap !== undefined && flatten(exportWrap.children).some((n) => n.props?.role === 'menu' && n.props?.['aria-label'] === '格式'))
   check('the caret reports the menu is expanded', caret()?.props?.['aria-expanded'] === true)
   const items = rows.filter((n) => n.props?.role === 'menuitemradio')
-  check('the menu offers Markdown and Word', items.length === 2 && labelOf(items[0]) === 'Markdown' && labelOf(items[1]) === 'Word', items.map(labelOf).join(' / '))
+  check('the menu offers Markdown, Word, CSV and Excel', items.length === 4 && items.map(labelOf).join(' / ') === 'Markdown / Word / CSV / Excel', items.map(labelOf).join(' / '))
   check('Markdown is checked by default', items[0]?.props?.['aria-checked'] === true && items[1]?.props?.['aria-checked'] === false)
   items[1]?.props?.onClick()
   await sleep(60)
@@ -1461,12 +1461,79 @@ console.log('panel: export is a split button whose menu remembers the format')
   rows = await rerender()
   const again = rows.filter((n) => n.props?.role === 'menuitemradio')
   check('the menu remembers Word is now checked', again[1]?.props?.['aria-checked'] === true && again[0]?.props?.['aria-checked'] === false)
+  // CSV and Excel post their formats too.
+  again[2]?.props?.onClick()
+  await sleep(60)
+  rows = await rerender()
+  const csvPost = posts.filter((p) => p.path === 'export').pop()
+  check('choosing CSV posts that format for the selected day', csvPost?.body?.format === 'csv' && csvPost?.body?.date === YESTERDAY && csvPost?.body?.sessionId === 'session-123', JSON.stringify(csvPost?.body ?? null))
+  caret()?.props?.onClick()
+  await sleep(10)
+  rows = await rerender()
+  const afterCsv = rows.filter((n) => n.props?.role === 'menuitemradio')
+  check('the menu remembers CSV is now checked', afterCsv[2]?.props?.['aria-checked'] === true && afterCsv[1]?.props?.['aria-checked'] === false)
+  afterCsv[3]?.props?.onClick()
+  await sleep(60)
+  rows = await rerender()
+  const xlsxPost = posts.filter((p) => p.path === 'export').pop()
+  check('choosing Excel posts that format for the selected day', xlsxPost?.body?.format === 'xlsx' && xlsxPost?.body?.date === YESTERDAY && xlsxPost?.body?.sessionId === 'session-123', JSON.stringify(xlsxPost?.body ?? null))
   // Escape closes an open menu.
+  caret()?.props?.onClick()
+  await sleep(10)
+  rows = await rerender()
   check('a scrim is drawn behind an open menu', rows.some((n) => classesOf(n).includes('dsh-dr-scrim')))
   rows.find((n) => classesOf(n).includes('dsh-dr-root'))?.props?.onKeyDown({ key: 'Escape' })
   await sleep(10)
   rows = await rerender()
   check('Escape closes the menu', rows.find((n) => n.props?.role === 'menu') === undefined)
+}
+
+console.log('panel: the table formats carry a today/all/custom range picker')
+{
+  baseline()
+  let rows = await renderTab()
+  // Open the menu with CSV selected so the range picker is visible.
+  const caret = () => buttonsOf(rows).find((n) => n.props?.['aria-label'] === '格式')
+  caret()?.props?.onClick()
+  await sleep(10)
+  rows = await rerender()
+  const csvItem = rows.filter((n) => n.props?.role === 'menuitemradio').find((n) => labelOf(n) === 'CSV')
+  csvItem?.props?.onClick()
+  await sleep(60)
+  rows = await rerender()
+  caret()?.props?.onClick()
+  await sleep(10)
+  rows = await rerender()
+  // With CSV chosen, the menu shows the range row: 当天 / 全部 / 自定义范围.
+  const rangeLabels = rows.filter((n) => n.props?.role === 'menuitemradio').map(labelOf)
+  check('the CSV menu offers a today/all/custom range picker', rangeLabels.includes('当天') && rangeLabels.includes('全部') && rangeLabels.includes('自定义范围'), rangeLabels.join(' / '))
+  // Choosing 全部 sets the range but keeps the menu open (it is a radio, not a
+  // close-on-pick). The next CSV click then posts range:'all'.
+  const allItem = rows.filter((n) => n.props?.role === 'menuitemradio').find((n) => labelOf(n) === '全部')
+  allItem?.props?.onClick()
+  await sleep(10)
+  rows = await rerender()
+  const allChecked = rows.filter((n) => n.props?.role === 'menuitemradio').find((n) => labelOf(n) === '全部')
+  check('choosing 全部 marks it checked', allChecked?.props?.['aria-checked'] === true)
+  // The menu is still open; click CSV to export with the 全部 range.
+  const csvAgain = rows.filter((n) => n.props?.role === 'menuitemradio').find((n) => labelOf(n) === 'CSV')
+  csvAgain?.props?.onClick()
+  await sleep(60)
+  rows = await rerender()
+  const allPost = posts.filter((p) => p.path === 'export').pop()
+  check('CSV export with 全部 posts range:all', allPost?.body?.format === 'csv' && allPost?.body?.range === 'all', JSON.stringify(allPost?.body ?? null))
+  // Markdown never carries a range, even after 全部 was chosen.
+  baseline()
+  rows = await renderTab()
+  caret()?.props?.onClick()
+  await sleep(10)
+  rows = await rerender()
+  const mdItem = rows.filter((n) => n.props?.role === 'menuitemradio').find((n) => labelOf(n) === 'Markdown')
+  mdItem?.props?.onClick()
+  await sleep(60)
+  rows = await rerender()
+  const mdPost = posts.filter((p) => p.path === 'export').pop()
+  check('Markdown export never carries a range', mdPost?.body?.format === 'md' && mdPost?.body?.range === undefined, JSON.stringify(mdPost?.body ?? null))
 }
 
 console.log('panel: calendar sync reports success and failure')
@@ -1653,7 +1720,7 @@ console.log('panel: the no-enabled-target note is its own block below the action
   rows = await rerender()
   const menu = rows.find((n) => n.props?.role === 'menu' && n.props?.['aria-label'] === '格式')
   const menuItems = rows.filter((n) => n.props?.role === 'menuitemradio')
-  check('the export format menu still opens with Markdown and Word without an enabled target', menu !== undefined && menuItems.length === 2 && menuItems.map(labelOf).join(' / ') === 'Markdown / Word', menuItems.map(labelOf).join(' / '))
+  check('the export format menu still opens with Markdown, Word, CSV and Excel without an enabled target', menu !== undefined && menuItems.length === 4 && menuItems.map(labelOf).join(' / ') === 'Markdown / Word / CSV / Excel', menuItems.map(labelOf).join(' / '))
   check('the note stays outside the action row while the export menu is open', rowsByClass(rows, 'dsh-dr-actionnote').length === 1 && !flatten(actionsRow(rows)).includes(rowsByClass(rows, 'dsh-dr-actionnote')[0]))
 
   baseline()
@@ -3428,8 +3495,8 @@ console.log('panel: editing single items in place (0.5.3)')
   check('saving a single item posts report-edit with the whole report and only that line rewritten', itemPost?.body?.date === YESTERDAY && itemPost?.body?.markdown === EXPECTED_ONE && Object.keys(itemPost?.body ?? {}).sort().join(',') === 'date,markdown', JSON.stringify(itemPost?.body ?? null).slice(0, 220))
   check('the summary block of the saved markdown is byte-for-byte untouched', String(itemPost?.body?.markdown ?? '').includes('- **工作**：4 个会话 · 5 轮 · 12 个文件 重点：重排了工具栏分组 ｜ 把 `index.js` 的 ics 导出接上'))
   check('the saved item renders at once from the returned report and the editor closes', inputNow(rows) === undefined && rowsByClass(rows, 'dsh-dr-inlineeditor').length === 0 && hasText(rows, '重排了工具栏分组，顺序理顺'))
-  check('the toast says 已保存修改。', textOf(toastOf(rows)) === '已保存修改。', textOf(toastOf(rows)))
   check('saving one item does not re-fetch the report', routes.filter((r) => r === 'get' || r.startsWith('get?')).length === getsBeforeItemSave, routes.slice(-5).join(','))
+  check('the toast says the report became manual and auto-updates paused', textOf(toastOf(rows)) === '已转为手工编辑，自动更新暂停。', textOf(toastOf(rows)))
   check('after a manual item edit the footer offers 恢复自动生成', rows.some((n) => n.props?.['data-report-edit'] === 'reset-open' && textOf(n) === '恢复自动生成'))
   focused.length = 0
   focusables.set(bulletPencilId, { focus: () => focused.push('item-return') })
@@ -3728,6 +3795,173 @@ console.log('panel: editing single items in place (0.5.3)')
   rows.find((n) => n.props?.['data-report-edit'] === 'reset-cancel')?.props?.onClick?.()
   await sleep(10)
   rows = await rerender()
+}
+
+// ---- 0.6.0: the four new sections, the folded detail, and the degradation ----
+console.log('panel: the 0.6.0 four-section report (client)')
+{
+  // A report exactly as lib/render.js (RENDER_VERSION=10) writes it: 今日要点
+  // → 关键进展 → 风险点 → 明细, the last one folded in <details>.
+  const md060 = [
+    '# 日报 · ' + YESTERDAY,
+    '',
+    '> 4 个会话 · 5 轮',
+    '',
+    '## 今日要点',
+    '',
+    '- 完成提交：把日报面板的明细折叠修好了',
+    '- 完成待办：补上回滚说明',
+    '- 腾讯会议对齐了 0.6.0 的界面方案',
+    '',
+    '## 关键进展',
+    '',
+    '### 完成',
+    '',
+    '- 完成待办：补上回滚说明',
+    '- 提交 `a1b2c3d` 修复明细折叠',
+    '',
+    '### 在做',
+    '',
+    '- 整理 0.6.0 的界面方案',
+    '',
+    '### 待办',
+    '',
+    '- 给风险点补一条回归测试',
+    '',
+    '## 风险点',
+    '',
+    '- 会话里有 2 次报错，今天的会议可能有遗漏',
+    '',
+    '## 明细',
+    '',
+    '<details>',
+    '<summary>完整记录（2 个会话 · 1 次提交 · 1 场会议）</summary>',
+    '',
+    '### 分类概览',
+    '',
+    '- **工作**：2 个会话 · 3 轮 重点：明细折叠 ｜ 回滚说明',
+    '- **学习**：空',
+    '',
+    '## 工作',
+    '',
+    '### 腾讯会议',
+    '',
+    '- 10:00–11:00 · 0.6.0 界面方案对齐（60 分钟）',
+    '  - 会议摘要：确认了四新节的布局',
+    '',
+    '### 完成',
+    '',
+    '- 把日报面板的明细折叠修好了',
+    '',
+    '### 在做',
+    '',
+    '- 整理 0.6.0 的界面方案',
+    '',
+    '## 个人研究',
+    '',
+    '### 备注',
+    '',
+    '- 记了一条',
+    '',
+    '</details>',
+    '',
+  ].join('\n')
+
+  baseline({ markdown: md060 })
+  let rows = await renderTab()
+
+  // A. the four new sections are recognised, none of them leaks into 其他
+  const bandText = (node) => (node === undefined ? '' : textOf(node))
+  const hlBand = rowsByClass(rows, 'dsh-dr-hlband')[0]
+  const progBand = rowsByClass(rows, 'dsh-dr-progband')[0]
+  const riskBand = rowsByClass(rows, 'dsh-dr-riskband')[0]
+  check('今日要点 renders as its own band with the highlight text', hlBand !== undefined && bandText(hlBand).includes('完成提交：把日报面板的明细折叠修好了') && bandText(hlBand).includes('腾讯会议对齐了 0.6.0 的界面方案'), bandText(hlBand).slice(0, 120))
+  check('关键进展 renders as its own band with done/doing/todo buckets', progBand !== undefined && bandText(progBand).includes('完成待办：补上回滚说明') && bandText(progBand).includes('修复明细折叠') && bandText(progBand).includes('整理 0.6.0 的界面方案') && bandText(progBand).includes('给风险点补一条回归测试'), bandText(progBand).slice(0, 160))
+  check('风险点 renders as its own band with the risk text', riskBand !== undefined && bandText(riskBand).includes('会话里有 2 次报错，今天的会议可能有遗漏'), bandText(riskBand).slice(0, 120))
+  const otherTab = tabOf(rows, '其他')
+  const otherTexts = otherTab === undefined ? [] : textsOf(flatten(otherTab))
+  check('no new section title leaks into the 其他 tab', otherTab === undefined || !otherTexts.some((text) => /今日要点|关键进展|风险点|明细/.test(text)), otherTexts.join(' / ').slice(0, 160))
+
+  // B. a day with a report never claims it is empty
+  check('a report with highlights never says 今天没有记录。', !hasText(rows, '今天没有记录。'))
+  check('the summary band of the new report is gone (replaced by 今日要点)', rowsByClass(rows, 'dsh-dr-summarysection').length === 0)
+
+  // C. <details> is parsed into a fold, its tags never reach the screen
+  const allTexts = textsOf(rows)
+  check('no <details>/<summary>/</details> tag text leaks into the UI', !allTexts.some((text) => text.includes('<details>') || text.includes('<summary>') || text.includes('</details>')), allTexts.filter((text) => text.includes('<')).join(' / ').slice(0, 160))
+  const foldHead = rowsByClass(rows, 'dsh-dr-detailhead')[0]
+  const foldBtn = foldHead === undefined ? undefined : flatten(foldHead).find((n) => n.type === 'button' && classesOf(n).includes('dsh-dr-detailfold'))
+  check('the 明细 card carries an always-present fold head with a fold button', foldHead !== undefined && foldBtn !== undefined)
+  check('the fold head shows the count summary from <summary>', foldHead !== undefined && bandText(foldHead).includes('完整记录（2 个会话 · 1 次提交 · 1 场会议）'), bandText(foldHead).slice(0, 120))
+  check('the fold head keeps ＋ 记一条 visible while folded', foldHead !== undefined && bandText(foldHead).includes('＋ 记一条'))
+  // The view tabpanel (看日报/设置) always exists; the detail panel must not.
+  const detailPanels = rows.filter((n) => n.props?.role === 'tabpanel' && String(n.props?.id ?? '').includes('-dp-'))
+  check('a new report folds by default (no detail tabpanel in the DOM)', rowsByClass(rows, 'dsh-dr-tabsbar').length === 0 && detailPanels.length === 0, `panels=${detailPanels.length}`)
+  check('the fold button is collapsed and points at no panel', foldBtn !== undefined && foldBtn.props?.['aria-expanded'] === false && foldBtn.props?.['aria-controls'] === undefined)
+  check('the fold button reads 展开明细 while collapsed', foldBtn !== undefined && textOf(foldBtn) === '展开明细')
+
+  // expanding reveals the tabs and the panel, and aria-controls now points at it
+  foldBtn?.props?.onClick?.()
+  await sleep(10)
+  rows = await rerender()
+  const foldBtnOpen = rowsByClass(rows, 'dsh-dr-detailhead')[0] === undefined ? undefined : flatten(rowsByClass(rows, 'dsh-dr-detailhead')[0]).find((n) => n.type === 'button' && classesOf(n).includes('dsh-dr-detailfold'))
+  check('after expanding, the fold button reads 收起明细 and is expanded', foldBtnOpen !== undefined && textOf(foldBtnOpen) === '收起明细' && foldBtnOpen.props?.['aria-expanded'] === true)
+  const panel = rows.find((n) => n.props?.role === 'tabpanel' && String(n.props?.id ?? '').includes('-dp-'))
+  check('expanding reveals the detail tabpanel', panel !== undefined)
+  check('the fold button now controls the revealed panel', foldBtnOpen !== undefined && panel !== undefined && foldBtnOpen.props?.['aria-controls'] === panel.props?.id, `ctl=${foldBtnOpen?.props?.['aria-controls']} panel=${panel?.props?.id}`)
+  check('the expanded panel shows the meeting group and its meeting chip', hasText(rows, '0.6.0 界面方案对齐') && rowsByClass(rows, 'dsh-dr-srctag').some((n) => textOf(n) === '会议'))
+  const workTab = tabOf(rows, '工作')
+  check('the detail tabs come from the folded 明细 body', workTab !== undefined && tabOf(rows, '个人研究') !== undefined)
+
+  // D. source chips: commit / todo / meeting inferred, handwriting gets none
+  baseline({ markdown: md060 })
+  rows = await renderTab()
+  const progBand2 = rowsByClass(rows, 'dsh-dr-progband')[0]
+  const chipTexts = progBand2 === undefined ? [] : rowsByClass(flatten(progBand2), 'dsh-dr-srctag').map((n) => textOf(n))
+  check('a 完成待办 line carries a 待办 chip', chipTexts.includes('待办'), chipTexts.join(','))
+  check('a 提交 line carries a 提交 chip', chipTexts.includes('提交'), chipTexts.join(','))
+  const hlBand2 = rowsByClass(rows, 'dsh-dr-hlband')[0]
+  const hlChips = hlBand2 === undefined ? [] : rowsByClass(flatten(hlBand2), 'dsh-dr-srctag').map((n) => textOf(n))
+  check('highlight bullets carry only the chips their prefixes imply', hlChips.join(',') === '提交,待办', hlChips.join(','))
+  check('a highlight line without a known prefix gets no chip', rowsByClass(flatten(hlBand2 ?? []), 'dsh-dr-hlli').some((li) => textOf(li).includes('腾讯会议对齐了') && rowsByClass(flatten(li), 'dsh-dr-srctag').length === 0))
+  check('a handwritten line carries no chip', rowsByClass(rows, 'dsh-dr-srctag').every((n) => ['提交', '待办', '会议'].includes(textOf(n))))
+
+  // E. the placeholder sentence renders without a dot and without a pencil
+  const mdPh = md060.split('\n').map((line) => (line.startsWith('- 完成提交：') || line.startsWith('- 完成待办：') || line.startsWith('- 腾讯会议对齐了') ? null : line)).filter((line) => line !== null)
+  // replace the three highlight bullets with the placeholder in one go
+  const phIdx = mdPh.findIndex((line) => line === '## 今日要点')
+  mdPh.splice(phIdx + 2, 0, '- 今日暂无可提炼的结果句。')
+  baseline({ markdown: mdPh.join('\n') })
+  rows = await renderTab()
+  const phBand = rowsByClass(rows, 'dsh-dr-hlband')[0]
+  const phItem = rowsByClass(flatten(phBand ?? []), 'dsh-dr-placeholder')[0]
+  check('the 暂无可提炼 placeholder renders as .dsh-dr-placeholder', phItem !== undefined && textOf(phItem).includes('今日暂无可提炼的结果句。'), textOf(phItem ?? { props: {} }))
+  check('the placeholder has no dot and no pencil', phItem !== undefined && flatten(phItem).every((n) => !classesOf(n).includes('dsh-dr-hldot') && n.props?.['data-report-edit-item'] !== 'edit'))
+  check('a placeholder day never says 今天没有记录。', !hasText(rows, '今天没有记录。'))
+
+  // F. a manual report folds open by default and keeps its badge/reset visible
+  baseline({ markdown: md060, manualMarkdown: md060 })
+  rows = await renderTab()
+  const manualPanels = rows.filter((n) => n.props?.role === 'tabpanel' && String(n.props?.id ?? '').includes('-dp-'))
+  check('a manual 0.6.0 report starts unfolded (detail tabs present)', rowsByClass(rows, 'dsh-dr-tabsbar').length > 0 && manualPanels.length > 0, `tabsbar=${rowsByClass(rows, 'dsh-dr-tabsbar').length} panels=${manualPanels.length}`)
+  const foldHeadManual = rowsByClass(rows, 'dsh-dr-detailhead')[0]
+  check('the manual badge and 恢复自动生成 stay in the always-present fold head', foldHeadManual !== undefined && bandText(foldHeadManual).includes('已手工编辑') && bandText(foldHeadManual).includes('恢复自动生成'), bandText(foldHeadManual).slice(0, 120))
+  const foldBtnManual = flatten(foldHeadManual).find((n) => n.type === 'button' && classesOf(n).includes('dsh-dr-detailfold'))
+  check('the manual report fold button reads 收起明细 and is expanded', foldBtnManual !== undefined && textOf(foldBtnManual) === '收起明细' && foldBtnManual.props?.['aria-expanded'] === true)
+}
+
+console.log('panel: an old (0.5.x) report still renders through the old path')
+{
+  // The pre-0.6.0 shape: no new sections at all. It must keep the old summary
+  // band and the old unfolded detail card, and never claim to be empty.
+  baseline()
+  const rows = await renderTab()
+  check('an old report keeps its 总结 summary band', rowsByClass(rows, 'dsh-dr-summarysection').length > 0 && hasText(rows, '重排了工具栏分组'))
+  check('an old report shows no new-section bands', rowsByClass(rows, 'dsh-dr-hlband').length === 0 && rowsByClass(rows, 'dsh-dr-progband').length === 0 && rowsByClass(rows, 'dsh-dr-riskband').length === 0)
+  check('an old report shows no fold head and stays unfolded', rowsByClass(rows, 'dsh-dr-detailhead').length === 0 && rowsByClass(rows, 'dsh-dr-tabsbar').length > 0 && rows.some((n) => n.props?.role === 'tabpanel'))
+  check('an old report never says 今天没有记录。', !hasText(rows, '今天没有记录。'))
+  const workTab = tabOf(rows, '工作')
+  check('an old report keeps its per-category tabs', workTab !== undefined && tabOf(rows, '学习') !== undefined)
 }
 
 console.log('')

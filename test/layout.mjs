@@ -12,7 +12,8 @@
  *   CHROME_PATH=/path/to/chrome node test/layout.mjs
  */
 import { execFileSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -20,6 +21,11 @@ const here = dirname(fileURLToPath(import.meta.url))
 const PREVIEW = pathToFileURL(join(here, 'preview', 'index.html')).href
 const WIDTHS = [372, 374, 380, 421, 560, 600, 860]
 const THEMES = ['light', 'dark']
+// An isolated throwaway profile keeps headless Chrome from touching the user's
+// real Chrome profile (which triggers the macOS "Chrome Safe Storage" keychain
+// prompt). Same pattern as test/tmeet-qr.mjs; removed on exit.
+const SCRATCH = mkdtempSync(join(tmpdir(), 'dr-layout-'))
+process.on('exit', () => rmSync(SCRATCH, { recursive: true, force: true }))
 const CHROME_CANDIDATES = [
   process.env.CHROME_PATH,
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
@@ -30,7 +36,12 @@ const CHROME_CANDIDATES = [
   '/usr/bin/chromium',
   '/usr/bin/chromium-browser',
 ].filter(Boolean)
-const CHROME = CHROME_CANDIDATES.find((candidate) => existsSync(candidate))
+// An existing CHROME_PATH is honored as-is (even a sentinel like /nonexistent,
+// which then skips the regression). Only fall back to system browsers when no
+// CHROME_PATH was set at all.
+const CHROME = process.env.CHROME_PATH !== undefined
+  ? (existsSync(process.env.CHROME_PATH) ? process.env.CHROME_PATH : undefined)
+  : CHROME_CANDIDATES.find((candidate) => existsSync(candidate))
 
 // `targets=off` keeps both preview targets but disables them, forcing the
 // no-enabled-target state. `targets=empty` has no targets at all. The report
@@ -71,6 +82,7 @@ function runChrome(chromePath, scenario, theme) {
   const args = [
     '--headless=new', '--disable-gpu', '--hide-scrollbars', '--no-first-run', '--no-default-browser-check',
     '--disable-extensions', '--disable-background-networking', '--disable-sync', '--metrics-recording-only',
+    `--user-data-dir=${join(SCRATCH, 'profile')}`,
     '--window-size=1000,1300', '--virtual-time-budget=12000', '--dump-dom', url.href,
   ]
   let dom

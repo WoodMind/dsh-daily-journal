@@ -68,7 +68,25 @@ writeFileSync(
 
 process.on('exit', () => rmSync(SCRATCH, { recursive: true, force: true }))
 
+// 0.6.0 storage isolation: point the plugin's `openStore` auto backend at a
+// private sqlite database inside this test's scratch dir (never the real
+// ~/.dsh/storages/daily_report.db) and restore the env on exit.
+const STORE_DIR = join(SCRATCH, 'store')
+const savedDbEnv = process.env.DSH_DAILY_REPORT_DB
+const savedJsonEnv = process.env.DSH_DAILY_REPORT_JSON
+process.env.DSH_DAILY_REPORT_DB = join(STORE_DIR, 'daily_report.db')
+process.env.DSH_DAILY_REPORT_JSON = join(STORE_DIR, 'daily_report.json')
+process.on('exit', () => {
+  if (savedDbEnv === undefined) delete process.env.DSH_DAILY_REPORT_DB
+  else process.env.DSH_DAILY_REPORT_DB = savedDbEnv
+  if (savedJsonEnv === undefined) delete process.env.DSH_DAILY_REPORT_JSON
+  else process.env.DSH_DAILY_REPORT_JSON = savedJsonEnv
+})
+
 const plugin = await import(pathToFileURL(join(PLUGIN_DIR, 'index.js')).href)
+const { openSqliteStore: openInspectStore } = await import(pathToFileURL(join(PLUGIN_DIR, 'lib/sqlite-store.js')).href)
+const { dailyReportDomain: inspectDomain } = await import(pathToFileURL(join(PLUGIN_DIR, 'lib/domain.js')).href)
+let hostSeq = 0
 
 let checks = 0
 let failures = 0
@@ -131,6 +149,23 @@ function makeTable(map) {
 
 function storageDump(backing) {
   return JSON.stringify([...backing.entries()].map(([name, map]) => [name, [...map.entries()]]))
+}
+
+// Serialize every persisted row of a host's private sqlite store. Since 0.6.0
+// the plugin persists through `openStore` (sqlite), not the fake in-memory
+// storageDomain, so the "secret never reaches storage" assertions must inspect
+// the real store the plugin writes.
+function hostStoreDump(host) {
+  const store = host.store
+  // A disposed host closes its store handle; the login-state privacy check then
+  // degrades to logs-only (the store never persisted anything by design).
+  if (store === undefined || host.storeClosed) return ''
+  const out = {}
+  for (const name of Object.keys(inspectDomain.tables)) {
+    const handle = name === 'reports' ? store.table : store[name]
+    out[name] = Object.fromEntries(handle.entries())
+  }
+  return JSON.stringify(out)
 }
 
 /**
@@ -328,16 +363,34 @@ async function openHost(backing, sub, { env = {}, connection } = {}) {
       async open(spec) { state.domain = spec; return domain },
     },
   })
+  // Point the plugin's openStore at a private sqlite database for this host
+  // (the fake storageDomain above is never consulted since 0.6.0), then open
+  // a second handle so scanSecrets can read the real persisted rows.
+  const hostDb = join(STORE_DIR, `host-${hostSeq++}.db`)
   try {
-    await plugin.apply(ctx, plugin.Config({ scheduleEnabled: false, pushEnabled: false, calendarEnabled: false }))
+    const prevDb = process.env.DSH_DAILY_REPORT_DB
+    const prevJson = process.env.DSH_DAILY_REPORT_JSON
+    process.env.DSH_DAILY_REPORT_DB = hostDb
+    process.env.DSH_DAILY_REPORT_JSON = join(STORE_DIR, `host-${hostSeq}.json`)
+    try {
+      await plugin.apply(ctx, plugin.Config({ scheduleEnabled: false, pushEnabled: false, calendarEnabled: false }))
+    } finally {
+      if (prevDb === undefined) delete process.env.DSH_DAILY_REPORT_DB
+      else process.env.DSH_DAILY_REPORT_DB = prevDb
+      if (prevJson === undefined) delete process.env.DSH_DAILY_REPORT_JSON
+      else process.env.DSH_DAILY_REPORT_JSON = prevJson
+    }
   } finally {
     for (const key of ENV_KEYS) {
       if (saved.get(key) === undefined) delete process.env[key]
       else process.env[key] = saved.get(key)
     }
   }
+  const store = openInspectStore({ path: hostDb, specs: inspectDomain.tables })
   const host = {
     state,
+    store,
+    storeClosed: false,
     disposed: false,
     async dispose() {
       if (host.disposed) return
@@ -345,6 +398,8 @@ async function openHost(backing, sub, { env = {}, connection } = {}) {
       for (const cleanup of state.disposers.splice(0).reverse()) {
         try { await cleanup() } catch { /* already torn down */ }
       }
+      try { store.close() } catch { /* already closed */ }
+      host.storeClosed = true
     },
   }
   return host
@@ -402,9 +457,9 @@ async function getLogin(host) {
   return res.json?.login
 }
 
-function scanSecrets(host, backing, secrets) {
+function scanSecrets(host, secrets) {
   const logs = host.state.logs.join('\n')
-  const stored = storageDump(backing)
+  const stored = hostStoreDump(host)
   for (const [name, secret] of Object.entries(secrets)) {
     check(`no ${name} in logs`, !logs.includes(secret), true)
     check(`no ${name} in storage`, !stored.includes(secret), true)
@@ -466,7 +521,7 @@ async function main() {
       res = await loginPost(host, { action: 'start' })
       check('double start while pending is 200 with identical pending snapshot', [res.status, res.json], [200, { ok: true, login: { state: 'pending', url: authUrl, code: null, error: null } }])
       check('double start neither respawns nor opens a browser', [sub.calls.logins.length, sub.calls.openers.length, sub.calls.all.length], [1, 0, 1])
-      scanSecrets(host, backing, { 'authorize URL': authUrl })
+      scanSecrets(host, { 'authorize URL': authUrl })
 
       handle.exit(0)
       await waitFor(async () => (await getLogin(host))?.state === 'done', 'done after exit 0')
@@ -474,7 +529,7 @@ async function main() {
       check('exit 0 becomes done, URL cleared immediately', res.json, { ok: true, login: { state: 'done', url: null, code: null, error: null } })
       check('natural exit is not treated as a cancel (no terminate)', handle.terminateCalls, 0)
       check('GET after done does not spawn', [sub.calls.logins.length, sub.calls.openers.length], [1, 0])
-      scanSecrets(host, backing, { 'authorize URL': authUrl })
+      scanSecrets(host, { 'authorize URL': authUrl })
       check('done state does not echo the URL', res.body.includes(authUrl), false)
 
       res = await loginPost(host, { action: 'cancel' })
@@ -569,7 +624,7 @@ async function main() {
       res = await loginGet(host)
       check('missing valid URL times out as failed/no-url (not timeout)', res.json, { ok: true, login: { state: 'failed', url: null, code: 'no-url', error: null } })
       check('no-url terminates and aborts the login CLI', [h.terminateCalls >= 1, h.request.signal.aborted], [true, true])
-      scanSecrets(host, backing, { 'invalid URL token': 'BADTOKEN', 'insecure URL': 'http://insecure.example' })
+      scanSecrets(host, { 'invalid URL token': 'BADTOKEN', 'insecure URL': 'http://insecure.example' })
 
       res = await loginPost(host, { action: 'start' })
       check('failed/no-url → start opens a new attempt', [res.status, res.json], [200, { ok: true, login: { state: 'pending', url: null, code: null, error: null } }])
@@ -585,7 +640,7 @@ async function main() {
       res = await loginGet(host)
       check('non-zero exit is failed/auth-failed, URL cleared, error null', res.json, { ok: true, login: { state: 'failed', url: null, code: 'auth-failed', error: null } })
       check('non-zero exit does not terminate an already exited CLI', h2.terminateCalls, 0)
-      scanSecrets(host, backing, { 'failing authorize URL': secretUrl, 'raw stderr': 'SECRET_STDERR_XYZ', 'raw stderr path': '/private/alice/token.json' })
+      scanSecrets(host, { 'failing authorize URL': secretUrl, 'raw stderr': 'SECRET_STDERR_XYZ', 'raw stderr path': '/private/alice/token.json' })
       check('failure response never leaks the stderr or URL', [res.body.includes('SECRET'), res.body.includes('alice'), res.body.includes(secretUrl)], [false, false, false])
       const pub = await api(host, 'GET', 'tmeet')
       check('tmeet settings payload carries no URL/stderr', [pub.body.includes('SECRET'), pub.body.includes(secretUrl)], [false, false])
@@ -625,7 +680,7 @@ async function main() {
       check('the login CLI was still hung and was terminated', [h.exited, h.signal, h.terminateCalls >= 1, h.request.signal.aborted], [true, 'SIGTERM', true, true])
       check('auth status probe used auth status, not login', sub.calls.probes.length >= 1 && sub.calls.probes[0].argv, [STUB_EXE, 'auth', 'status'])
       check('auth status probe carries its own abort signal', sub.calls.probes[0].signal instanceof AbortSignal && sub.calls.probes[0].signal.aborted === true, true)
-      scanSecrets(host, backing, { 'authorize URL': authUrl, 'URL token': 'PROBE_URL_SECRET' })
+      scanSecrets(host, { 'authorize URL': authUrl, 'URL token': 'PROBE_URL_SECRET' })
 
       const probesBefore = sub.calls.probes.length
       res = await loginPost(host, { action: 'start' })
@@ -699,7 +754,7 @@ async function main() {
       check('only exit 0 + stdout /login successful./ ends the attempt', res.json, { ok: true, login: { state: 'done', url: null, code: null, error: null } })
       check('no extra probe was spawned after the positive answer', sub.calls.probes.length, 5)
       check('the hung CLI is terminated when the positive probe wins', [h.exited, h.terminateCalls >= 1, h.signal], [true, true, 'SIGTERM'])
-      scanSecrets(host, backing, { 'evidence URL': authUrl, 'evidence URL token': 'STATUS_EVIDENCE_SECRET' })
+      scanSecrets(host, { 'evidence URL': authUrl, 'evidence URL token': 'STATUS_EVIDENCE_SECRET' })
     } finally {
       await host.dispose()
     }
@@ -751,7 +806,7 @@ async function main() {
       check('cancel pending → 200 cancelled with URL cleared', [res.status, res.json], [200, { ok: true, login: { state: 'cancelled', url: null, code: null, error: null } }])
       checkNoStore('POST cancel', res)
       check('cancel aborts and terminates the CLI once', [h.request.signal.aborted, h.terminateCalls, h.signal], [true, 1, 'SIGTERM'])
-      scanSecrets(host, backing, { 'cancelled URL': u1, 'cancelled token': 'CANCEL_SECRET' })
+      scanSecrets(host, { 'cancelled URL': u1, 'cancelled token': 'CANCEL_SECRET' })
       res = await loginPost(host, { action: 'cancel' })
       check('cancel again is idempotent and does not terminate twice', [res.status, res.json?.login?.state, h.terminateCalls], [200, 'cancelled', 1])
       await sleep(25)
@@ -840,7 +895,7 @@ async function main() {
       check('disabled start keeps cancelled state and spawns nothing', [res.status, res.json, sub.calls.logins.length], [400, { ok: false, code: 'disabled' }, 1])
       res = await loginPost(host, { action: 'cancel' })
       check('cancel is still 200 idempotent while tmeet is off', [res.status, res.json?.login?.state], [200, 'cancelled'])
-      scanSecrets(host, backing, { 'switch-off URL': u, 'switch-off token': 'SWITCH_SECRET' })
+      scanSecrets(host, { 'switch-off URL': u, 'switch-off token': 'SWITCH_SECRET' })
 
       await api(host, 'POST', 'tmeet', { body: { enabled: true } })
       res = await loginPost(host, { action: 'start' })
@@ -868,7 +923,7 @@ async function main() {
       res = await loginGet(host)
       check('total timeout is state timeout, code timeout, url null, error null', res.json, { ok: true, login: { state: 'timeout', url: null, code: 'timeout', error: null } })
       check('timeout aborts and terminates the login CLI', [h.request.signal.aborted, h.terminateCalls >= 1, h.signal], [true, true, 'SIGTERM'])
-      scanSecrets(host, backing, { 'timed-out URL': u, 'timed-out token': 'TIMEOUT_SECRET' })
+      scanSecrets(host, { 'timed-out URL': u, 'timed-out token': 'TIMEOUT_SECRET' })
 
       res = await loginPost(host, { action: 'start' })
       check('timeout → start opens a new attempt', [res.status, res.json?.login], [200, { state: 'pending', url: null, code: null, error: null }])
@@ -938,7 +993,7 @@ async function main() {
       const probesAtDispose = sub.calls.probes.length
       await sleep(180)
       check('no probes/opener/login occur after dispose', [sub.calls.probes.length, sub.calls.logins.length, sub.calls.openers.length], [probesAtDispose, 1, 0])
-      scanSecrets(host, backing, { 'dispose URL': u, 'dispose token': 'DISPOSE_SECRET' })
+      scanSecrets(host, { 'dispose URL': u, 'dispose token': 'DISPOSE_SECRET' })
     } finally {
       await host.dispose()
     }
@@ -1051,7 +1106,7 @@ async function main() {
       res = await loginPost(host, { action: 'cancel' })
       check('valid cancel ends the pending attempt', [res.status, res.json], [200, { ok: true, login: { state: 'cancelled', url: null, code: null, error: null } }])
       check('valid cancel terminates once', h.terminateCalls >= 1, true)
-      scanSecrets(host, backing, { 'validation URL': u, 'validation token': 'VALIDATION_SECRET' })
+      scanSecrets(host, { 'validation URL': u, 'validation token': 'VALIDATION_SECRET' })
     } finally {
       await host.dispose()
     }
@@ -1182,7 +1237,7 @@ async function main() {
       res = await disabledLogout
       check('logout: logout still works while the meeting switch is off', [res.status, res.json], [200, { ok: true, login: idle }])
       check('logout: no system opener was ever spawned by the backend', sub.calls.openers.length, 0)
-      scanSecrets(host, backing, { 'pending logout token': 'SECRET_PENDING_LOGOUT', 'fail logout secret': 'FAIL_LOGOUT_SECRET', 'logout out': 'SECRET_LOGOUT_OUT' })
+      scanSecrets(host, { 'pending logout token': 'SECRET_PENDING_LOGOUT', 'fail logout secret': 'FAIL_LOGOUT_SECRET', 'logout out': 'SECRET_LOGOUT_OUT' })
     } finally {
       await host.dispose()
     }

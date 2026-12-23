@@ -28,6 +28,22 @@ writeFileSync(join(stub, 'package.json'), JSON.stringify({ name: '@deepseek-ai/d
 writeFileSync(join(stub, 'index.js'), 'export function defineTool(options) { return options }\n')
 process.on('exit', () => rmSync(SCRATCH, { recursive: true, force: true }))
 
+// 0.6.0 storage isolation: point the plugin's `openStore` auto backend at a
+// private sqlite database inside this test's scratch dir (never the real
+// ~/.dsh/storages/daily_report.db) and restore the env on exit.
+const STORE_DIR = join(SCRATCH, 'store')
+const STORE_DB = join(STORE_DIR, 'daily_report.db')
+const savedDbEnv = process.env.DSH_DAILY_REPORT_DB
+const savedJsonEnv = process.env.DSH_DAILY_REPORT_JSON
+process.env.DSH_DAILY_REPORT_DB = STORE_DB
+process.env.DSH_DAILY_REPORT_JSON = join(STORE_DIR, 'daily_report.json')
+process.on('exit', () => {
+  if (savedDbEnv === undefined) delete process.env.DSH_DAILY_REPORT_DB
+  else process.env.DSH_DAILY_REPORT_DB = savedDbEnv
+  if (savedJsonEnv === undefined) delete process.env.DSH_DAILY_REPORT_JSON
+  else process.env.DSH_DAILY_REPORT_JSON = savedJsonEnv
+})
+
 let checks = 0
 let failures = 0
 function check(name, condition, detail = '') {
@@ -45,6 +61,13 @@ const { catchUpDate, deliverDailyReport, hasReachedScheduleTime, nextOccurrence 
   pathToFileURL(join(PLUGIN_DIR, 'lib/scheduler.js')).href
 )
 const { localDateKey } = await import(pathToFileURL(join(PLUGIN_DIR, 'lib/dates.js')).href)
+// A second handle onto the SAME scratch database the plugin opened, so the
+// `host.reports()` assertions below read the real store the plugin writes
+// (the fake in-memory storageDomain is never consulted once the env points at
+// this sqlite file). WAL keeps the two connections in sync.
+const { openSqliteStore: openInspectStore } = await import(pathToFileURL(join(PLUGIN_DIR, 'lib/sqlite-store.js')).href)
+const { dailyReportDomain: inspectDomain } = await import(pathToFileURL(join(PLUGIN_DIR, 'lib/domain.js')).href)
+let hostSeq = 0
 
 /** Epoch ms for a local wall-clock moment. */
 const at = (year, month, day, hours, minutes, seconds = 0) => new Date(year, month - 1, day, hours, minutes, seconds, 0).getTime()
@@ -133,11 +156,19 @@ async function openHost(now, { enabled, time = '09:00', pushEnabled = false, see
   const queryService = query ?? sessionQuery
   mock.timers.reset()
   mock.timers.enable({ apis: ['setTimeout', 'Date'], now })
-  const tables = new Map()
-  const table = (name) => {
-    if (!tables.has(name)) tables.set(name, makeTable())
-    return tables.get(name)
-  }
+  // The plugin's `openStore` auto backend reads DSH_DAILY_REPORT_DB at apply()
+  // time, so point it at this scenario's own private sqlite database inside
+  // SCRATCH (never the real ~/.dsh/storages/daily_report.db) for the duration
+  // of this host, then restore the previous value. The fake storageDomain is
+  // therefore never consulted, and the assertions below inspect the real
+  // persisted rows through a second handle on the same file.
+  const hostDb = join(STORE_DIR, `host-${hostSeq++}.db`)
+  const prevDb = process.env.DSH_DAILY_REPORT_DB
+  const prevJson = process.env.DSH_DAILY_REPORT_JSON
+  process.env.DSH_DAILY_REPORT_DB = hostDb
+  process.env.DSH_DAILY_REPORT_JSON = join(STORE_DIR, `host-${hostSeq}.json`)
+  const hostStore = openInspectStore({ path: hostDb, specs: inspectDomain.tables })
+  const table = (name) => hostStore[name === 'reports' ? 'table' : name]
   const disposers = []
   const logger = { info() {}, warn() {} }
   const tools = { register() { return () => {} } }
@@ -181,6 +212,11 @@ async function openHost(now, { enabled, time = '09:00', pushEnabled = false, see
         try { dispose() } catch { /* already gone */ }
       }
       mock.timers.reset()
+      if (prevDb === undefined) delete process.env.DSH_DAILY_REPORT_DB
+      else process.env.DSH_DAILY_REPORT_DB = prevDb
+      if (prevJson === undefined) delete process.env.DSH_DAILY_REPORT_JSON
+      else process.env.DSH_DAILY_REPORT_JSON = prevJson
+      try { hostStore.close() } catch { /* already closed */ }
     },
   }
 }
@@ -216,7 +252,7 @@ async function flush(rounds = 40) {
   }
 }
 {
-  const sentinel = { date: '2026-12-17', markdown: 'ORIGINAL-REPORT', updatedAt: 123, stats: { sessions: 7 }, renderVersion: 9 }
+  const sentinel = { date: '2026-12-17', markdown: 'ORIGINAL-REPORT', updatedAt: 123, stats: { sessions: 7 }, renderVersion: 10 }
   const host = await openHost(at(2026, 12, 17, 10, 0, 0), {
     enabled: true,
     time: '09:00',

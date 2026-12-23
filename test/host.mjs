@@ -42,6 +42,27 @@ writeFileSync(
 // One teardown for every exit path, including a thrown assertion.
 process.on('exit', () => rmSync(SCRATCH, { recursive: true, force: true }))
 
+// 0.6.0 storage isolation: the plugin's `openStore` auto backend reads
+// `DSH_DAILY_REPORT_DB` (defaultSqlitePath in lib/domain.js) and, since the
+// json→sqlite migration, would otherwise open the real
+// `~/.dsh/storages/daily_report.db` and read/write real user data. Point both
+// storage env vars at this test's own scratch directory BEFORE importing the
+// plugin, and restore them on exit. The plugin then only ever sees a private
+// sqlite database inside SCRATCH.
+const STORE_DIR = join(SCRATCH, 'store')
+const STORE_DB = join(STORE_DIR, 'daily_report.db')
+const STORE_JSON = join(STORE_DIR, 'daily_report.json')
+const savedDbEnv = process.env.DSH_DAILY_REPORT_DB
+const savedJsonEnv = process.env.DSH_DAILY_REPORT_JSON
+process.env.DSH_DAILY_REPORT_DB = STORE_DB
+process.env.DSH_DAILY_REPORT_JSON = STORE_JSON
+process.on('exit', () => {
+  if (savedDbEnv === undefined) delete process.env.DSH_DAILY_REPORT_DB
+  else process.env.DSH_DAILY_REPORT_DB = savedDbEnv
+  if (savedJsonEnv === undefined) delete process.env.DSH_DAILY_REPORT_JSON
+  else process.env.DSH_DAILY_REPORT_JSON = savedJsonEnv
+})
+
 /** Walk a value against the output schema the tool declares. */
 function checkValue(schema, value, path = 'value') {
   const errors = []
@@ -74,6 +95,15 @@ function checkValue(schema, value, path = 'value') {
 
 const { default: z } = await import(join(PROFILE, '@deepseek-ai/schemastery/lib/index.mjs'))
 const plugin = await import(join(PLUGIN_DIR, 'index.js'))
+
+// A second handle onto the SAME scratch database the plugin opened. `openStore`
+// auto now picks this private sqlite file (the fake in-memory storageDomain is
+// never consulted), so the persistence assertions below must read the real
+// store the plugin writes. WAL keeps this connection in sync with the plugin's.
+const { openSqliteStore: openInspectStore } = await import(join(PLUGIN_DIR, 'lib/sqlite-store.js'))
+const { dailyReportDomain: inspectDomain } = await import(join(PLUGIN_DIR, 'lib/domain.js'))
+const inspectStore = openInspectStore({ path: STORE_DB, specs: inspectDomain.tables })
+process.on('exit', () => { try { inspectStore.close() } catch { /* already closed */ } })
 
 console.log('name:', plugin.name)
 console.log('inject:', JSON.stringify(plugin.inject))
@@ -206,6 +236,10 @@ const docxOut = await runTool({ action: 'export', date: '2026-11-30', dir: OUT, 
 console.log('export docx ->', docxOut.ok, docxOut.file)
 const mdOut = await runTool({ action: 'export', date: '2026-11-30', dir: OUT, format: 'md' })
 console.log('export md ->', mdOut.ok, mdOut.file)
+const csvOut = await runTool({ action: 'export', date: '2026-11-30', dir: OUT, format: 'csv' })
+console.log('export csv ->', csvOut.ok, csvOut.file)
+const xlsxOut = await runTool({ action: 'export', date: '2026-11-30', dir: OUT, format: 'xlsx' })
+console.log('export xlsx ->', xlsxOut.ok, xlsxOut.file)
 
 // ---------------------------------------------------------- push targets ---
 console.log('--- targets ---')
@@ -323,7 +357,7 @@ if (scheduleGet?.config?.scheduleEnabled !== false || scheduleGet?.config?.sched
   console.log('FAIL: GET config should reflect the saved schedule')
   process.exitCode = 1
 }
-const storedSchedule = namedTables.get('schedule')?.get('schedule')
+const storedSchedule = inspectStore.schedule.get('schedule')
 if (storedSchedule?.enabled !== false || storedSchedule?.time !== '07:30' || typeof storedSchedule?.updatedAt !== 'number') {
   console.log('FAIL: the schedule should be persisted in the schedule table')
   process.exitCode = 1
@@ -428,7 +462,7 @@ if (tmeetDefault.status !== 200 || tmeetDefaultJson?.tmeet?.enabled !== true) {
 const tmeetDisabledReply = await post('tmeet', { enabled: false })
 const tmeetDisabledJson = JSON.parse(tmeetDisabledReply.body)
 console.log('POST tmeet false ->', tmeetDisabledReply.status, tmeetDisabledReply.body)
-if (tmeetDisabledReply.status !== 200 || tmeetDisabledJson?.tmeet?.enabled !== false || namedTables.get('tmeet')?.get('tmeet')?.enabled !== false) {
+if (tmeetDisabledReply.status !== 200 || tmeetDisabledJson?.tmeet?.enabled !== false || inspectStore.tmeet.get('tmeet')?.enabled !== false) {
   console.log('FAIL: POST tmeet false should persist disabled in the tmeet table')
   process.exitCode = 1
 }
@@ -440,7 +474,7 @@ if (tmeetOffBuild.ok !== true || tmeetCalls().length !== 0) {
 }
 const tmeetBadReply = await post('tmeet', { enabled: 'yes' })
 console.log('POST tmeet bad enabled ->', tmeetBadReply.status)
-if (tmeetBadReply.status !== 400 || namedTables.get('tmeet')?.get('tmeet')?.enabled !== false) {
+if (tmeetBadReply.status !== 400 || inspectStore.tmeet.get('tmeet')?.enabled !== false) {
   console.log('FAIL: invalid enabled must be 400 and leave the stored setting off')
   process.exitCode = 1
 }
@@ -514,7 +548,7 @@ hostCheck(
     sameList(catAddedJson.calendarCategories, []),
   catAdded.body,
 )
-const storedCategories = namedTables.get('preferences')?.get('categories')?.value
+const storedCategories = inspectStore.preferences.get('categories')?.value
 hostCheck('category definitions persist in preferences', Array.isArray(storedCategories) && storedCategories.length === 4 && storedCategories[3].key === life.key, JSON.stringify(storedCategories))
 const dupAdd = await post('categories', { op: 'add', label: '学习' })
 hostCheck('duplicate label is refused', dupAdd.status === 400 && JSON.parse(dupAdd.body).code === 'duplicate-label', dupAdd.body)
@@ -535,7 +569,7 @@ hostCheck(
 const reportAfterRename = JSON.parse((await get(`get?date=${day}`)).body)?.report
 hostCheck(
   'rename reweaves the stored report',
-  reportAfterRename?.renderVersion === 9 &&
+  reportAfterRename?.renderVersion === 10 &&
     reportAfterRename?.markdown?.includes('## 主业') &&
     reportAfterRename?.markdown?.includes('**主业**') === true &&
     reportAfterRename?.markdown?.includes('## 工作') === false,
@@ -827,7 +861,16 @@ hostCheck(
     saved.status === beforeSave.status,
 )
 hostCheck('manual save advances updatedAt', typeof saved.updatedAt === 'number' && saved.updatedAt > beforeSave.updatedAt, `${beforeSave.updatedAt} -> ${saved.updatedAt}`)
-hostCheck('GET get returns the manual body', JSON.stringify(await reportNow()) === JSON.stringify(saved))
+// The store round-trips a report through its schema, which rebuilds the object
+// in schema field order; compare field-by-field so key order cannot matter.
+const sameRecord = (a, b) => {
+  if (a === b) return true
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false
+  const ka = Object.keys(a)
+  const kb = Object.keys(b)
+  return ka.length === kb.length && ka.every((k) => Object.hasOwn(b, k) && sameRecord(a[k], b[k]))
+}
+hostCheck('GET get returns the manual body', sameRecord(await reportNow(), saved))
 const parsedManual = reportRecord.parse(saved)
 hostCheck('the domain schema preserves manualMarkdown through parse', parsedManual.markdown === manualText && parsedManual.manualMarkdown === manualText)
 const parsedLegacy = reportRecord.parse(beforeSave)
@@ -917,7 +960,7 @@ hostCheck(
   `rename status ${renameWhileManual.status}`,
 )
 const renameBackWhileManual = await post('categories', { op: 'rename', key: 'research', label: '个人研究' })
-hostCheck('renaming the category back also leaves the manual body alone', renameBackWhileManual.status === 200 && JSON.stringify(await reportNow()) === JSON.stringify(saved))
+hostCheck('renaming the category back also leaves the manual body alone', renameBackWhileManual.status === 200 && sameRecord(await reportNow(), saved))
 
 const { dayWindow } = await import(join(PLUGIN_DIR, 'lib/dates.js'))
 const win = dayWindow(day)
@@ -955,6 +998,102 @@ hostCheck(
   'markdown export writes the manual body',
   mdFileReply.status === 200 && mdWritten.includes('手工-总结句子-丁') && mdWritten.includes('手工-主业句子-甲') && mdWritten.includes('手工-未分类句子-戊') && !mdWritten.includes('改过的完成'),
   String(mdWritten).slice(0, 80),
+)
+
+// CSV and Excel exports carry the report's own three sections (要点/进展/风险),
+// not stats counters. A day whose body uses the three-section shape exercises
+// the parser; CSV is BOM+CRLF with the 分段/内容 table then the 历史日报 table,
+// and xlsx is a zip of the SpreadsheetML parts with a 日报 sheet.
+const tableDay = '2026-11-28'
+const tableText = [
+  '# 日报 · 2026-11-28',
+  '',
+  '## 今日要点',
+  '',
+  '- 要点一，含逗号',
+  '- 要点二"含引号"',
+  '',
+  '## 关键进展',
+  '',
+  '### 完成',
+  '',
+  '- 完成事项甲',
+  '- 完成事项乙',
+  '',
+  '### 在做',
+  '',
+  '- 在做事项丙',
+  '',
+  '### 待办',
+  '',
+  '- 待办事项丁',
+  '',
+  '## 风险点',
+  '',
+  '- 阻塞：等待接口',
+  '',
+].join('\n')
+await runTool({ action: 'build', date: tableDay })
+await post('report-edit', { date: tableDay, markdown: tableText })
+
+const csvExport = await runTool({ action: 'export', date: tableDay, dir: OUT, format: 'csv' })
+const csvText = readIcsFile(csvExport.file, 'utf8')
+hostCheck(
+  'CSV export starts with a BOM and the 分段/内容 header',
+  csvExport.ok === true && csvText.startsWith('\ufeff') && csvText.slice(1).split('\r\n')[0] === '分段,内容',
+  csvText.slice(0, 60),
+)
+hostCheck(
+  'CSV export names the file 日报-<date>',
+  csvExport.file.endsWith(`日报-${tableDay}.csv`),
+  csvExport.file,
+)
+const csvLines = csvText.replace(/^\ufeff/, '').split('\r\n')
+hostCheck(
+  'CSV export carries every section row with its title in column A',
+  csvLines.includes('今日要点,要点一，含逗号') &&
+    csvLines.some((line) => line.startsWith('关键进展 · 完成,完成事项')) &&
+    csvLines.some((line) => line.startsWith('关键进展 · 在做,在做事项')) &&
+    csvLines.some((line) => line.startsWith('关键进展 · 待办,待办事项')) &&
+    csvLines.includes('风险点,阻塞：等待接口'),
+  csvLines.slice(0, 8).join(' | '),
+)
+hostCheck(
+  'CSV export quotes a cell whose text carries a comma or quote',
+  csvLines.some((line) => line === '今日要点,"要点二""含引号"""'),
+  csvLines.find((line) => line.includes('引号')) ?? '(none)',
+)
+hostCheck(
+  'CSV export ends with the 历史日报 table header and the day row',
+  csvLines.includes('日期,今日要点（摘要）,完成,在做,风险') &&
+    csvLines.some((line) => line.startsWith(`${tableDay},"要点一，含逗号；要点二""含引号""",2,1,1`)),
+  csvLines.slice(-2).join(' | '),
+)
+const xlsxExport = await runTool({ action: 'export', date: tableDay, dir: OUT, format: 'xlsx' })
+const xlsxBytes = readIcsFile(xlsxExport.file)
+hostCheck(
+  'xlsx export writes a zip archive named 日报-<date>',
+  xlsxExport.ok === true && xlsxBytes.length > 4 && xlsxBytes[0] === 0x50 && xlsxBytes[1] === 0x4b && xlsxExport.file.endsWith(`日报-${tableDay}.xlsx`),
+  `${xlsxBytes.length} bytes ${xlsxExport.file}`,
+)
+hostCheck('csv and xlsx exports land beside each other', csvExport.file.endsWith('.csv') && xlsxExport.file.endsWith('.xlsx'), `${csvExport.file} / ${xlsxExport.file}`)
+
+// Range and all-history exports: a second day makes the 历史日报 sheet appear.
+const rangeDay = '2026-11-29'
+await runTool({ action: 'build', date: rangeDay })
+const allExport = await runTool({ action: 'export', date: tableDay, dir: OUT, format: 'xlsx', range: 'all' })
+const allBytes = readIcsFile(allExport.file)
+hostCheck(
+  'all-history xlsx export names the file 日报-全部 and is a zip',
+  allExport.ok === true && allExport.file.endsWith('日报-全部.xlsx') && allBytes[0] === 0x50 && allBytes[1] === 0x4b,
+  allExport.file,
+)
+const rangeCsv = await runTool({ action: 'export', date: tableDay, dir: OUT, format: 'csv', from: '2026-11-28', to: '2026-11-29' })
+const rangeCsvText = readIcsFile(rangeCsv.file, 'utf8')
+hostCheck(
+  'custom-range CSV export names the file 日报-<from>至<to> and carries both days',
+  rangeCsv.ok === true && rangeCsv.file.endsWith('日报-2026-11-28至2026-11-29.csv') && rangeCsvText.includes('2026-11-29'),
+  rangeCsv.file,
 )
 
 // Push: full targets get the manual body verbatim with stats; a scoped target

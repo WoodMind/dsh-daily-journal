@@ -19,6 +19,7 @@ import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { readFileSync } from 'node:fs'
+import { toCsv } from '../lib/csv.js'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 
@@ -112,11 +113,6 @@ export function categoryLabels(categories) {
   return labels
 }
 
-function csvCell(value) {
-  const text = value === null || value === undefined ? '' : String(value)
-  return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text
-}
-
 /**
  * One row per hand-written entry, UTF-8 with a BOM so Excel shows Chinese properly.
  * @param {object} entries - the entries table.
@@ -127,15 +123,16 @@ export function toEntriesCsv(entries, categories = []) {
   const labels = categoryLabels(categories)
   const rows = Object.values(entries && typeof entries === 'object' ? entries : {})
   rows.sort((a, b) => String(a.date ?? '').localeCompare(String(b.date ?? '')) || Number(a.createdAt ?? 0) - Number(b.createdAt ?? 0))
-  const header = ['日期', '类型', '类别', '内容', '创建时间']
-  const lines = rows.map((entry) => [
-    entry.date ?? '',
-    KIND_TEXT[entry.kind] ?? entry.kind ?? '',
-    entry.category ? (labels.get(entry.category) ?? entry.category) : '',
-    entry.text ?? '',
-    typeof entry.createdAt === 'number' && Number.isFinite(entry.createdAt) ? new Date(entry.createdAt).toISOString() : '',
-  ].map(csvCell).join(','))
-  return `\ufeff${[header.join(','), ...lines].join('\r\n')}\r\n`
+  return toCsv([
+    ['日期', '类型', '类别', '内容', '创建时间'],
+    ...rows.map((entry) => [
+      entry.date ?? '',
+      KIND_TEXT[entry.kind] ?? entry.kind ?? '',
+      entry.category ? (labels.get(entry.category) ?? entry.category) : '',
+      entry.text ?? '',
+      typeof entry.createdAt === 'number' && Number.isFinite(entry.createdAt) ? new Date(entry.createdAt).toISOString() : '',
+    ]),
+  ])
 }
 
 function safeName(value) {

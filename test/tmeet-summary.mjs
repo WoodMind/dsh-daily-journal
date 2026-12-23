@@ -83,7 +83,11 @@ async function rendererScenarios() {
 
     const folded = renderMarkdown(snapshotOf([meetingWith(MEETING_A, { summary: '  第一段\n\t第二段   第三段  结尾---  ', summaryStatus: 'ok' })]))
     check('renderer folds summary whitespace into one child line', folded.includes(`${ROW_A}\n  - 会议摘要：第一段 第二段 第三段 结尾---\n`), true)
-    check('whitespace-folded summary is not a second parent bullet', /^  - 会议摘要：/m.test(folded) && !/^-[^\n]*第一段/m.test(folded), true)
+    // 0.6.0: 今日要点 legitimately quotes the folded summary as its own
+    // top-level bullet ('- 周会：第一段 …'), so the assertion now pins the
+    // summary to its two-space child row under the meeting, not to the file.
+    const foldedDetail = folded.split('## 明细')[1]
+    check('whitespace-folded summary stays a two-space child bullet under the meeting row', foldedDetail.includes(`${ROW_A}\n  - 会议摘要：第一段 第二段 第三段 结尾---`) && !/^-[^\n]*第一段/m.test(foldedDetail.replace(/^- 周会：[^\n]*\n/gm, '')), true)
 
     const nonEmptyWins = renderMarkdown(snapshotOf([meetingWith(MEETING_A, { summary: '仍要显示的摘要。', summaryStatus: 'unavailable' })]))
     check('a non-empty summary renders even when status says unavailable', [nonEmptyWins.includes(`${ROW_A}\n  - 会议摘要：仍要显示的摘要。`), nonEmptyWins.includes('暂时读取失败')], [true, false])
@@ -259,8 +263,17 @@ async function clientScenarios() {
     }
     for (let i = 0; i < 16; i += 1) { commit(); await sleep4() }
     commit()
+    // 0.6.0: a generated report folds its 明细 by default. The meeting rows
+    // live inside that fold, so open it the way a reader would (click the
+    // fold head) before inspecting the rendered record.
+    const foldBtn = rows.find((node) => node.type === 'button' && cls(node).includes('dsh-dr-detailfold') && node.props?.['aria-expanded'] === false)
+    if (foldBtn !== undefined) {
+      foldBtn.props?.onClick?.()
+      for (let i = 0; i < 4; i += 1) { commit(); await sleep4() }
+      commit()
+    }
     return {
-      rows,
+      get rows() { return rows },
       hasText: (needle) => hasText(rows, needle),
       nestedLists: () => rows.filter((node) => node.type === 'ul' && cls(node).includes('dsh-dr-list-child')),
       unmount() {
@@ -698,7 +711,25 @@ async function backendScenarios() {
         sessionQuery: rawSessions,
         storageDomain,
       })
-      await plugin.apply(ctx, plugin.Config({ scheduleEnabled: false, pushEnabled: false, calendarEnabled: false }))
+      // 0.6.0 storage isolation: the plugin's openStore auto backend reads
+      // DSH_DAILY_REPORT_DB at apply() time, so point it at a private sqlite
+      // database inside this scenario's scratch dir (never the real
+      // ~/.dsh/storages/daily_report.db) for the duration of apply. The fake
+      // storageDomain above is therefore never consulted.
+      const storeDb = join(scratch, 'store', 'daily_report.db')
+      const storeJson = join(scratch, 'store', 'daily_report.json')
+      const prevDb = process.env.DSH_DAILY_REPORT_DB
+      const prevJson = process.env.DSH_DAILY_REPORT_JSON
+      process.env.DSH_DAILY_REPORT_DB = storeDb
+      process.env.DSH_DAILY_REPORT_JSON = storeJson
+      try {
+        await plugin.apply(ctx, plugin.Config({ scheduleEnabled: false, pushEnabled: false, calendarEnabled: false }))
+      } finally {
+        if (prevDb === undefined) delete process.env.DSH_DAILY_REPORT_DB
+        else process.env.DSH_DAILY_REPORT_DB = prevDb
+        if (prevJson === undefined) delete process.env.DSH_DAILY_REPORT_JSON
+        else process.env.DSH_DAILY_REPORT_JSON = prevJson
+      }
       const route = state.routes.find((r) => r.path === '/daily-report/api')
       check('real plugin entry registers its api prefix route', Boolean(route?.handler), true)
       async function api(method, path, body) {
@@ -717,7 +748,7 @@ async function backendScenarios() {
       const first = await api('POST', 'build', { date: HOST_DAY })
       const firstReport = first.json?.report
       const firstSnap = firstReport?.snapshot?.meetings?.[0]
-      check('first real build succeeds with renderVersion 9 and one summary-ok meeting', [first.status, first.json?.ok, firstReport?.renderVersion, firstSnap?.summaryStatus, firstSnap?.summary], [200, true, 9, 'ok', '确认发布风险，周四前给出回滚方案。'])
+      check('first real build succeeds with renderVersion 10 and one summary-ok meeting', [first.status, first.json?.ok, firstReport?.renderVersion, firstSnap?.summaryStatus, firstSnap?.summary], [200, true, 10, 'ok', '确认发布风险，周四前给出回滚方案。'])
       check('stored snapshot meeting has only the five original fields plus summary fields', Object.keys(firstSnap ?? {}), ['id', 'subject', 'start', 'end', 'durationMinutes', 'summary', 'summaryStatus'])
       check('stored snapshot never carries raw minutes fields', /RAW_POINT|RAW_TODO|RAW_MINUTE_ID|RAW_PARTICIPANT/.test(JSON.stringify(firstReport?.snapshot)), false)
       check('first markdown shows the summary as an exact two-space nested child under the unchanged meeting row', firstReport?.markdown?.includes(`${ROW_A}\n  - 会议摘要：确认发布风险，周四前给出回滚方案。`), true)

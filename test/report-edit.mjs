@@ -28,6 +28,21 @@ writeFileSync(join(stub, 'package.json'), JSON.stringify({ name: '@deepseek-ai/d
 writeFileSync(join(stub, 'index.js'), 'export function defineTool(options) { return options }\n')
 process.on('exit', () => rmSync(SCRATCH, { recursive: true, force: true }))
 
+// 0.6.0 storage isolation: point the plugin's `openStore` auto backend at a
+// private sqlite database inside this test's scratch dir (never the real
+// ~/.dsh/storages/daily_report.db) and restore the env on exit.
+const STORE_DIR = join(SCRATCH, 'store')
+const savedDbEnv = process.env.DSH_DAILY_REPORT_DB
+const savedJsonEnv = process.env.DSH_DAILY_REPORT_JSON
+process.env.DSH_DAILY_REPORT_DB = join(STORE_DIR, 'daily_report.db')
+process.env.DSH_DAILY_REPORT_JSON = join(STORE_DIR, 'daily_report.json')
+process.on('exit', () => {
+  if (savedDbEnv === undefined) delete process.env.DSH_DAILY_REPORT_DB
+  else process.env.DSH_DAILY_REPORT_DB = savedDbEnv
+  if (savedJsonEnv === undefined) delete process.env.DSH_DAILY_REPORT_JSON
+  else process.env.DSH_DAILY_REPORT_JSON = savedJsonEnv
+})
+
 let failures = 0
 let checks = 0
 function check(name, condition, detail = '') {
@@ -272,7 +287,16 @@ check('save: updatedAt strictly increases', typeof saved?.updatedAt === 'number'
 for (const key of ['snapshot', 'stats', 'sources', 'entries', 'repos', 'renderVersion']) {
   same(`save: ${key} is untouched`, saved?.[key], baselineDay?.[key])
 }
-check('save: GET returns the exact manual override', JSON.stringify(await getReport(DAY)) === JSON.stringify(saved))
+// The store round-trips a report through its schema, which rebuilds the object
+// in schema field order; compare field-by-field so key order cannot matter.
+const sameRecord = (a, b) => {
+  if (a === b) return true
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false
+  const ka = Object.keys(a)
+  const kb = Object.keys(b)
+  return ka.length === kb.length && ka.every((k) => Object.hasOwn(b, k) && sameRecord(a[k], b[k]))
+}
+check('save: GET returns the exact manual override', sameRecord(await getReport(DAY), saved))
 same('save: the other day is untouched', JSON.stringify(await getReport(DAY2)), JSON.stringify(baselineDay2))
 // A second, narrower check names the field that matters most to the reader.
 check('save: second day keeps its own automatic report', (await getReport(DAY2))?.markdown === baselineDay2?.markdown)

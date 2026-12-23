@@ -227,7 +227,10 @@ check('without research the last category catches unmatched paths', noResearch.g
 equal('an empty explicit category list yields no groups', [...categoryGroups(snapshot, entries, [], []).keys()], [])
 
 const markdown = renderMarkdown(snapshot, { entries, repos: [], categories: cats })
-check('the summary lists every category once, in order', ['工作', '学习', '个人研究', '生活'].every((label) => markdown.split('## 总结')[1].includes(`**${label}**`)))
+// 0.6.0: the per-category overview lines moved from the old '## 总结' section
+// into '## 明细' → '### 分类概览'; they still appear once per category, in order.
+const overview = markdown.split('### 分类概览')[1]
+check('the overview lists every category once, in order', ['工作', '学习', '个人研究', '生活'].every((label) => overview.includes(`**${label}**`)))
 check('a custom category gets its own detail section', markdown.includes('## 生活') && markdown.includes('生活记录'))
 check('a custom label renamed by the user is the section title', renderMarkdown(snapshot, { entries, repos: [], categories: renamed }).includes('## 主业') && !renderMarkdown(snapshot, { entries, repos: [], categories: renamed }).includes('## 工作'))
 check('the old hard-coded labels do not appear for a fresh default render', markdown.indexOf('## 学习') < markdown.indexOf('## 个人研究') && markdown.indexOf('## 个人研究') < markdown.indexOf('## 生活'))

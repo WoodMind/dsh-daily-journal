@@ -44,7 +44,24 @@ mkdirSync(toolsStub, { recursive: true })
 writeFileSync(join(toolsStub, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh-tools', type: 'module', exports: { '.': './index.js' } }))
 writeFileSync(join(toolsStub, 'index.js'), 'export function defineTool(o) { return o }\n')
 process.on('exit', () => rmSync(SCRATCH, { recursive: true, force: true }))
+
+// 0.6.0 storage isolation: point the plugin's `openStore` auto backend at a
+// private sqlite database inside this test's scratch dir (never the real
+// ~/.dsh/storages/daily_report.db) and restore the env on exit.
+const STORE_DIR = join(SCRATCH, 'store')
+const savedDbEnv = process.env.DSH_DAILY_REPORT_DB
+const savedJsonEnv = process.env.DSH_DAILY_REPORT_JSON
+process.env.DSH_DAILY_REPORT_DB = join(STORE_DIR, 'daily_report.db')
+process.env.DSH_DAILY_REPORT_JSON = join(STORE_DIR, 'daily_report.json')
+process.on('exit', () => {
+  if (savedDbEnv === undefined) delete process.env.DSH_DAILY_REPORT_DB
+  else process.env.DSH_DAILY_REPORT_DB = savedDbEnv
+  if (savedJsonEnv === undefined) delete process.env.DSH_DAILY_REPORT_JSON
+  else process.env.DSH_DAILY_REPORT_JSON = savedJsonEnv
+})
 const plugin = await import(pathToFileURL(join(PLUGIN_DIR, 'index.js')).href)
+const { openSqliteStore: openInspectStore } = await import(pathToFileURL(join(PLUGIN_DIR, 'lib/sqlite-store.js')).href)
+const { dailyReportDomain: inspectDomain } = await import(pathToFileURL(join(PLUGIN_DIR, 'lib/domain.js')).href)
 
 let checks = 0
 let failures = 0
@@ -81,6 +98,21 @@ function makeTable(map) {
   }
 }
 function dump(backing) { return JSON.stringify([...backing.entries()].map(([name, map]) => [name, [...map.entries()]])) }
+
+// Serialize every persisted row of a host's private sqlite store. Since 0.6.0
+// the plugin persists through `openStore` (sqlite), not the fake in-memory
+// storageDomain, so the "logout writes nothing to the store" assertions must
+// inspect the real store the plugin writes.
+function hostDump(host) {
+  const store = host.store
+  if (store === undefined || host.storeClosed) return ''
+  const out = {}
+  for (const name of Object.keys(inspectDomain.tables)) {
+    const handle = name === 'reports' ? store.table : store[name]
+    out[name] = Object.fromEntries(handle.entries())
+  }
+  return JSON.stringify(out)
+}
 
 /**
  * Scripted subprocess. Non-auth requests (meeting collection) answer from
@@ -148,6 +180,7 @@ function makeSub() {
   return sub
 }
 const ENV_KEYS = [LOGIN_TIMEOUT_ENV, URL_TIMEOUT_ENV, STATUS_INTERVAL_ENV, STATUS_TIMEOUT_ENV, POLL_ENV, POLL_DELAY_ENV, LOGOUT_TIMEOUT_ENV]
+let hostSeq = 0
 function fastEnv(overrides = {}) {
   return { [LOGIN_TIMEOUT_ENV]: '8000', [URL_TIMEOUT_ENV]: '4000', [STATUS_INTERVAL_ENV]: '60000', [STATUS_TIMEOUT_ENV]: '500', [POLL_ENV]: '10', [POLL_DELAY_ENV]: '30', [LOGOUT_TIMEOUT_ENV]: '3000', ...overrides }
 }
@@ -182,9 +215,24 @@ async function openHost(backing, sub, envOverrides = {}) {
     sessionQuery: { async listSessions() { return [] }, async readTitleSnapshots(ids) { return ids.map(() => ({ status: 'fulfilled', value: { title: '' } })) }, async readSession() { return { events: [] } } },
     storageDomain: { async open() { return domain } },
   })
+  // Point the plugin's openStore at a private sqlite database for this host
+  // (the fake storageDomain above is never consulted since 0.6.0), then open a
+  // second handle so the assertions can read the real persisted rows.
+  const hostDb = join(STORE_DIR, `host-${hostSeq++}.db`)
+  const prevDb = process.env.DSH_DAILY_REPORT_DB
+  const prevJson = process.env.DSH_DAILY_REPORT_JSON
+  process.env.DSH_DAILY_REPORT_DB = hostDb
+  process.env.DSH_DAILY_REPORT_JSON = join(STORE_DIR, `host-${hostSeq}.json`)
   try { await plugin.apply(ctx, plugin.Config({ scheduleEnabled: false, pushEnabled: false, calendarEnabled: false })) }
-  finally { for (const [k, v] of saved) { if (v === undefined) delete process.env[k]; else process.env[k] = v } }
-  const host = { state, disposed: false, async dispose() { if (host.disposed) return; host.disposed = true; for (const fn of state.disposers.splice(0).reverse()) { try { await fn() } catch { /* already down */ } } } }
+  finally {
+    if (prevDb === undefined) delete process.env.DSH_DAILY_REPORT_DB
+    else process.env.DSH_DAILY_REPORT_DB = prevDb
+    if (prevJson === undefined) delete process.env.DSH_DAILY_REPORT_JSON
+    else process.env.DSH_DAILY_REPORT_JSON = prevJson
+    for (const [k, v] of saved) { if (v === undefined) delete process.env[k]; else process.env[k] = v }
+  }
+  const store = openInspectStore({ path: hostDb, specs: inspectDomain.tables })
+  const host = { state, store, storeClosed: false, disposed: false, async dispose() { if (host.disposed) return; host.disposed = true; for (const fn of state.disposers.splice(0).reverse()) { try { await fn() } catch { /* already down */ } } try { store.close() } catch { /* already closed */ } host.storeClosed = true } }
   return host
 }
 
@@ -228,7 +276,7 @@ async function hostScenarios() {
       const before = await tmeetGet(host)
       check('setup: last sync is healthy', [before.json?.tmeet?.last?.ok, before.json?.tmeet?.last?.code, before.json?.tmeet?.last?.at > 0], [true, 'ok', true])
       const lastOk = before.json.tmeet.last
-      const beforeDump = dump(backing)
+      const beforeDump = hostDump(host)
       const reportBefore = (await world(host, DAY)).json?.report?.snapshot?.meetings
       check('setup: report snapshot has the normalized meeting', reportBefore, [{ id: 'qa-042', subject: 'QA 授权回归会议', start: MEETING.start_time, end: MEETING.end_time, durationMinutes: 30, summary: '', summaryStatus: 'empty' }])
 
@@ -268,7 +316,7 @@ async function hostScenarios() {
       check('failure response leaks neither CLI output nor executable path', [fail.body.includes('SECRET_LOGOUT'), fail.body.includes('/stub/bin/tmeet')], [false, false])
       check('failure keeps the healthy last sync byte-for-byte', (await tmeetGet(host)).json, before.json)
       check('failure leaves the cancelled login snapshot in place', (await loginGet(host)).json, { ok: true, login: { state: 'cancelled', url: null, code: null, error: null } })
-      check('failed logout does not rewrite the report or the store', [(await world(host, DAY)).json?.report?.snapshot?.meetings, dump(backing)], [reportBefore, beforeDump])
+      check('failed logout does not rewrite the report or the store', [(await world(host, DAY)).json?.report?.snapshot?.meetings, hostDump(host)], [reportBefore, beforeDump])
       check('no system opener was spawned anywhere', sub.calls.openers.length, 0)
       check('the cancelled attempt used only login, its status probe and logout', sub.calls.all.filter((r) => r.argv?.[1] === 'auth').map((r) => r.argv.slice(1).join(' ')).sort(), ['auth login --no-browser', 'auth logout', 'auth status'])
 
@@ -280,7 +328,7 @@ async function hostScenarios() {
       check('start while logout is running returns 409 logout-in-progress', [busyStart.status, busyStart.json], [409, { ok: false, code: 'logout-in-progress' }])
       const off = await api(host, 'POST', 'tmeet', { body: { enabled: false } })
       check('the switch can still be turned off during logout', [off.status, off.json?.tmeet?.enabled], [200, false])
-      const afterOffDump = dump(backing)
+      const afterOffDump = hostDump(host)
       const disabledStart = await loginPost(host, { action: 'start' })
       check('disabled wins over logout-in-progress for start', [disabledStart.status, disabledStart.json], [400, { ok: false, code: 'disabled' }])
       const busyCancel = await loginPost(host, { action: 'cancel' })
@@ -294,8 +342,8 @@ async function hostScenarios() {
       check('successful logout sets only the memory last to a fixed safe not-logged-in', {
         enabled: after.json?.tmeet?.enabled, ok: afterLast?.ok, code: afterLast?.code, error: afterLast?.error, at: typeof afterLast?.at === 'number' && afterLast.at >= lastOk.at,
       }, { enabled: false, ok: false, code: 'not-logged-in', error: LOGOUT_ERROR, at: true })
-      check('successful logout stores no new status and leaves the report untouched', [(await world(host, DAY)).json?.report?.snapshot?.meetings, [...backing.entries()].some(([, map]) => JSON.stringify([...map.values()]).includes('not-logged-in'))], [reportBefore, false])
-      check('logout success itself writes nothing to the store', dump(backing), afterOffDump)
+      check('successful logout stores no new status and leaves the report untouched', [(await world(host, DAY)).json?.report?.snapshot?.meetings, hostDump(host).includes('not-logged-in')], [reportBefore, false])
+      check('logout success itself writes nothing to the store', hostDump(host), afterOffDump)
       check('success response never echoes CLI output', [ok.body.includes('SECRET_LOGOUT_SUCCESS_OUT'), ok.headers?.['cache-control']], [false, 'no-store'])
       const backOn = await api(host, 'POST', 'tmeet', { body: { enabled: true } })
       check('the switch can be turned back on after the successful logout', [backOn.status, backOn.json?.tmeet?.enabled], [200, true])
@@ -307,7 +355,7 @@ async function hostScenarios() {
     const backing = new Map(); const sub = makeSub(); const host = await openHost(backing, sub)
     try {
       const m = 'request gate'
-      const initialStoreSize = backing.size
+      const initialStoreSize = hostDump(host)
       const cases = [
         ['text/plain body', { 'content-type': 'text/plain' }, { action: 'logout' }, 415],
         ['cross-site origin', { ...jsonHeaders, origin: 'https://evil.example' }, { action: 'logout' }, 403],
@@ -325,7 +373,7 @@ async function hostScenarios() {
       ]
       for (const [label, headers, body, status] of cases) {
         const res = await loginPost(host, body, headers)
-        check(`${m}: ${label} → ${status} without side effects`, [res.status, res.headers?.['cache-control'], sub.calls.logouts.length, sub.calls.logins.length, backing.size], [status, 'no-store', 0, 0, initialStoreSize])
+        check(`${m}: ${label} → ${status} without side effects`, [res.status, res.headers?.['cache-control'], sub.calls.logouts.length, sub.calls.logins.length, hostDump(host)], [status, 'no-store', 0, 0, initialStoreSize])
       }
       // Older WebViews omit both Origin and Sec-Fetch-Site: logout still works.
       const legacy = loginPost(host, { action: 'logout' }, { 'content-type': 'application/json' })
@@ -346,7 +394,7 @@ async function hostScenarios() {
       const built = await api(host, 'POST', 'build', { body: { date: DAY } })
       const before = (await tmeetGet(host)).json
       check('setup: last sync is ok before timeout', [built.status, before?.tmeet?.last?.ok], [200, true])
-      const beforeDump = dump(backing)
+      const beforeDump = hostDump(host)
       const startedAt = Date.now()
       const pending = loginPost(host, { action: 'logout' })
       await waitFor(() => sub.logouts.length === 1, 'hung logout spawn')
@@ -358,7 +406,7 @@ async function hostScenarios() {
       check('hung logout returns 502 timeout', [settled.status, settled.json], [502, { ok: false, code: 'timeout' }])
       check('the timeout is bounded by the configured 130ms', elapsed >= 90 && elapsed < 1500, true)
       check('timeout aborts the signal and terminates the CLI', [lh.request.signal.aborted, lh.terminateCalls >= 1], [true, true])
-      check('timeout preserves the healthy last sync and writes nothing', [(await tmeetGet(host)).json, dump(backing)], [before, beforeDump])
+      check('timeout preserves the healthy last sync and writes nothing', [(await tmeetGet(host)).json, hostDump(host)], [before, beforeDump])
       check('timeout leaves the login snapshot idle with no leaked URL', (await loginGet(host)).json, { ok: true, login: { state: 'idle', url: null, code: null, error: null } })
       check('timeout response has no-store and no CLI text', [settled.headers?.['cache-control'], settled.body.includes('/stub/bin/tmeet')], ['no-store', false])
       // Missing binary is reported separately, without touching the healthy last sync.
@@ -381,7 +429,7 @@ async function hostScenarios() {
       const built = await api(host, 'POST', 'build', { body: { date: DAY } })
       const before = (await tmeetGet(host)).json
       const beforeMeetings = (await world(host, DAY)).json?.report?.snapshot?.meetings
-      const beforeDump = dump(backing)
+      const beforeDump = hostDump(host)
       check('setup: a healthy successful sync is stored before already-clear logout', [built.status, before?.tmeet?.last?.ok], [200, true])
       const pending = loginPost(host, { action: 'logout' })
       await waitFor(() => sub.logouts.length === 1, 'already-clear logout spawn')
@@ -394,7 +442,7 @@ async function hostScenarios() {
       check('already-clear logout really ran the auth logout argv', lh.request?.argv, ['/stub/bin/tmeet', 'auth', 'logout'])
       const after = (await tmeetGet(host)).json
       check('already-clear success rewrites only memory last to the safe signed-out value', [after?.tmeet?.last?.ok, after?.tmeet?.last?.code, after?.tmeet?.last?.error, typeof after?.tmeet?.last?.at], [false, 'not-logged-in', LOGOUT_ERROR, 'number'])
-      check('already-clear logout leaves the store and report snapshot untouched', [dump(backing), (await world(host, DAY)).json?.report?.snapshot?.meetings, beforeMeetings, dump(backing).length > 0], [beforeDump, beforeMeetings, beforeMeetings, true])
+      check('already-clear logout leaves the store and report snapshot untouched', [hostDump(host), (await world(host, DAY)).json?.report?.snapshot?.meetings, beforeMeetings, hostDump(host).length > 0], [beforeDump, beforeMeetings, beforeMeetings, true])
       check('already-clear logout never spawns an opener', sub.calls.openers.length, 0)
     } finally { await host.dispose() }
   })
@@ -408,7 +456,7 @@ async function hostScenarios() {
       sub.setMeetingReply(() => ({ stdout: JSON.stringify({ meeting_info_list: [MEETING] }) }))
       const built = await api(host, 'POST', 'build', { body: { date: DAY } })
       const before = (await tmeetGet(host)).json
-      const beforeDump = dump(backing)
+      const beforeDump = hostDump(host)
       check('setup: healthy last sync exists before the unrelated logout failure', [built.status, before?.tmeet?.last?.ok], [200, true])
       const pending = loginPost(host, { action: 'logout' })
       await waitFor(() => sub.logouts.length === 1, 'unrelated logout failure spawn')
@@ -417,7 +465,7 @@ async function hostScenarios() {
       lh.exit(1)
       const result = await pending
       check('unrelated CLI error remains 502 logout-failed with a fixed safe body', [result.status, result.json, result.body.includes('keychain'), result.body.includes('/stub/bin/tmeet')], [502, { ok: false, code: 'logout-failed' }, false, false])
-      check('unrelated failure preserves the healthy last sync and writes nothing', [(await tmeetGet(host)).json, dump(backing)], [before, beforeDump])
+      check('unrelated failure preserves the healthy last sync and writes nothing', [(await tmeetGet(host)).json, hostDump(host)], [before, beforeDump])
       check('unrelated failure leaves the login snapshot idle and never opens anything', [(await loginGet(host)).json, sub.calls.openers.length], [{ ok: true, login: { state: 'idle', url: null, code: null, error: null } }, 0])
     } finally { await host.dispose() }
   })

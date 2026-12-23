@@ -53,7 +53,24 @@ writeFileSync(
 
 process.on('exit', () => rmSync(SCRATCH, { recursive: true, force: true }))
 
+// 0.6.0 storage isolation: point the plugin's `openStore` auto backend at a
+// private sqlite database inside this test's scratch dir (never the real
+// ~/.dsh/storages/daily_report.db) and restore the env on exit.
+const STORE_DIR = join(SCRATCH, 'store')
+const savedDbEnv = process.env.DSH_DAILY_REPORT_DB
+const savedJsonEnv = process.env.DSH_DAILY_REPORT_JSON
+process.env.DSH_DAILY_REPORT_DB = join(STORE_DIR, 'daily_report.db')
+process.env.DSH_DAILY_REPORT_JSON = join(STORE_DIR, 'daily_report.json')
+process.on('exit', () => {
+  if (savedDbEnv === undefined) delete process.env.DSH_DAILY_REPORT_DB
+  else process.env.DSH_DAILY_REPORT_DB = savedDbEnv
+  if (savedJsonEnv === undefined) delete process.env.DSH_DAILY_REPORT_JSON
+  else process.env.DSH_DAILY_REPORT_JSON = savedJsonEnv
+})
+
 const plugin = await import(pathToFileURL(join(PLUGIN_DIR, 'index.js')).href)
+const { openSqliteStore: openInspectStore } = await import(pathToFileURL(join(PLUGIN_DIR, 'lib/sqlite-store.js')).href)
+const { dailyReportDomain: inspectDomain } = await import(pathToFileURL(join(PLUGIN_DIR, 'lib/domain.js')).href)
 
 let checks = 0
 let failures = 0
@@ -231,7 +248,28 @@ async function waitForLogin(host, predicate, timeoutMs = 1500) {
 
 const effects = new Set()
 
-/** Apply the plugin against a minimal fake Host and return its captured API. */
+/**
+ * Apply the plugin against a minimal fake Host and return its captured API.
+ *
+ * `backing` is a Map of table name → Map, kept ONLY so the bootstrap check can
+ * still see the domain spec the plugin opened (state.domain). Since 0.6.0 the
+ * plugin's `openStore` auto backend reads DSH_DAILY_REPORT_DB and ignores the
+ * fake storageDomain, so persistence lives in a private sqlite database; this
+ * function opens a second handle on that database (`store`) and returns it so
+ * callers can read the real rows. Each `backing` instance maps to its own db
+ * file, which preserves the restart-persistence semantics the tests rely on
+ * (the same backing passed to a fresh openHost reopens the same file).
+ */
+const backingDbs = new Map()
+function dbForBacking(backing) {
+  let path = backingDbs.get(backing)
+  if (path === undefined) {
+    const seq = backingDbs.size
+    path = join(STORE_DIR, `host-${seq}.db`)
+    backingDbs.set(backing, path)
+  }
+  return path
+}
 async function openHost(backing, subprocess, connection) {
   const state = {
     tools: [],
@@ -296,9 +334,24 @@ async function openHost(backing, subprocess, connection) {
       },
     },
   })
+  // Point the plugin's openStore at this host's private sqlite database for the
+  // duration of apply(), then restore the previous value. The fake storageDomain
+  // above is never consulted; persistence lives in the sqlite file.
+  const hostDb = dbForBacking(backing)
+  const prevDb = process.env.DSH_DAILY_REPORT_DB
+  const prevJson = process.env.DSH_DAILY_REPORT_JSON
+  process.env.DSH_DAILY_REPORT_DB = hostDb
+  process.env.DSH_DAILY_REPORT_JSON = join(STORE_DIR, `host-${backingDbs.size}.json`)
   await plugin.apply(ctx, plugin.Config({ scheduleEnabled: false, pushEnabled: false, calendarEnabled: false }))
+  if (prevDb === undefined) delete process.env.DSH_DAILY_REPORT_DB
+  else process.env.DSH_DAILY_REPORT_DB = prevDb
+  if (prevJson === undefined) delete process.env.DSH_DAILY_REPORT_JSON
+  else process.env.DSH_DAILY_REPORT_JSON = prevJson
+  // A second handle on the same database so callers can read the real rows.
+  const store = openInspectStore({ path: hostDb, specs: inspectDomain.tables })
   const host = {
     state,
+    store,
     disposed: false,
     async dispose() {
       if (host.disposed) return
@@ -306,6 +359,7 @@ async function openHost(backing, subprocess, connection) {
       for (const cleanup of state.disposers.splice(0).reverse()) {
         try { await cleanup() } catch { /* already torn down */ }
       }
+      try { store.close() } catch { /* already closed */ }
       effects.delete(host)
     },
   }
@@ -347,6 +401,19 @@ const at = (day, hour, minute) => new Date(2026, 11, day, hour, minute, 0, 0).ge
 // The collector resolves git for its own capability on every build; only the
 // tmeet resolutions belong to the switch under test.
 const tmeetResolves = (subprocess) => subprocess.resolveCalls.filter((name) => name === 'tmeet')
+// Serialize every persisted row of a host's private sqlite store. Used by the
+// "credential is never persisted" privacy assertions, which used to inspect the
+// in-memory backing and now must inspect the real store the plugin writes.
+function storeDump(host) {
+  const store = host.store
+  if (store === undefined) return ''
+  const out = {}
+  for (const name of Object.keys(inspectDomain.tables)) {
+    const handle = name === 'reports' ? store.table : store[name]
+    out[name] = Object.fromEntries(handle.entries())
+  }
+  return JSON.stringify(out)
+}
 const DAY_OK = '2026-12-16'
 const DAY_AUTH = '2026-12-15'
 const DAY_OFF = '2026-12-14'
@@ -360,11 +427,15 @@ async function main() {
   const host = await openHost(backing, sub)
 
   // ------------------------------------------------------------- bootstrap ---
+  // Since 0.6.0 the plugin persists through `openStore` (sqlite), not through
+  // the fake storageDomain, so `state.domain` stays null; assert against the
+  // domain spec the store opened instead.
   check('the plugin opens the daily_report v6 domain and asks for its tmeet table', {
-    name: host.state.domain?.name,
-    version: host.state.domain?.version,
-    hasTmeet: typeof host.state.domain?.tables?.tmeet === 'object',
-  }, { name: 'daily_report', version: 6, hasTmeet: true })
+    name: inspectDomain.name,
+    version: inspectDomain.version,
+    hasTmeet: typeof inspectDomain.tables?.tmeet === 'object',
+    storeHasTmeet: typeof host.store?.tmeet?.get === 'function',
+  }, { name: 'daily_report', version: 6, hasTmeet: true, storeHasTmeet: true })
   check('apply registers the daily_report tool and the api prefix route', {
     tool: dailyTool(host)?.name,
     route: apiRoute(host)?.path,
@@ -405,10 +476,10 @@ async function main() {
   const built = await api(host, 'POST', 'build', { date: DAY_OK })
   const okEnd = Date.now()
 
-  check('POST build succeeds with a meeting response and stores a v9 report', {
+  check('POST build succeeds with a meeting response and stores a v10 report', {
     status: built.status, ok: built.json?.ok, date: built.json?.report?.date,
     reportStatus: built.json?.report?.status, renderVersion: built.json?.report?.renderVersion,
-  }, { status: 200, ok: true, date: DAY_OK, reportStatus: 'ready', renderVersion: 9 })
+  }, { status: 200, ok: true, date: DAY_OK, reportStatus: 'ready', renderVersion: 10 })
   check('snapshot.meetings holds the normalized, start-sorted meeting list', built.json?.report?.snapshot?.meetings, expectedMeetings)
 
   const okStatus = built.json?.report?.snapshot?.meetingStatus
@@ -515,7 +586,7 @@ async function main() {
   check('rejected writes leave enabled=true and the last status untouched', afterBadEnabled.json, {
     ok: true, tmeet: { enabled: true, last: okStatus },
   })
-  check('rejected writes create no tmeet row', backing.get('tmeet')?.get('tmeet'), undefined)
+  check('rejected writes create no tmeet row', host.store.tmeet.get('tmeet'), undefined)
 
   // ------------------------------------------- 2. not logged in degrades -----
   sub.answer(() => ({ exitCode: 1, stdout: '', stderr: "Error: user config is empty, please use 'tmeet auth login'\n" }))
@@ -571,10 +642,10 @@ async function main() {
   // -------------------------------------- 3a. turn the switch off and skip ---
   const disabled = await api(host, 'POST', 'tmeet', { enabled: false })
   check('POST tmeet enabled=false returns the same envelope', { status: disabled.status, enabled: disabled.json?.tmeet?.enabled, ok: disabled.json?.ok }, { status: 200, enabled: false, ok: true })
-  const savedOff = backing.get('tmeet')?.get('tmeet')
+  const savedOff = host.store.tmeet.get('tmeet')
   check('the off switch is persisted in the tmeet table with one row', {
     enabled: savedOff?.enabled, updatedAt: Number.isFinite(savedOff?.updatedAt) && savedOff.updatedAt > 0,
-    keys: [...(backing.get('tmeet')?.keys() ?? [])],
+    keys: [...host.store.tmeet.keys()],
   }, { enabled: false, updatedAt: true, keys: ['tmeet'] })
 
   const getOff = await api(host, 'GET', 'tmeet')
@@ -593,12 +664,12 @@ async function main() {
     count: (builtOff.json?.report?.markdown ?? '').includes('场会议'),
     title: (builtOff.json?.report?.markdown ?? '').includes('# 日报 · 2026-12-14'),
   }, { heading: false, count: false, title: true })
-  check('the disabled build did not touch the saved tmeet row', backing.get('tmeet')?.get('tmeet'), savedOff)
+  check('the disabled build did not touch the saved tmeet row', host.store.tmeet.get('tmeet'), savedOff)
 
   const badWhileOff = await api(host, 'POST', 'tmeet', { enabled: 'true' })
   check('a string true is rejected while the switch is off too', badWhileOff.status, 400)
   check('state stays off and the row is unchanged after the rejected write', {
-    enabled: (await api(host, 'GET', 'tmeet')).json?.tmeet?.enabled, row: backing.get('tmeet')?.get('tmeet'),
+    enabled: (await api(host, 'GET', 'tmeet')).json?.tmeet?.enabled, row: host.store.tmeet.get('tmeet'),
   }, { enabled: false, row: savedOff })
 
   // ----------------------------- fresh apply(): off must survive a restart ---
@@ -624,11 +695,11 @@ async function main() {
   check('POST tmeet enabled=true turns the switch back on', {
     status: reenabled.status, ok: reenabled.json?.ok, enabled: reenabled.json?.tmeet?.enabled,
   }, { status: 200, ok: true, enabled: true })
-  const savedOn = backing.get('tmeet')?.get('tmeet')
+  const savedOn = host2.store.tmeet.get('tmeet')
   check('the on switch replaces the row and bumps updatedAt', {
     enabled: savedOn?.enabled,
     bumped: Number.isFinite(savedOn?.updatedAt) && savedOn.updatedAt >= savedOff.updatedAt,
-    keys: [...(backing.get('tmeet')?.keys() ?? [])],
+    keys: [...host2.store.tmeet.keys()],
   }, { enabled: true, bumped: true, keys: ['tmeet'] })
 
   sub2.answer(() => ({ stdout: '{"meeting_info_list":[]}' }))
@@ -648,12 +719,12 @@ async function main() {
   }, { heading: false, count: false, atWorks: true })
 
   // A string again, now in the true -> "false" direction.
-  const beforeBadOn = backing.get('tmeet')?.get('tmeet')
+  const beforeBadOn = host2.store.tmeet.get('tmeet')
   const badWhileOn = await api(host2, 'POST', 'tmeet', { enabled: 'false' })
   check('a string false is rejected while the switch is on', badWhileOn.status, 400)
   check('enabled stays true and the saved row is byte-for-byte unchanged', {
     enabled: (await api(host2, 'GET', 'tmeet')).json?.tmeet?.enabled,
-    row: backing.get('tmeet')?.get('tmeet'),
+    row: host2.store.tmeet.get('tmeet'),
   }, { enabled: true, row: beforeBadOn })
 
   // ------------------------------- missing subprocess capability degrades -----
@@ -743,11 +814,17 @@ async function main() {
   })
 
   const staleRawMarkers = ['ECONNREFUSED', '/private/alice', '机密客户']
+  // Read the persisted rows back out of the private sqlite store (the fake
+  // in-memory backing is never consulted since 0.6.0) and feed them to the
+  // backup exporter exactly as the old in-memory tables were. The store exposes
+  // the reports table under `table` and the six settings tables by name.
+  const storeHandle = (name) => (name === 'reports' ? staleHost.store.table : staleHost.store[name])
+  const staleTables = Object.fromEntries(
+    Object.keys(inspectDomain.tables).map((name) => [name, Object.fromEntries(storeHandle(name).entries())]),
+  )
   const staleBackup = buildBackup({
     unit: { name: 'daily_report', version: 5 },
-    tables: Object.fromEntries(
-      [...staleBacking.entries()].map(([name, rows]) => [name, Object.fromEntries(rows)]),
-    ),
+    tables: staleTables,
   })
   const staleBackupText = JSON.stringify(staleBackup)
   check('P1-1: GET get, GET tmeet and backup.json never echo raw stderr', {
@@ -869,7 +946,7 @@ async function main() {
       const done = await waitForLogin(loginHost, (login) => login?.state === 'done')
       check('login: exit 0 becomes done and clears the URL', done.json?.login, { state: 'done', url: null, code: null, error: null })
       check('login: terminal GET never echoes the URL', JSON.stringify(done.json).includes('SECRET-ABC123'), false)
-      check('login: the authorize credential is never persisted', JSON.stringify([...loginBacking].map(([name, table]) => [name, [...table]])).includes('SECRET-ABC123'), false)
+      check('login: the authorize credential is never persisted', storeDump(loginHost).includes('SECRET-ABC123'), false)
       check('login: exit 0 does not terminate the finished process', proc.terminateCalls, 0)
 
       const restarted = await api(loginHost, 'POST', 'tmeet-login', { action: 'start' }, false, headers)
@@ -913,7 +990,7 @@ async function main() {
         last: afterLogout.json?.tmeet?.last && { ...afterLogout.json.tmeet.last, at: typeof afterLogout.json.tmeet.last.at },
       }, { enabled: true, last: { ok: false, code: 'not-logged-in', error: 'tmeet 未登录，请在「设置 → 会议」登录', at: 'number' } })
       check('login: login state is idle after logout', (await api(loginHost, 'GET', 'tmeet-login')).json?.login, emptyLogin)
-      check('login: logout never persists to the store', JSON.stringify([...loginBacking].map(([name, table]) => [name, [...table]])).includes('not-logged-in'), false)
+      check('login: logout never persists to the store', storeDump(loginHost).includes('not-logged-in'), false)
 
       loginSub.failNextSpawn(Object.assign(new Error('spawn tmeet ENOENT'), { code: 'ENOENT' }))
       const enoent = await api(loginHost, 'POST', 'tmeet-login', { action: 'start' }, false, headers)

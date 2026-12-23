@@ -10,7 +10,8 @@
  *      CHROME_PATH=/path/to/chrome node test/heat-054-browser.mjs
  */
 import { execFileSync } from 'node:child_process'
-import { existsSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
@@ -18,6 +19,11 @@ const here = dirname(fileURLToPath(import.meta.url))
 const PREVIEW = pathToFileURL(join(here, 'preview', 'index.html')).href
 const WIDTHS = [260, 290, 340, 380, 460, 560, 759, 760, 820]
 const WHOLE_YEAR = ['1月', '2月', '3月', '4月', '5月', '6月', '7月', '8月', '9月', '10月', '11月', '12月']
+// An isolated throwaway profile keeps headless Chrome from touching the user's
+// real Chrome profile (which triggers the macOS "Chrome Safe Storage" keychain
+// prompt). Same pattern as test/tmeet-qr.mjs; removed on exit.
+const SCRATCH = mkdtempSync(join(tmpdir(), 'dr-heat-'))
+process.on('exit', () => rmSync(SCRATCH, { recursive: true, force: true }))
 const CHROME_CANDIDATES = [
   process.env.CHROME_PATH,
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
@@ -28,7 +34,12 @@ const CHROME_CANDIDATES = [
   '/usr/bin/chromium',
   '/usr/bin/chromium-browser',
 ].filter(Boolean)
-const CHROME = CHROME_CANDIDATES.find((candidate) => existsSync(candidate))
+// An existing CHROME_PATH is honored as-is (even a sentinel like /nonexistent,
+// which then skips the regression). Only fall back to system browsers when no
+// CHROME_PATH was set at all.
+const CHROME = process.env.CHROME_PATH !== undefined
+  ? (existsSync(process.env.CHROME_PATH) ? process.env.CHROME_PATH : undefined)
+  : CHROME_CANDIDATES.find((candidate) => existsSync(candidate))
 
 let passed = 0
 const failures = []
@@ -56,6 +67,7 @@ function runChrome() {
   const args = [
     '--headless=new', '--disable-gpu', '--hide-scrollbars', '--no-first-run', '--no-default-browser-check',
     '--disable-extensions', '--disable-background-networking', '--disable-sync', '--metrics-recording-only',
+    `--user-data-dir=${join(SCRATCH, 'profile')}`,
     '--window-size=1000,1300', '--virtual-time-budget=20000', '--dump-dom', url.href,
   ]
   let dom

@@ -31,6 +31,22 @@ writeFileSync(
 )
 process.on('exit', () => rmSync(SCRATCH, { recursive: true, force: true }))
 
+// 0.6.0 storage isolation: point the plugin's `openStore` auto backend at a
+// private sqlite database inside this test's scratch dir (never the real
+// ~/.dsh/storages/daily_report.db) and restore the env on exit.
+const STORE_DIR = join(SCRATCH, 'store')
+const STORE_DB = join(STORE_DIR, 'daily_report.db')
+const savedDbEnv = process.env.DSH_DAILY_REPORT_DB
+const savedJsonEnv = process.env.DSH_DAILY_REPORT_JSON
+process.env.DSH_DAILY_REPORT_DB = STORE_DB
+process.env.DSH_DAILY_REPORT_JSON = join(STORE_DIR, 'daily_report.json')
+process.on('exit', () => {
+  if (savedDbEnv === undefined) delete process.env.DSH_DAILY_REPORT_DB
+  else process.env.DSH_DAILY_REPORT_DB = savedDbEnv
+  if (savedJsonEnv === undefined) delete process.env.DSH_DAILY_REPORT_JSON
+  else process.env.DSH_DAILY_REPORT_JSON = savedJsonEnv
+})
+
 let failures = 0
 let checks = 0
 function check(name, condition, detail = '') {
@@ -55,6 +71,15 @@ function excludesText(name, haystack, needle) {
 }
 
 const plugin = await import(pathToFileURL(join(PLUGIN_DIR, 'index.js')).href)
+
+// A second handle onto the SAME scratch database the plugin opened. `openStore`
+// auto now picks this private sqlite file (the fake in-memory storageDomain is
+// never consulted), so the persistence/fixture assertions below read and write
+// the real store. WAL keeps this connection in sync with the plugin's.
+const { openSqliteStore: openInspectStore } = await import(pathToFileURL(join(PLUGIN_DIR, 'lib/sqlite-store.js')).href)
+const { dailyReportDomain: inspectDomain } = await import(pathToFileURL(join(PLUGIN_DIR, 'lib/domain.js')).href)
+const inspectStore = openInspectStore({ path: STORE_DB, specs: inspectDomain.tables })
+process.on('exit', () => { try { inspectStore.close() } catch { /* already closed */ } })
 
 const recorded = { tools: [], routes: [], commands: [], schedules: [], effects: [] }
 const tables = new Map()
@@ -252,7 +277,7 @@ check('entries: missing-date edit is rejected (404)', crossNoDate.status === 404
 check('entries: unknown id edit is rejected (404)', crossMissing.status === 404 && crossMissing.json?.ok === false, `${crossMissing.status} ${crossMissing.text}`)
 check('entries: rejected edits leave both days unchanged',
   JSON.stringify(await listEntries(DAY)) === day1BeforeCross && JSON.stringify(await listEntries(DAY2)) === day2BeforeCross)
-check('entries: rejected edits leave no stray entry text', !JSON.stringify([...tableOf('entries').entries()].map(([, value]) => value)).includes('越期改写'))
+check('entries: rejected edits leave no stray entry text', !JSON.stringify([...inspectStore.entries.entries()].map(([, value]) => value)).includes('越期改写'))
 
 // Empty/overlong text and unknown categories must be refused without changing state.
 const beforeInvalid = JSON.stringify(await listEntries(DAY))
@@ -417,7 +442,7 @@ excludesText('categories: deleted category summary line is gone', afterDelete?.m
 // ------------------------------------------- private snapshot fixture (privacy) ---
 // Inject a rich snapshot directly, then trigger a real reweave through the entries route.
 // cwd/repo words are work / study / research so path guessing lands each item in its category.
-const reportTable = tableOf('reports')
+const reportTable = inspectStore.table
 const storedDay = reportTable.get(DAY)
 const recordedStats = { sessions: 4, turns: 12, userMessages: 12, toolCalls: 22, filesChanged: 7, commits: 3, todosDone: 2, todosOpen: 1 }
 const privateStudyTitle = '私有学习标题BETA'
@@ -630,11 +655,13 @@ const orderMd = renderModule.renderMarkdown(orderSnap, {
   entries: { done: [{ id: 'ord-entry', category: 'work', text: '排序测试工作条目' }], doing: [], note: [] },
   repos: [], categories: customCategories,
 })
-const summaryStart = orderMd.indexOf('## 总结')
-const summaryEnd = orderMd.indexOf('## 读写', summaryStart)
-const summaryText = orderMd.slice(summaryStart, summaryEnd)
-check('render: explicit order controls summary order', summaryText.indexOf('读写') >= 0 && summaryText.indexOf('读写') < summaryText.indexOf('搬砖') &&
-  summaryText.indexOf('搬砖') < summaryText.indexOf('探索'), summaryText)
+// 0.6.0: the per-category overview lines (the old '## 总结') moved into
+// '## 明细' → '### 分类概览'; the explicit-order check runs there now.
+const overviewStart = orderMd.indexOf('### 分类概览')
+const overviewEnd = orderMd.indexOf('\n## ', overviewStart + 1)
+const overviewText = orderMd.slice(overviewStart, overviewEnd < 0 ? orderMd.length : overviewEnd)
+check('render: explicit order controls overview order', overviewText.indexOf('读写') >= 0 && overviewText.indexOf('读写') < overviewText.indexOf('搬砖') &&
+  overviewText.indexOf('搬砖') < overviewText.indexOf('探索'), overviewText)
 includesText('render: custom work label is a detail heading', orderMd, '## 搬砖')
 excludesText('render: default work heading is not used with custom categories', orderMd, '## 工作')
 
@@ -663,8 +690,13 @@ const legacyWorkAt = legacyMd.indexOf('## 工作事项')
 const legacyNextHeading = legacyMd.indexOf('\n## ', legacyWorkAt + 1)
 const legacyWorkSection = legacyWorkAt >= 0 ? legacyMd.slice(legacyWorkAt, legacyNextHeading < 0 ? legacyMd.length : legacyNextHeading) : ''
 check('render: old entry key falls back into the first category', legacyWorkAt >= 0 && legacyWorkSection.includes('旧分类遗留条目'), legacyMd)
-check('render: unknown repo rule falls back to research without hiding the session', legacyMd.includes('旧仓库会话标题') &&
-  legacyMd.indexOf('旧仓库会话标题') > legacyMd.indexOf('## 个人研究'), legacyMd)
+// 0.6.0: the session narration moved inside 明细, so the fallback check looks
+// for the title under the 个人研究 section rather than after its first mention.
+const legacyDetail = legacyMd.split('## 明细')[1] ?? ''
+const legacyResearchAt = legacyDetail.indexOf('## 个人研究')
+const legacyNextResearchHeading = legacyDetail.indexOf('\n## ', legacyResearchAt + 1)
+const legacyResearchSection = legacyResearchAt >= 0 ? legacyDetail.slice(legacyResearchAt, legacyNextResearchHeading < 0 ? legacyDetail.length : legacyNextResearchHeading) : ''
+check('render: unknown repo rule falls back to research without hiding the session', legacyResearchSection.includes('旧仓库会话标题'), legacyMd)
 
 check('schema: domain is version 6 with preferences table', domainModule.dailyReportDomain.version === 6 && !!domainModule.dailyReportDomain.tables.preferences,
   JSON.stringify({ version: domainModule.dailyReportDomain.version, tables: Object.keys(domainModule.dailyReportDomain.tables) }))

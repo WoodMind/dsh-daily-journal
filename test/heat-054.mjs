@@ -1106,6 +1106,82 @@ console.log('\n0.5.4 heat: migrated 0.5.2 idle-recording and five level buckets 
   fakeNow = null
 }
 
+console.log('\n0.6.0 heat: the year switcher walks back through report years and never moves the selected day')
+{
+  pinClock(2026, 12, 17)
+  // 2012 is the leap year that begins on a Sunday, so its grid needs the 54th
+  // column (the same case heat-052 already proves). It doubles as the earliest
+  // report year here, which is what pins the ‹ button at the far end.
+  baseline({ reports: [heatRow('2026-12-17', 2, 1), heatRow('2025-06-15', 1, 0), heatRow('2012-02-29', 3, 0), heatRow('2012-12-31', 1, 1)] })
+  const rows = await renderTab()
+  const yearBtn = (rs, variant, aria) => buttonsOf(flatten(heatSection(rs, variant))).find((b) => b.props?.['aria-label'] === aria)
+  check('0.6.0 default: prev enabled (earliest report year 2012 < 2026), next disabled at the current year',
+    yearBtn(rows, 'wide', '上一年')?.props?.disabled !== true && yearBtn(rows, 'wide', '下一年')?.props?.disabled === true,
+    `prev=${yearBtn(rows, 'wide', '上一年')?.props?.disabled} next=${yearBtn(rows, 'wide', '下一年')?.props?.disabled}`)
+  yearBtn(rows, 'wide', '上一年')?.props?.onClick?.()
+  await sleep(15)
+  let step = await rerender()
+  check('0.6.0 back one year: meta reads 2025 年 in both layouts, selected day is still 2026-12-17',
+    heatMetaOf(step, 'wide') === '2025 年' && heatMetaOf(step, 'narrow') === '2025 年' && selectNamed(step, '选择日期')?.props?.value === '2026-12-17',
+    `${heatMetaOf(step, 'wide')} / selected=${selectNamed(step, '选择日期')?.props?.value}`)
+  check('0.6.0 2025 grid: 365 in-year dates, all clickable (a past year ends at 12-31, none future)',
+    ['narrow', 'wide'].every((variant) => allHeatCells(step, variant).filter((c) => isHeatButton(c) && String(c.props?.['data-date']).startsWith('2025-')).length === 365),
+    `narrow=${allHeatCells(step, 'narrow').filter((c) => isHeatButton(c) && String(c.props?.['data-date']).startsWith('2025-')).length} wide=${allHeatCells(step, 'wide').filter((c) => isHeatButton(c) && String(c.props?.['data-date']).startsWith('2025-')).length}`)
+  check('0.6.0 2025 grid: 2024-12-31 and 2026-01-01 are inert out-of-year spans',
+    ['narrow', 'wide'].every((variant) => isOutSpan(cellOf(allHeatCells(step, variant), '2024-12-31')) && isOutSpan(cellOf(allHeatCells(step, variant), '2026-01-01')) && cellOf(allHeatCells(step, variant), '2026-01-01')?.props?.onClick === undefined), '')
+  // is-recorded only marks a day that has a report but zero activity; an
+  // active recorded day carries its level instead.
+  check('0.6.0 2025 grid: 2025-06-15 is a level-1 button (recorded with activity), still not the selected day',
+    cellOf(allHeatCells(step, 'wide'), '2025-06-15')?.props?.['data-level'] === '1' && !cellClasses(cellOf(allHeatCells(step, 'wide'), '2025-06-15')).includes('is-selected'),
+    `level=${cellOf(allHeatCells(step, 'wide'), '2025-06-15')?.props?.['data-level']}`)
+  // Walk all the way back to the earliest report year (2012).
+  for (let i = 0; i < 13; i += 1) {
+    yearBtn(step, 'wide', '上一年')?.props?.onClick?.()
+    await sleep(10)
+    step = await rerender()
+  }
+  check('0.6.0 earliest year 2012: meta 2012 年, prev now disabled, next re-enabled',
+    heatMetaOf(step, 'wide') === '2012 年' && yearBtn(step, 'wide', '上一年')?.props?.disabled === true && yearBtn(step, 'wide', '下一年')?.props?.disabled !== true,
+    `meta=${heatMetaOf(step, 'wide')} prev=${yearBtn(step, 'wide', '上一年')?.props?.disabled} next=${yearBtn(step, 'wide', '下一年')?.props?.disabled}`)
+  check('0.6.0 earliest year 2012: leap grid uses 54 columns and holds both 02-29 and 12-31',
+    heatWeekTotal(step, 'wide') === 54 && cellOf(allHeatCells(step, 'wide'), '2012-02-29') !== undefined && cellOf(allHeatCells(step, 'wide'), '2012-12-31') !== undefined,
+    `weeks=${heatWeekTotal(step, 'wide')}`)
+  check('0.6.0 earliest year 2012: 02-29 is a level-2 button (3 activity) and 12-31 a level-1 button',
+    cellOf(allHeatCells(step, 'wide'), '2012-02-29')?.props?.['data-level'] === '2' && cellOf(allHeatCells(step, 'wide'), '2012-12-31')?.props?.['data-level'] === '1',
+    `feb=${cellOf(allHeatCells(step, 'wide'), '2012-02-29')?.props?.['data-level']} dec=${cellOf(allHeatCells(step, 'wide'), '2012-12-31')?.props?.['data-level']}`)
+  // Jumping forward to the current year: 2026 is an ordinary year (Thu start,
+  // 365 days) so it fits in 53 columns, and the switcher re-locks ‹ ›.
+  for (let i = 0; i < 14; i += 1) {
+    yearBtn(step, 'wide', '下一年')?.props?.onClick?.()
+    await sleep(10)
+    step = await rerender()
+  }
+  check('0.6.0 back at the current year: meta 2026 年, next disabled again, selected day never moved',
+    heatMetaOf(step, 'wide') === '2026 年' && yearBtn(step, 'wide', '下一年')?.props?.disabled === true && selectNamed(step, '选择日期')?.props?.value === '2026-12-17',
+    `${heatMetaOf(step, 'wide')} selected=${selectNamed(step, '选择日期')?.props?.value}`)
+  // Clicking a recorded day in a switched year selects it and snaps the grid
+  // back to that day's year.
+  cellOf(allHeatCells(step, 'wide'), '2026-01-01')?.props?.onClick?.()
+  await sleep(15)
+  step = await rerender()
+  check('0.6.0 click a grid day: selection follows and the year switcher stays on the clicked day year',
+    selectNamed(step, '选择日期')?.props?.value === '2026-01-01' && heatMetaOf(step, 'wide') === '2026 年' && cellOf(allHeatCells(step, 'wide'), '2026-01-01')?.props?.className?.includes('is-selected'),
+    `selected=${selectNamed(step, '选择日期')?.props?.value} meta=${heatMetaOf(step, 'wide')}`)
+  fakeNow = null
+}
+
+console.log('\n0.6.0 heat: with no reports at all the switcher is pinned to today year (both buttons disabled)')
+{
+  pinClock(2026, 12, 17)
+  baseline({ reports: [] })
+  const rows = await renderTab()
+  const yearBtn = (rs, variant, aria) => buttonsOf(flatten(heatSection(rs, variant))).find((b) => b.props?.['aria-label'] === aria)
+  check('0.6.0 no reports: meta is today year 2026 年 and both switcher buttons are disabled',
+    heatMetaOf(rows, 'wide') === '2026 年' && yearBtn(rows, 'wide', '上一年')?.props?.disabled === true && yearBtn(rows, 'wide', '下一年')?.props?.disabled === true,
+    `${heatMetaOf(rows, 'wide')} prev=${yearBtn(rows, 'wide', '上一年')?.props?.disabled} next=${yearBtn(rows, 'wide', '下一年')?.props?.disabled}`)
+  fakeNow = null
+}
+
 console.log(`\nheat-054: ${okCount} ok / ${failures.length} FAIL`)
 if (failures.length > 0) {
   for (const failure of failures) console.log(`  FAILED: ${failure}`)

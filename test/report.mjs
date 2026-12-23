@@ -131,15 +131,20 @@ check('the research group has its todo', groups.get('research').todosOpen.length
 // ------------------------------------------------------------- markdown ---
 const markdown = renderMarkdown(snapshot, { entries })
 const lines = markdown.split('\n')
-const summaryBlock = markdown.split('## 总结')[1].split('\n## ')[0]
+// 0.6.0: the report is 要点 → 关键进展 → 风险点 → 明细. The per-category
+// overview lines (the old '## 总结') moved into '## 明细' → '### 分类概览'.
+const detailBlock = markdown.split('## 明细')[1]
+const overviewBlock = detailBlock.split('### 分类概览')[1].split('\n## ')[0]
 
-ok('the report has a summary', markdown.includes('## 总结'))
+ok('the report has the 今日要点 section', markdown.includes('## 今日要点'))
+ok('the report has the 关键进展 section', markdown.includes('## 关键进展'))
+ok('the report folds the detail into 明细', markdown.includes('## 明细') && markdown.includes('<details>') && markdown.includes('</details>'))
 ok('the report has a work section', markdown.includes('## 工作'))
 ok('the report has a study section', markdown.includes('## 学习'))
 ok('the report has a research section', markdown.includes('## 个人研究'))
 check(
-  'the summary has exactly three lines',
-  summaryBlock.split('\n').filter((line) => line.trim().length > 0).length,
+  'the overview has exactly three lines',
+  overviewBlock.split('\n').filter((line) => line.trim().length > 0).length,
   3,
 )
 ok(
@@ -154,7 +159,38 @@ ok(
   'the research line counts the open todo',
   markdown.includes('- **个人研究**：1 个会话 · 1 次提交 · 进行中 1 项。重点：拆分超长页面'),
 )
-ok('the summary names highlights', markdown.includes('重点：拆分超长页面'))
+ok('the overview names highlights', markdown.includes('重点：拆分超长页面'))
+
+// ------------------------------------------------- 今日要点 (rule version) ---
+// Hand-written done lines lead; then completed todos; then commits. Every
+// number is the snapshot's own. Nothing is invented for a day that has no
+// result sentence to offer.
+const highlightsBlock = markdown.split('## 今日要点')[1].split('\n## ')[0]
+const highlightLines = highlightsBlock.split('\n').filter((line) => line.trim().startsWith('- '))
+ok(highlightLines.length <= 5, 'the rule-based highlights are at most five lines')
+ok('a hand-written done line leads the highlights', highlightLines[0] === '- 手写一条学习笔记')
+ok('a completed todo becomes a highlight', highlightLines.includes('- 完成待办：读一章书'))
+ok('a lone commit becomes a result sentence', highlightLines.includes('- 完成提交：修好对账表'))
+ok('the highlights stop at five lines', highlightLines.length === 4)
+ok('a risk-free day has no 风险点 section', !markdown.includes('## 风险点'))
+
+const emptyDay = renderMarkdown(
+  { from: snapshot.from, to: snapshot.to, sessions: [], commits: [], todos: [], stats: { sessions: 0, turns: 0, userMessages: 0, toolCalls: 0, filesChanged: 0, commits: 0, todosDone: 0, todosOpen: 0 } },
+  { entries: {} },
+)
+ok('a truly empty day says so in 今日要点', emptyDay.includes('- 今日没有记录。'))
+const noResultDay = renderMarkdown(
+  { ...snapshot, commits: [], todos: [] },
+  { entries: {} },
+)
+ok('a day with activity but no result sentence uses the neutral placeholder instead of inventing one', noResultDay.includes('- 今日暂无可提炼的结果句。'))
+
+// options.highlights is the reserved AI hook: a provided array replaces the
+// rule-based section wholesale.
+const aiReport = renderMarkdown(snapshot, { entries, highlights: ['AI 整理的一句话要点', '第二句'] })
+const aiHighlights = aiReport.split('## 今日要点')[1].split('\n## ')[0]
+ok('options.highlights replaces the rule-based highlights', aiHighlights.includes('- AI 整理的一句话要点') && aiHighlights.includes('- 第二句') && !aiHighlights.includes('- 手写一条学习笔记'))
+ok('a non-array highlights falls back to the rule version', renderMarkdown(snapshot, { entries, highlights: 'nope' }).includes('- 手写一条学习笔记'))
 
 // A highlight is an outcome the reader may never open the tab to see, so a
 // long commit subject is written in full instead of being clipped mid-word.
@@ -164,11 +200,11 @@ const longReport = renderMarkdown(
   { ...snapshot, commits: [{ repo: '/Users/liyu/work/web/healthy-finances', hash: 'ccc3333', time: day + 3000, subject: longSubject }] },
   { entries: {} },
 )
-const longSummary = longReport.split('## 总结')[1].split('\n## ')[0]
-ok('a highlight longer than 24 characters is shown in full', longSummary.includes(`重点：${longSubject}`))
-ok('the summary does not clip a highlight with an ellipsis', !longSummary.includes('…'))
+const longOverview = longReport.split('### 分类概览')[1].split('\n## ')[0]
+ok('a highlight longer than 24 characters is shown in full', longOverview.includes(`重点：${longSubject}`))
+ok('the overview does not clip a highlight with an ellipsis', !longOverview.includes('…'))
 
-// A checklist item nobody has started is not work in progress: the summary
+// A checklist item nobody has started is not work in progress: the overview
 // used to call both "进行中" and inflate the count of a busy-looking day.
 const mixedTodos = renderMarkdown(
   {
@@ -202,7 +238,16 @@ ok('the old overview is gone', !markdown.includes('## 数据概览'))
 ok('the old session table is gone', !markdown.includes('## 会话明细'))
 ok('the old error section is gone', !markdown.includes('## 遇到的错误'))
 ok('there is no stray table row separator', !markdown.includes('| ---'))
-ok('only commit hashes stay in backticks', (markdown.match(/`/g) ?? []).length === 4)
+ok('only commit hashes stay in backticks', (markdown.match(/`/g) ?? []).length === 8)
+
+// 关键进展 — 完成 / 在做 / 待办, flat across categories.
+const progressBlock = markdown.split('## 关键进展')[1].split('\n## 明细')[0]
+const progressDone = progressBlock.split('### 完成')[1]?.split('### ')[0] ?? ''
+const progressDoing = progressBlock.split('### 在做')[1]?.split('### ')[0] ?? ''
+ok('关键进展 has 完成 and 在做', progressBlock.includes('### 完成') && progressBlock.includes('### 在做'))
+ok('完成 holds the hand-written line, the completed todo and the commits', progressDone.includes('- 手写一条学习笔记') && progressDone.includes('- 完成待办：读一章书') && progressDone.includes('- 提交 `aaa1111` 修好对账表') && progressDone.includes('- 提交 `bbb2222` 拆分超长页面'))
+ok('在做 holds the in-progress todo and both session narrations', progressDoing.includes('- 打磨图表') && progressDoing.includes('- **healthy-finances** — 把对账表修好') && progressDoing.includes('- **react19Vite8** — 总结项目'))
+ok('an empty 待办 subsection is omitted', !progressBlock.includes('### 待办'))
 
 // An empty category stays out of the detail but is still named in the summary.
 const onlyWork = renderMarkdown(
@@ -322,7 +367,10 @@ ok(
   withMeetings.includes('- 09:00–09:45 · 周例会（45 分钟）') && withMeetings.includes('- 14:00–15:00 · 设计评审（1 小时）'),
 )
 ok('meetings are sorted by start time even when the snapshot is out of order', withMeetings.indexOf('周例会（45 分钟）') < withMeetings.indexOf('设计评审（1 小时）'))
-ok('the meeting subsection comes before the completed items', withMeetings.indexOf('### 腾讯会议') < withMeetings.indexOf('### 完成'))
+// 0.6.0: the per-category detail (meetings first, then 完成/进行中/待开始/在做/备注)
+// now lives inside 明细, so the ordering check runs within the detail block.
+const detailMeetings = withMeetings.split('## 明细')[1]
+ok('the meeting subsection comes before the completed items', detailMeetings.indexOf('### 腾讯会议') < detailMeetings.indexOf('### 完成'))
 ok('a report without meetings does not gain an empty meeting subsection', !markdown.includes('### 腾讯会议'))
 ok('category groups carry an empty meeting list when there are none', groups.get('work').meetings.length === 0)
 
@@ -454,6 +502,47 @@ ok(
   'the meeting row limit still caps meetings whose summaries exist',
   notedMany.includes('### 腾讯会议') && notedMany.includes('摘要 19') && !notedMany.includes('摘要 20') && notedMany.includes('- …… 另有 2 场会议'),
 )
+
+// ------------------------------------------------------------- 风险点 ---
+// Risk is a rule block over what the snapshot already knows: sessions that hit
+// errors, a pending backlog over threshold, and meeting reads that failed. A
+// risk-free day gets no section at all.
+const riskySnapshot = {
+  ...snapshot,
+  sessions: [
+    { id: 's-work-1111', title: '工作会话', cwd: '/Users/liyu/work/web/healthy-finances', turns: 4, excerpts: ['把对账表修好'], errors: ['命令失败：npm test 超时', '连接被拒绝'] },
+    { id: 's-research-2222', title: '', cwd: '/Users/liyu/person/react19Vite8', turns: 9, excerpts: ['总结项目'], errors: ['git 拉取失败'] },
+  ],
+  todos: [
+    { content: '读一章书', status: 'completed', cwd: '/Users/liyu/study/rust-book' },
+    ...Array.from({ length: 6 }, (_, index) => ({ content: `积压的待办 ${index}`, status: 'pending', cwd: '/Users/liyu/person/react19Vite8' })),
+  ],
+  meetings: [{ id: 'm-fail', subject: '设计评审', start: day + 14 * 3600000, end: day + 15 * 3600000, durationMinutes: 60, summaryStatus: 'unavailable' }],
+  meetingStatus: { ok: false, code: 'auth-failed', error: '未登录', at: day },
+}
+const riskyReport = renderMarkdown(riskySnapshot, { entries: {} })
+const riskBlock = riskyReport.split('## 风险点')[1].split('\n## 明细')[0]
+ok('a risky day gets a 风险点 section before 明细', riskyReport.includes('## 风险点') && riskyReport.indexOf('## 风险点') < riskyReport.indexOf('## 明细'))
+ok('session errors are counted with their sessions named', riskBlock.includes('- 2 个会话出现错误（已记录 3 条）：'))
+ok('a pending backlog over threshold is a risk', riskBlock.includes('- 待开始待办积压 6 项（超过 5 项），注意排期'))
+ok('a failed meeting read is a risk', riskBlock.includes('- 腾讯会议信息读取失败，今天的会议可能有遗漏'))
+ok('unreadable meeting notes are a risk', riskBlock.includes('纪要读取失败：「设计评审」'))
+ok('the rule-based highlights still lead on a risky day', riskyReport.includes('## 今日要点') && riskyReport.split('## 今日要点')[1].split('\n## ')[0].includes('- 完成待办：读一章书'))
+
+// A pending backlog at or below threshold is not a risk.
+const calmReport = renderMarkdown(
+  { ...snapshot, todos: [{ content: '还行的待办', status: 'pending', cwd: '/Users/liyu/work/web/healthy-finances' }] },
+  { entries: {} },
+)
+ok('a backlog at or below the threshold stays out of 风险点', !calmReport.includes('## 风险点'))
+
+// ------------------------------------------------------------ docx format ---
+// The docx parser only knows headings, paragraphs, lists, tables and quotes;
+// <details> would leak into the document as plain text, so format:'docx' emits
+// 明细 unfolded.
+const docxReport = renderMarkdown(snapshot, { entries, format: 'docx' })
+ok('the docx format does not fold 明细', !docxReport.includes('<details>') && docxReport.includes('## 明细') && docxReport.includes('### 分类概览'))
+ok('the docx format keeps the three top sections', docxReport.includes('## 今日要点') && docxReport.includes('## 关键进展') && docxReport.includes('- 手写一条学习笔记'))
 
 console.log('')
 if (failures > 0) {

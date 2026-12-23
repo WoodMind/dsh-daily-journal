@@ -1108,7 +1108,7 @@ async function busyLockTests() {
   const firstSelect = selectNamed(rows, '选择日期')
   check('0.5.3 race baseline starts on the latest report day with two days listed',
     firstSelect?.props?.value === YESTERDAY && optionTexts(firstSelect).length === 3 &&
-    optionTexts(firstSelect).some((x) => x.includes('昨天')) && optionTexts(firstSelect).some((x) => x.includes('12-15')),
+    optionTexts(firstSelect).some((x) => x.includes('昨天')) && optionTexts(firstSelect).some((x) => x.includes(DAY_OLDER.slice(5))),
     `${firstSelect?.props?.value} ${JSON.stringify(optionTexts(firstSelect))}`)
   let pencil = itemEditBtn(rows, 'A 日条目')
   const returnId = pencil?.props?.id

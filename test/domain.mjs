@@ -9,6 +9,29 @@
 // unit lacks, bumps the unit to the build's version, and validates writes
 // through each table's `valueSchema`. No file, no network, no real storage.
 import { dailyReportDomain, openStore, preferenceRecord, tmeetRecord, reportRecord } from '../lib/domain.js'
+import { openSqliteStore, tableSizes } from '../lib/sqlite-store.js'
+import { mkdtempSync, rmSync, writeFileSync, existsSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+// 0.6.0 storage isolation (defense in depth): every `openStore` call below
+// passes an explicit `backend` and/or `sqlitePath`/`jsonPath`, but the env
+// vars still guard against any code path that falls through to
+// `defaultSqlitePath()` / `defaultJsonPath()`. Point them at an empty scratch
+// dir for the duration of this file and restore on exit, so nothing can ever
+// reach the real ~/.dsh/storages/daily_report.db or its legacy json file.
+const SCRATCH = mkdtempSync(join(tmpdir(), 'dr-domain-env-'))
+const savedDbEnv = process.env.DSH_DAILY_REPORT_DB
+const savedJsonEnv = process.env.DSH_DAILY_REPORT_JSON
+process.env.DSH_DAILY_REPORT_DB = join(SCRATCH, 'daily_report.db')
+process.env.DSH_DAILY_REPORT_JSON = join(SCRATCH, 'daily_report.json')
+process.on('exit', () => {
+  if (savedDbEnv === undefined) delete process.env.DSH_DAILY_REPORT_DB
+  else process.env.DSH_DAILY_REPORT_DB = savedDbEnv
+  if (savedJsonEnv === undefined) delete process.env.DSH_DAILY_REPORT_JSON
+  else process.env.DSH_DAILY_REPORT_JSON = savedJsonEnv
+  rmSync(SCRATCH, { recursive: true, force: true })
+})
 
 let failures = 0
 
@@ -171,7 +194,7 @@ for (const updatedAt of ['now', null, NaN, Infinity, -Infinity, {}, []]) {
 console.log('--- older units load and migrate ---')
 for (const version of [1, 2, 3, 4, 5]) {
   const host = memoryHost(seedUnit(version))
-  const store = await openStore(host.ctx)
+  const store = await openStore(host.ctx, { backend: 'json' })
   const report = store.table.get('2026-12-15')
   check(`unit v${version}: opens and the stored report is intact`, report?.date === '2026-12-15' && report?.stats?.sessions === 2 && String(report?.markdown).startsWith('# 日报'))
   check(`unit v${version}: the unit is marked as version 6 after opening`, host.unit.version === 6, String(host.unit.version))
@@ -197,7 +220,7 @@ for (const version of [1, 2, 3, 4, 5]) {
 for (const version of [0, 7, 99]) {
   const host = memoryHost(seedUnit(4))
   host.unit.version = version
-  const error = await openStore(host.ctx).then(() => null, (failure) => failure)
+  const error = await openStore(host.ctx, { backend: 'json' }).then(() => null, (failure) => failure)
   check(`unit v${version}: refused as incompatible`, error instanceof Error && /not compatible/.test(error.message), String(error?.message))
   check(`unit v${version}: its stored version is left untouched`, host.unit.version === version, String(host.unit.version))
 }
@@ -207,7 +230,7 @@ for (const version of [0, 7, 99]) {
 console.log('--- saving and reading tmeet ---')
 {
   const host = memoryHost(seedUnit(4))
-  const store = await openStore(host.ctx)
+  const store = await openStore(host.ctx, { backend: 'json' })
   check('openStore exposes a tmeet accessor beside schedule', typeof store.tmeet?.get === 'function' && typeof store.tmeet?.put === 'function' && typeof store.schedule?.get === 'function')
   equal(
     'openStore returns all seven table accessors: reports, targets, repos, entries, schedule, tmeet, preferences',
@@ -235,7 +258,7 @@ console.log('--- saving and reading tmeet ---')
   await store.close()
 
   // Re-open the same unit: the choice survives a restart, and the version stays 5.
-  const reopened = await openStore(host.ctx)
+  const reopened = await openStore(host.ctx, { backend: 'json' })
   equal('a saved disabled choice survives a reopen', reopened.tmeet.get('tmeet'), { enabled: false, updatedAt: 1700000000001 })
   check('reopening keeps the unit at version 6', host.unit.version === 6, String(host.unit.version))
   check('the earlier report is still there after the tmeet write', reopened.table.get('2026-12-15')?.date === '2026-12-15')
@@ -245,13 +268,13 @@ console.log('--- saving and reading tmeet ---')
 console.log('--- preferences persist ---')
 {
   const host = memoryHost(seedUnit(4))
-  const store = await openStore(host.ctx)
+  const store = await openStore(host.ctx, { backend: 'json' })
   const categories = [{ key: 'work', label: '工作', builtin: true }]
   await store.preferences.put('categories', { value: categories })
   await store.preferences.put('calendarCategories', { value: ['work'] })
   check('a preference row is stored only under its key', store.preferences.size === 2 && store.preferences.keys().includes('categories'))
   await store.close()
-  const reopened = await openStore(host.ctx)
+  const reopened = await openStore(host.ctx, { backend: 'json' })
   equal('the saved category list survives a reopen', reopened.preferences.get('categories')?.value, categories)
   equal('the saved calendar scope survives a reopen', reopened.preferences.get('calendarCategories')?.value, ['work'])
   await reopened.close()
@@ -264,7 +287,7 @@ for (const enabled of ['false', 1, null]) {
   const unit = seedUnit(4)
   unit.tables.tmeet = new Map([['tmeet', { enabled, updatedAt: 1 }]])
   const host = memoryHost(unit)
-  const store = await openStore(host.ctx)
+  const store = await openStore(host.ctx, { backend: 'json' })
   const raw = store.tmeet.get('tmeet')
   const error = thrown(() => tmeetRecord.parse(raw))
   check(`a stored enabled=${JSON.stringify(enabled)} is rejected when parsed`, error instanceof Error && /expected a boolean/.test(error.message), String(error?.message))
@@ -273,10 +296,102 @@ for (const enabled of ['false', 1, null]) {
 {
   const unit = seedUnit(4)
   unit.tables.tmeet = new Map([['tmeet', { enabled: false, updatedAt: 'yesterday' }]])
-  const store = await openStore(memoryHost(unit).ctx)
+  const store = await openStore(memoryHost(unit).ctx, { backend: 'json' })
   const error = thrown(() => tmeetRecord.parse(store.tmeet.get('tmeet')))
   check('a stored updatedAt that is not a number is rejected when parsed', error instanceof Error && /expected a finite number/.test(error.message), String(error?.message))
   await store.close()
+}
+
+// ------------------------------------------------------ sqlite persistence ---
+
+console.log('--- sqlite persistence layer ---')
+{
+  const dir = mkdtempSync(join(tmpdir(), 'dr-domain-test-'))
+  const dbPath = join(dir, 'daily_report.db')
+  try {
+    // A fresh database opens with all seven tables empty.
+    const store = openSqliteStore({ path: dbPath, specs: dailyReportDomain.tables })
+    equal('a fresh sqlite database has all seven tables empty', tableSizes(store), { reports: 0, targets: 0, repos: 0, entries: 0, schedule: 0, tmeet: 0, preferences: 0 })
+
+    // A report round-trips with its snapshot extras intact.
+    const report = reportRecord.parse({ date: '2026-12-23', status: 'ready', markdown: '# 日报', snapshot: { coverage: 0.9, meetings: [], meetingStatus: { ok: true, at: 1 } }, stats: { sessions: 2 } })
+    await store.table.put('2026-12-23', report)
+    const read = store.table.get('2026-12-23')
+    check('a stored report reads back with its date and markdown', read?.date === '2026-12-23' && read?.markdown === '# 日报')
+    check('snapshot fields the schema does not declare survive', read?.snapshot?.coverage === 0.9 && read?.snapshot?.meetingStatus?.ok === true)
+    equal('schema defaults are applied on write', read?.entries, { done: [], doing: [], note: [] })
+
+    // Validation rejects corrupt values and leaves the previous row alone.
+    const corrupt = await store.tmeet.put('tmeet', { enabled: 'false', updatedAt: 1 }).then(() => null, (failure) => failure)
+    check('a corrupt tmeet value is refused on write', corrupt instanceof Error && /expected a boolean/.test(corrupt.message), String(corrupt?.message))
+    check('the refused write did not create a row', store.tmeet.get('tmeet') === undefined && store.tmeet.size === 0)
+
+    // Persistence across a close/reopen.
+    await store.schedule.put('schedule', { enabled: true, time: '09:00' })
+    await store.close()
+    const reopened = openSqliteStore({ path: dbPath, specs: dailyReportDomain.tables })
+    check('the report survives a close and reopen', reopened.table.get('2026-12-23')?.markdown === '# 日报')
+    equal('the schedule survives a close and reopen', reopened.schedule.get('schedule'), { enabled: true, time: '09:00', updatedAt: 0 })
+    await reopened.close()
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
+// ------------------------------------------------------------ openStore backends ---
+
+console.log('--- openStore backend selection ---')
+{
+  const dir = mkdtempSync(join(tmpdir(), 'dr-domain-open-'))
+  const dbPath = join(dir, 'daily_report.db')
+  const jsonPath = join(dir, 'daily_report.json')
+  try {
+    // No storageDomain and no database file yet: auto starts sqlite and
+    // creates the file, because there is no json backend to fall back to.
+    let store = await openStore({}, { backend: 'auto', sqlitePath: dbPath })
+    check('auto with no storageDomain and no database starts sqlite', store.table.size === 0)
+    check('choosing sqlite creates the database file', existsSync(dbPath))
+    await store.table.put('2026-12-23', { date: '2026-12-23', status: 'ready', markdown: '# 日报' })
+    await store.close()
+
+    // The database now holds data: auto picks sqlite again and the row is there.
+    store = await openStore({}, { backend: 'auto', sqlitePath: dbPath })
+    check('auto with data in the database picks sqlite', store.table.get('2026-12-23')?.markdown === '# 日报')
+    await store.close()
+
+    // A legacy json file with data and no storageDomain: there is no json
+    // backend to fall back to, so sqlite is created and wins.
+    const emptyDb = join(dir, 'empty.db')
+    writeFileSync(jsonPath, JSON.stringify({ unit: { name: 'daily_report', version: 6 }, tables: { reports: { '2026-12-22': { date: '2026-12-22', status: 'ready', markdown: '# old' } }, targets: {}, repos: {}, entries: {}, schedule: {}, tmeet: {}, preferences: {} } }))
+    store = await openStore({}, { backend: 'auto', sqlitePath: emptyDb, jsonPath })
+    check('auto with a non-empty json file and no storageDomain stays on sqlite', store.table.size === 0)
+    await store.close()
+
+    // The same situation with a storageDomain present: the json file wins
+    // until the migration script moves the data over.
+    const fakeDomain = {
+      table(name) {
+        const map = new Map()
+        if (name === 'reports') map.set('2026-12-22', { date: '2026-12-22', status: 'ready', markdown: '# old' })
+        return { get: (k) => map.get(k), put: async (k, v) => map.set(k, v), delete: async (k) => map.delete(k), entries: () => map.entries(), keys: () => [...map.keys()], get size() { return map.size } }
+      },
+      close: async () => {},
+    }
+    const ctx = { storageDomain: { async open() { return fakeDomain } } }
+    store = await openStore(ctx, { backend: 'auto', sqlitePath: emptyDb, jsonPath })
+    check('auto with an empty database and a non-empty json file falls back to json', store.table.get('2026-12-22')?.markdown === '# old')
+    await store.close()
+
+    // Forced backends.
+    store = await openStore(ctx, { backend: 'json' })
+    check('backend=json opens through the host storageDomain', typeof store.table.get === 'function')
+    await store.close()
+    store = await openStore({}, { backend: 'sqlite', sqlitePath: dbPath })
+    check('backend=sqlite opens the database directly', store.table.get('2026-12-23')?.markdown === '# 日报')
+    await store.close()
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 }
 
 console.log('')

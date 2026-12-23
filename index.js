@@ -25,11 +25,13 @@ import { createTmeetLogin } from './lib/tmeet-login.js'
 import { categoryGroups, renderMarkdown } from './lib/render.js'
 import { pushTo } from './lib/push.js'
 import { renderDocx } from './lib/docx.js'
+import { toCsv } from './lib/csv.js'
+import { renderXlsx } from './lib/xlsx.js'
 import { PUSH_KINDS, labelOf, normaliseTarget, redactTarget } from './lib/targets.js'
 import { enabledRepos, expandPath, normaliseRepo, repoLabel } from './lib/repos.js'
 import { entriesOf, hasEntries, normaliseEntry, entryKey } from './lib/entries.js'
 import { descriptionOf, renderIcs, summaryOf } from './lib/ics.js'
-import { scopedManualMarkdown } from './lib/manual.js'
+import { manualSections, scopedManualMarkdown } from './lib/manual.js'
 import { writeCalendarEvent } from './lib/calendar.js'
 import { catchUpDate, deliverDailyReport, startDailyRunner } from './lib/scheduler.js'
 import { dayWindow, localDateKey, shiftDate, windowOf } from './lib/dates.js'
@@ -54,7 +56,7 @@ export const inject = ['tools', 'sessionQuery', 'storageDomain']
  * Reports written by an older renderer are re-rendered from their snapshot
  * when the plugin loads, so a fix reaches reports that already exist.
  */
-const RENDER_VERSION = 9
+const RENDER_VERSION = 10
 
 /** Longest manual report body accepted by `report-edit`, in characters. */
 const MAX_REPORT_MARKDOWN = 200000
@@ -560,6 +562,125 @@ export async function apply(ctx, config) {
     return record
   }
 
+  /**
+   * Pull one `## `-level section out of a report's Markdown. The section runs
+   * until the next `## ` heading; `### ` sub-headings stay inside it. This is
+   * how the table exports read the report's own three sections (要点/进展/风险)
+   * instead of re-deriving counts from the snapshot.
+   * @param {string} markdown - the report's Markdown.
+   * @param {string} heading - the heading text, without the `## ` prefix.
+   * @returns {string[]} the section's `- ` bullet items, markdown stripped.
+   */
+  function sectionItemsOf(markdown, heading) {
+    const lines = String(markdown ?? '').split('\n')
+    const start = lines.findIndex((line) => line.trim() === `## ${heading}`)
+    if (start === -1) return []
+    const items = []
+    for (let index = start + 1; index < lines.length; index += 1) {
+      const line = lines[index]
+      if (/^## /.test(line)) break
+      const bullet = /^\s*-\s+(.*)$/.exec(line)
+      if (bullet) items.push(bullet[1].trim())
+    }
+    return items
+  }
+
+  /**
+   * The report's three sections as plain text, ready for a table cell.
+   * @param {object} record - a stored report.
+   * @returns {{ highlights: string[], progress: { done: string[], doing: string[], todo: string[] }, risks: string[] }}
+   */
+  function reportSectionsOf(record) {
+    const markdown = record.markdown ?? ''
+    const progressMarkdown = (() => {
+      const lines = markdown.split('\n')
+      const start = lines.findIndex((line) => line.trim() === '## 关键进展')
+      if (start === -1) return ''
+      const collected = []
+      for (let index = start + 1; index < lines.length; index += 1) {
+        if (/^## /.test(lines[index])) break
+        collected.push(lines[index])
+      }
+      return collected.join('\n')
+    })()
+    const subItems = (heading) => {
+      const lines = progressMarkdown.split('\n')
+      const start = lines.findIndex((line) => line.trim() === `### ${heading}`)
+      if (start === -1) return []
+      const items = []
+      for (let index = start + 1; index < lines.length; index += 1) {
+        if (/^### /.test(lines[index])) break
+        const bullet = /^\s*-\s+(.*)$/.exec(lines[index])
+        if (bullet) items.push(bullet[1].trim())
+      }
+      return items
+    }
+    return {
+      highlights: sectionItemsOf(markdown, '今日要点'),
+      progress: { done: subItems('完成'), doing: subItems('在做'), todo: subItems('待办') },
+      risks: sectionItemsOf(markdown, '风险点'),
+    }
+  }
+
+  /**
+   * The day's highlights as one human sentence: the first two to three result
+   * lines joined with a semicolon. Used by the 历史日报 sheet's summary column.
+   * @param {string[]} highlights - the day's 要点 bullets.
+   * @returns {string} the summary.
+   */
+  function highlightSummaryOf(highlights) {
+    const items = (Array.isArray(highlights) ? highlights : []).slice(0, 3).map((item) => String(item ?? '').trim()).filter((item) => item.length > 0)
+    return items.join('；')
+  }
+
+  /**
+   * One day's 历史日报 row: date, highlight summary, and the three section
+   * counts. Plain values, for the CSV export.
+   * @param {object} record - a stored report.
+   * @returns {Array<unknown>} the row.
+   */
+  function historyRowOf(record) {
+    const sections = reportSectionsOf(record)
+    return [
+      record.date ?? '',
+      highlightSummaryOf(sections.highlights),
+      sections.progress.done.length,
+      sections.progress.doing.length,
+      sections.risks.length,
+    ]
+  }
+
+  /**
+   * The 历史日报 header row.
+   * @returns {Array<string>} the header.
+   */
+  function historyHeader() {
+    return ['日期', '今日要点（摘要）', '完成', '在做', '风险']
+  }
+
+  /**
+   * One stored report as a CSV document: the day's 要点/进展/风险 as rows, then
+   * the 历史日报 table. UTF-8 with a BOM, CRLF endings.
+   * @param {object} record - the day whose report leads the document.
+   * @param {Array<object>} [history] - the days for the 历史日报 table; defaults
+   *   to just the leading record.
+   * @returns {string} the CSV text.
+   */
+  function reportToCsv(record, history) {
+    const sections = reportSectionsOf(record)
+    const rows = [['分段', '内容']]
+    for (const item of sections.highlights) rows.push(['今日要点', item])
+    for (const item of sections.progress.done) rows.push(['关键进展 · 完成', item])
+    for (const item of sections.progress.doing) rows.push(['关键进展 · 在做', item])
+    for (const item of sections.progress.todo) rows.push(['关键进展 · 待办', item])
+    for (const item of sections.risks) rows.push(['风险点', item])
+    rows.push([])
+    rows.push(historyHeader())
+    const days = Array.isArray(history) && history.length > 0 ? history : [record]
+    for (const day of days) rows.push(historyRowOf(day))
+    return toCsv(rows)
+  }
+
   /** Read one stored report. */
   function read(date) {
     return store.table.get(date)
@@ -581,21 +702,127 @@ export async function apply(ctx, config) {
   }
 
   /**
+   * Every stored report within an inclusive [from, to] date range, newest
+   * first. Used by the range and all-history exports.
+   * @param {string} [from] - inclusive start, `YYYY-MM-DD`.
+   * @param {string} [to] - inclusive end, `YYYY-MM-DD`.
+   * @returns {Array<object>} the records.
+   */
+  function recordsBetween(from, to) {
+    const rows = []
+    for (const [, record] of store.table.entries()) {
+      const date = record.date ?? ''
+      if (from !== undefined && date < from) continue
+      if (to !== undefined && date > to) continue
+      rows.push(record)
+    }
+    rows.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0))
+    return rows
+  }
+
+  /**
+   * Resolve an export range into the records it covers and the file's name
+   * stem. `today` is the single `date`; `range` is `{ from, to }`; `all` is the
+   * whole history. The leading record is the day the 日报 sheet shows.
+   * @param {string} date - the selected day.
+   * @param {{ kind?: string, from?: string, to?: string }} [scope] - the range.
+   * @returns {{ records: Array<object>, stem: string }}
+   */
+  function resolveExportScope(date, scope) {
+    const kind = scope?.kind ?? 'today'
+    if (kind === 'all') {
+      const records = recordsBetween()
+      if (records.length === 0) throw new Error('no reports to export')
+      return { records, stem: '日报-全部' }
+    }
+    if (kind === 'range') {
+      const from = String(scope?.from ?? date)
+      const to = String(scope?.to ?? date)
+      const records = recordsBetween(from, to)
+      if (records.length === 0) throw new Error(`no report between ${from} and ${to}`)
+      return { records, stem: `日报-${from}至${to}` }
+    }
+    const record = read(date)
+    if (record === undefined) throw new Error(`no report for ${date}`)
+    return { records: [record], stem: `日报-${date}` }
+  }
+
+  /**
+   * The 日报 sheet's rows: a header, then one row per section item with the
+   * section title in column A. Risk items carry the danger tint.
+   * @param {object} record - the leading day's report.
+   * @returns {Array<Array<{ value: unknown, style?: string }>>} the rows.
+   */
+  function daySheetRowsOf(record) {
+    const sections = reportSectionsOf(record)
+    const rows = [[{ value: '分段', style: 'header' }, { value: '内容', style: 'header' }]]
+    const push = (title, items, style) => {
+      for (const item of items) rows.push([{ value: title, style: 'section' }, { value: item, style }])
+    }
+    push('今日要点', sections.highlights, 'band')
+    push('关键进展 · 完成', sections.progress.done, 'band')
+    push('关键进展 · 在做', sections.progress.doing, 'band')
+    push('关键进展 · 待办', sections.progress.todo, 'band')
+    push('风险点', sections.risks, 'risk')
+    return rows
+  }
+
+  /**
+   * The 历史日报 sheet's rows: a header, then one row per day.
+   * @param {Array<object>} records - the days, newest first.
+   * @returns {Array<Array<{ value: unknown, style?: string }>>} the rows.
+   */
+  function historySheetRowsOf(records) {
+    const rows = [historyHeader().map((value) => ({ value, style: 'header' }))]
+    records.forEach((record, index) => {
+      const [date, summary, done, doing, risks] = historyRowOf(record)
+      const band = index % 2 === 0 ? 'band' : undefined
+      rows.push([
+        { value: date, style: band },
+        { value: summary, style: band },
+        { value: done, style: done === 0 && band ? 'numBand' : band ? 'numBand' : 'num' },
+        { value: doing, style: band ? 'numBand' : 'num' },
+        { value: risks, style: band ? 'numBand' : 'num' },
+      ])
+    })
+    return rows
+  }
+
+  /**
    * Write one report to disk.
    * @param {string} date - the report's day.
    * @param {string} [dir] - destination directory override.
-   * @param {'md'|'docx'} [format] - output format; Markdown when omitted.
+   * @param {'md'|'docx'|'csv'|'xlsx'} [format] - output format; Markdown when omitted.
+   * @param {{ kind?: 'today'|'range'|'all', from?: string, to?: string }} [scope] -
+   *   the export range; defaults to the single `date`.
    * @returns {Promise<string>} the written path.
    */
-  async function exportReport(date, dir, format) {
-    const record = read(date)
-    if (record === undefined) throw new Error(`no report for ${date}`)
+  async function exportReport(date, dir, format, scope) {
     const directory = exportDirOf(config, dir)
-    const extension = format === 'docx' ? 'docx' : 'md'
-    const file = join(directory, `${date}.${extension}`)
+    const extension = format === 'docx' ? 'docx' : format === 'csv' ? 'csv' : format === 'xlsx' ? 'xlsx' : 'md'
+    // Markdown and Word stay single-day: they are the report's own prose, and a
+    // range of them is just several files. The table formats carry a range.
+    if (extension === 'md' || extension === 'docx') {
+      const record = read(date)
+      if (record === undefined) throw new Error(`no report for ${date}`)
+      const file = join(directory, `${date}.${extension}`)
+      await mkdir(dirname(file), { recursive: true })
+      if (extension === 'docx') await writeFile(file, renderDocx(record.markdown))
+      else await writeFile(file, record.markdown, 'utf8')
+      return file
+    }
+    const { records, stem } = resolveExportScope(date, scope)
+    const lead = records[0]
+    const file = join(directory, `${stem}.${extension}`)
     await mkdir(dirname(file), { recursive: true })
-    if (extension === 'docx') await writeFile(file, renderDocx(record.markdown))
-    else await writeFile(file, record.markdown, 'utf8')
+    if (extension === 'csv') await writeFile(file, reportToCsv(lead, records), 'utf8')
+    else {
+      const sheets = [{ name: '日报', rows: daySheetRowsOf(lead), widths: [16, 72] }]
+      // A single-day export gets only the 日报 sheet; a range or the whole
+      // history also gets the 历史日报 table.
+      if (records.length > 1) sheets.push({ name: '历史日报', rows: historySheetRowsOf(records), widths: [12, 46, 8, 8, 8] })
+      await writeFile(file, renderXlsx(sheets))
+    }
     return file
   }
 
@@ -1045,7 +1272,7 @@ export async function apply(ctx, config) {
             description:
               'Read or build the DSH daily report: a day of work folded from session logs, file changes, git commits and todos. ' +
               'Actions: "build" collects and stores the report for a date (default yesterday), "read" returns the stored Markdown, ' +
-              '"list" lists stored dates, "export" writes the report into a directory as Markdown or Word, "export-ics" puts the ' +
+              '"list" lists stored dates, "export" writes the report into a directory as Markdown, Word, CSV or Excel, "export-ics" puts the ' +
               'report into Calendar.app as an all-day event and leaves an .ics beside it, "push" delivers it to every enabled push target, "targets" lists them, "add-target" ' +
               'and "remove-target" manage them, "repos"/"add-repo"/"remove-repo" manage the directories git history is read from, and ' +
               '"entries"/"add-entry"/"remove-entry" manage lines the user dictated by hand. ' +
@@ -1083,8 +1310,21 @@ export async function apply(ctx, config) {
               },
               format: {
                 type: 'string',
-                enum: ['md', 'docx'],
+                enum: ['md', 'docx', 'csv', 'xlsx'],
                 description: 'For "export": output format. Defaults to "md".',
+              },
+              range: {
+                type: 'string',
+                enum: ['today', 'all'],
+                description: 'For "export" (csv/xlsx): "today" (default) exports the one day; "all" exports the whole history. A custom from/to range is panel-only.',
+              },
+              from: {
+                type: 'string',
+                description: 'For "export": range start as YYYY-MM-DD (with "to"), for a custom range.',
+              },
+              to: {
+                type: 'string',
+                description: 'For "export": range end as YYYY-MM-DD (with "from"), for a custom range.',
               },
               url: {
                 type: 'string',
@@ -1252,7 +1492,12 @@ export async function apply(ctx, config) {
                   }
                 }
                 if (action === 'export') {
-                  const file = await exportReport(date, args.dir, args.format)
+                  const scope = args.from || args.to
+                    ? { kind: 'range', from: args.from, to: args.to }
+                    : args.range === 'all'
+                      ? { kind: 'all' }
+                      : { kind: 'today' }
+                  const file = await exportReport(date, args.dir, args.format, scope)
                   return { ok: true, action, date, file, message: `已导出到 ${file}` }
                 }
                 if (action === 'export-ics') {
@@ -1727,7 +1972,11 @@ export async function apply(ctx, config) {
                     // Fall back to the configured directory.
                   }
                 }
-                const file = await exportReport(date, dir, body.format)
+                const scope =
+                  typeof body.range === 'string' && body.range.length > 0
+                    ? { kind: body.range, from: body.from, to: body.to }
+                    : undefined
+                const file = await exportReport(date, dir, body.format, scope)
                 sendJson(res, 200, { ok: true, file })
                 return
               }

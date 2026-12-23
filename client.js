@@ -28,6 +28,13 @@ window.__ModuleLoader__.load({
       export: '导出',
       menuFormatMd: 'Markdown',
       menuFormatDocx: 'Word',
+      menuFormatCsv: 'CSV',
+      menuFormatXlsx: 'Excel',
+      menuRangeToday: '当天',
+      menuRangeAll: '全部',
+      menuRangeCustom: '自定义范围',
+      rangeFrom: '起',
+      rangeTo: '止',
       push: '推送',
       refresh: '刷新',
       loading: '加载中……',
@@ -230,6 +237,8 @@ window.__ModuleLoader__.load({
       heatAria: '每天记录活跃度的日历热力图',
       heatSummary: '今年已记录 {n} 天 · 最长连续 {m} 天',
       heatYear: '{year} 年',
+      heatPrevYear: '上一年',
+      heatNextYear: '下一年',
       heatFootWide: '每一天 = 日报里的会话与提交活跃度',
       heatFootNarrow: '色块越深，当天做的事越多',
       heatLess: '少',
@@ -294,6 +303,18 @@ window.__ModuleLoader__.load({
       itemEditLabel: '这一条的内容',
       itemEditEmpty: '这一条不能为空。',
       itemEditStale: '这一条的内容已经变了，请取消后重新编辑。',
+      // 0.6.0: the four new report sections, the folded detail card and the
+      // source-hint chips. All wording; no new palette or type scale.
+      highlightsTitle: '今日要点',
+      risksTitle: '风险点',
+      kindTodo: '待办',
+      kindActive: '在做',
+      detailFoldOpen: '收起明细',
+      detailFoldClose: '展开明细',
+      srcCommit: '提交',
+      srcTodo: '待办',
+      srcMeeting: '会议',
+      mdManualToast: '已转为手工编辑，自动更新暂停。',
     }
     const en = {
       title: 'Daily',
@@ -302,6 +323,13 @@ window.__ModuleLoader__.load({
       export: 'Export',
       menuFormatMd: 'Markdown',
       menuFormatDocx: 'Word',
+      menuFormatCsv: 'CSV',
+      menuFormatXlsx: 'Excel',
+      menuRangeToday: 'Today',
+      menuRangeAll: 'All',
+      menuRangeCustom: 'Custom range',
+      rangeFrom: 'From',
+      rangeTo: 'To',
       push: 'Push',
       refresh: 'Refresh',
       loading: 'Loading…',
@@ -504,6 +532,8 @@ window.__ModuleLoader__.load({
       heatAria: 'Calendar heatmap of daily activity',
       heatSummary: 'This year: {n} days recorded · best streak {m} days',
       heatYear: '{year}',
+      heatPrevYear: 'Previous year',
+      heatNextYear: 'Next year',
       heatFootWide: 'Each day = sessions and commits in its report',
       heatFootNarrow: 'Darker means more done that day',
       heatLess: 'Less',
@@ -568,6 +598,16 @@ window.__ModuleLoader__.load({
       itemEditLabel: 'Item text',
       itemEditEmpty: 'This item cannot be empty.',
       itemEditStale: 'This item changed in the meantime. Cancel and edit it again.',
+      highlightsTitle: "Today's highlights",
+      risksTitle: 'Risks',
+      kindTodo: 'To do',
+      kindActive: 'Active',
+      detailFoldOpen: 'Collapse details',
+      detailFoldClose: 'Expand details',
+      srcCommit: 'Commit',
+      srcTodo: 'Todo',
+      srcMeeting: 'Meeting',
+      mdManualToast: 'Switched to manual editing. Auto-updates are paused.',
     }
 
     /**
@@ -1853,6 +1893,14 @@ window.__ModuleLoader__.load({
       if (name === 'dot') {
         return h('svg', { ...common, stroke: 'none' }, [h('circle', { key: 0, cx: 12, cy: 12, r: 4, fill: 'currentColor' })])
       }
+      // 0.6.0: the risk band's warning triangle.
+      if (name === 'alert') {
+        return h('svg', common, [
+          h('path', { key: 0, d: 'M12 3.5l9.5 16.5h-19z' }),
+          h('path', { key: 1, d: 'M12 10v4.5' }),
+          h('path', { key: 2, d: 'M12 17.5v.01' }),
+        ])
+      }
       const paths = {
         left: ['M15 18l-6-6 6-6'],
         right: ['M9 18l6-6-6-6'],
@@ -1891,6 +1939,27 @@ window.__ModuleLoader__.load({
       return text.split('|').map((cell) => cell.trim())
     }
 
+    /**
+     * 0.6.0: the generator folds the detail section into a `<details>` block.
+     * Recognise it here so the tags never reach the screen as literal text:
+     * the summary line becomes the fold label, the body is parsed with the
+     * same narrow vocabulary (line numbers stay valid for in-place edits),
+     * and a stray `<summary>`/`</details>` line is dropped instead of leaking.
+     */
+    function detailsTag(text) {
+      const tag = String(text ?? '').trim().toLowerCase()
+      if (tag === '<details>') return 'open'
+      if (tag === '</details>') return 'close'
+      return ''
+    }
+
+    function summaryTextOf(line) {
+      const m = /^\s*<summary>([\s\S]*?)<\/summary>\s*$/.exec(String(line ?? ''))
+      if (m !== null) return m[1].trim()
+      const loose = /^\s*<summary>\s*(.*)$/.exec(String(line ?? ''))
+      return loose !== null ? loose[1].trim() : ''
+    }
+
     /** Parse the narrow Markdown vocabulary the report generator emits. */
     function parseMarkdown(source) {
       const lines = String(source ?? '').split(/\r?\n/)
@@ -1900,6 +1969,32 @@ window.__ModuleLoader__.load({
         const line = lines[index]
         const trimmed = line.trim()
         if (trimmed.length === 0) {
+          index += 1
+          continue
+        }
+        // 0.6.0: a folded detail block. `<details>` starts it, the optional
+        // `<summary>` line is its label, everything until `</details>` is
+        // parsed recursively so an in-place edit still sees real line numbers.
+        const detailsTagHere = detailsTag(trimmed)
+        if (detailsTagHere === 'open') {
+          index += 1
+          let summary = ''
+          if (index < lines.length && /^\s*<summary>/.test(lines[index])) {
+            summary = summaryTextOf(lines[index])
+            index += 1
+          }
+          const body = []
+          while (index < lines.length && detailsTag(lines[index]) !== 'close') {
+            body.push(lines[index])
+            index += 1
+          }
+          if (index < lines.length) index += 1 // consume `</details>`
+          blocks.push({ kind: 'details', summary, blocks: parseMarkdown(body.join('\n')) })
+          continue
+        }
+        // A stray close/summary line without a matching open is structure
+        // noise, never content: drop it rather than show the tag.
+        if (detailsTagHere === 'close' || /^\s*<\/?summary>\s*$/.test(trimmed)) {
           index += 1
           continue
         }
@@ -2045,7 +2140,7 @@ window.__ModuleLoader__.load({
      * id)` the inline textarea node, and `button(kind, id, meta)` the pencil.
      * Without it the output is the read-only prose of old.
      */
-    function renderBlock(block, key, ed) {
+    function renderBlock(block, key, ed, chipKey, chipLabel) {
       // Group headings are extracted by `tabGroups` and rendered as group
       // headers; a heading reaching this point is decoration only.
       if (block.kind === 'heading') return null
@@ -2054,6 +2149,13 @@ window.__ModuleLoader__.load({
       const active = canEdit ? ed.active : ''
       const isEditing = (id, meta) => (canEdit && typeof ed.isEditing === 'function' ? ed.isEditing(id, meta) === true : active === id)
       const pencil = (id, meta) => (canEdit && typeof meta.line === 'number' && meta.line >= 0 ? ed.button('md', id, meta) : null)
+      // 0.6.0: an optional visual-only source chip (e.g. the 腾讯会议 group
+      // tags its lines as meetings). It never blocks the pencil. `chipKey` is
+      // the source key ('commit'/'todo'/'meeting'); `chipLabel` the localised
+      // wording. An unknown key or empty wording renders no chip.
+      const chip = () => (typeof chipKey === 'string' && chipKey.length > 0 && typeof chipLabel === 'string' && chipLabel.length > 0
+        ? h('span', { key: 'chip', className: 'dsh-dr-srctag', 'data-src': chipKey }, chipLabel)
+        : null)
       if (block.kind === 'list') {
         return h('ul', { key, className: 'dsh-dr-list' }, block.items.map((item, i) => {
           const text = typeof item === 'string' ? item : item.text
@@ -2083,7 +2185,7 @@ window.__ModuleLoader__.load({
               }))
           const body = isEditing(id, meta)
             ? [ed.editor('md', id), childList]
-            : [h('span', { key: 't' }, inline(text, `${key}-${i}`)), pencil(id, meta), childList]
+            : [h('span', { key: 't' }, inline(text, `${key}-${i}`)), chip(), pencil(id, meta), childList]
           return h('li', { key: i, className: 'dsh-dr-li' + (isEditing(id, meta) ? ' is-editing' : '') }, body.filter((node) => node !== null))
         }))
       }
@@ -2117,6 +2219,55 @@ window.__ModuleLoader__.load({
         if (button !== null) paragraphChildren.push(button)
       }
       return h('p', { key, className: 'dsh-dr-para' }, paragraphChildren)
+    }
+
+    /**
+     * 0.6.0: a one-line generated sentence that says there is nothing to
+     * distil ("今日暂无可提炼的结果句。" / "今日没有记录。"). It is a status
+     * sentence, not a bullet: rendered without the list dot and without a
+     * pencil — editing a placeholder would be meaningless. The wording is the
+     * host's; these two heuristics cover both placeholders the generator can
+     * emit and stay defensive against any other variant.
+     */
+    function isPlaceholderSentence(text) {
+      const s = String(text ?? '').trim()
+      if (s.length === 0) return false
+      if (/今日暂无可提炼的结果句/.test(s)) return true
+      return /^今日没有/.test(s) && /(记录|结果句|要点)/.test(s)
+    }
+
+    /**
+     * 0.6.0: a visual-only source hint chip for generated lines. Inferred
+     * client-side from the line's prefix; when the source is not obvious no
+     * chip is attached (a handwritten line gets nothing). Not clickable — the
+     * evidence drawer behind it is a v0.7 feature.
+     */
+    function sourceTagOf(text) {
+      const s = String(text ?? '').trim()
+      if (/^完成提交[：:]/.test(s) || /^完成\s*\d+\s*次提交/.test(s) || /^提交\s+`/.test(s)) return 'commit'
+      if (/^完成待办[：:]/.test(s)) return 'todo'
+      // A meeting line inside the detail 腾讯会议 group: `- HH:mm–HH:mm · 主题（时长）`.
+      if (/^\d{1,2}:\d{2}\s*[–—-]\s*\d{1,2}:\d{2}\s*[·・]/.test(s)) return 'meeting'
+      return ''
+    }
+
+    /** The tag wording for a source chip; unknown keys render nothing. */
+    function sourceTagLabel(key, t) {
+      if (key === 'commit') return t('srcCommit')
+      if (key === 'todo') return t('srcTodo')
+      if (key === 'meeting') return t('srcMeeting')
+      return ''
+    }
+
+    /**
+     * A progress bucket title for the band header. "在做" maps to tone
+     * 'active' in groupTone, so the band title reads exactly like the
+     * generator's sub-heading and the icon/tone logic stays shared.
+     */
+    function progressBucketTitle(tone, t) {
+      if (tone === 'done') return t('kindDone')
+      if (tone === 'todo') return t('kindTodo')
+      return t('kindActive')
     }
 
     const SUMMARY_CATEGORY = { 工作: 'work', 学习: 'study', 个人研究: 'research', work: 'work', study: 'study', research: 'research' }
@@ -2193,6 +2344,62 @@ window.__ModuleLoader__.load({
       }, 0)
     }
 
+    /**
+     * 0.6.0: the four new section titles. A section whose heading is one of
+     * these never falls into the "other" tab: it is recognised here and
+     * rendered by the overview bands / folded detail card instead.
+     */
+    function newSectionKind(title) {
+      const s = String(title ?? '').trim()
+      if (/^今日要点/.test(s)) return 'highlights'
+      if (/^关键进展/.test(s)) return 'progress'
+      if (/^风险点/.test(s)) return 'risks'
+      if (/^明细/.test(s)) return 'detail'
+      return ''
+    }
+
+    /** The `- text` bullets of a section as editable items (line + prefix). */
+    function sectionItems(section) {
+      const items = []
+      if (!section) return items
+      for (const block of section.blocks) {
+        if (block.kind === 'list') {
+          for (const item of block.items) {
+            if (typeof item === 'string') { items.push({ text: item, line: -1, endLine: -1, prefix: '- ' }); continue }
+            items.push({ text: item.text, line: item.line, endLine: item.endLine ?? item.line, prefix: item.prefix ?? '- ' })
+          }
+        } else if (block.kind === 'paragraph') {
+          items.push({ text: block.text, line: block.line ?? -1, endLine: block.endLine ?? block.line ?? -1, prefix: '' })
+        }
+      }
+      return items
+    }
+
+    /**
+     * Split the 关键进展 section by its `###` sub-headings (完成 / 在做 / 待办;
+     * empty buckets are skipped by the generator). Anything without a heading
+     * stays a flat list so the band still shows something.
+     */
+    function progressBuckets(section) {
+      const buckets = { done: [], doing: [], todo: [] }
+      if (!section) return buckets
+      let current = null
+      for (const block of section.blocks) {
+        if (block.kind === 'heading') {
+          const tone = groupTone(block.text)
+          current = tone === 'done' ? 'done' : (tone === 'todo' ? 'todo' : (tone === 'active' || tone === 'doing' ? 'doing' : null))
+          continue
+        }
+        if (current === null) {
+          // Headingless content: put it under 在做 so nothing silently vanishes.
+          buckets.doing.push(...sectionItems({ blocks: [block] }))
+          continue
+        }
+        buckets[current].push(...sectionItems({ blocks: [block] }))
+      }
+      return buckets
+    }
+
     function buildReportModel(source, t, categories) {
       const blocks = parseMarkdown(source)
       const sections = []
@@ -2209,6 +2416,10 @@ window.__ModuleLoader__.load({
       if (current.title.length > 0 || current.blocks.length > 0) sections.push(current)
 
       let summary = null
+      // 0.6.0 recognised sections: today's highlights, the progress buckets,
+      // the risk list and the folded detail section. Old reports leave these
+      // empty and keep rendering through the old summary/tabs path.
+      const recognised = { highlights: null, progress: null, risks: null, detail: null }
       const list = categoryList(categories)
       const lookup = categoryLookup(list, t)
       const groups = new Map()
@@ -2217,6 +2428,11 @@ window.__ModuleLoader__.load({
       for (const section of sections) {
         const title = section.title.trim()
         if (title === '数据概览' || title === 'Overview') continue
+        const kind = newSectionKind(title)
+        if (kind !== '') {
+          recognised[kind] = section
+          continue
+        }
         if (/^总结(?:$|\s|\b)/.test(title) || /^summary\b/i.test(title)) {
           summary = section
           continue
@@ -2238,7 +2454,107 @@ window.__ModuleLoader__.load({
       if (other.length > 0) {
         tabs.push({ key: 'other', label: t('other'), sections: other, count: other.reduce((n, s) => n + countBlocks(s.blocks), 0) })
       }
-      return { summary, tabs }
+
+      // 0.6.0: when the report carries a 明细 section, the tabs are built from
+      // its folded body instead of the old per-category sections: the level-2
+      // headings inside the fold ARE the categories, and the per-category
+      // buckets above stay empty. Anything the fold does not recognise stays
+      // reachable through the "other" tab so no content can be lost.
+
+      // The 明细 section carries the folded full record. Its `<details>` body
+      // becomes the tab sections; without a fold (old manual text) the whole
+      // section is the detail content so the card still shows the record.
+      const detail = recognised.detail
+      let detailFold = null
+      let detailSections = []
+      if (detail !== null) {
+        const details = detail.blocks.filter((b) => b.kind === 'details')
+        if (details.length > 0) {
+          const merged = { title: '', blocks: [] }
+          for (const block of details) {
+            detailFold = block.summary || detailFold
+            merged.blocks.push(...block.blocks)
+          }
+          // Anything outside the fold (a stray paragraph) stays visible too.
+          for (const block of detail.blocks) if (block.kind !== 'details') merged.blocks.push(block)
+          detailSections = mergeDetailSections(merged.blocks)
+        } else {
+          detailSections = detail.blocks.some((b) => b.kind === 'heading' && b.level === 2)
+            ? splitDetailSections(detail.blocks)
+            : [{ title: '', blocks: detail.blocks }]
+        }
+      }
+
+      if (detail !== null && detailSections.length > 0) {
+        const detailTabs = []
+        const detailOther = []
+        for (const section of detailSections) {
+          const cat = categoryOfTitle(section.title, lookup)
+          if (cat !== '') {
+            let bucket = detailTabs.find((tab) => tab.key === cat)
+            if (!bucket) {
+              bucket = { key: cat, label: categoryName(cat, t, list), sections: [], count: 0 }
+              detailTabs.push(bucket)
+            }
+            bucket.sections.push(section)
+            bucket.count += countBlocks(section.blocks)
+          } else if (section.blocks.length > 0) {
+            detailOther.push(section)
+          }
+        }
+        if (detailTabs.length > 0) {
+          const rebuilt = list
+            .filter((cat) => detailTabs.some((tab) => tab.key === cat.key))
+            .map((cat) => detailTabs.find((tab) => tab.key === cat.key))
+          if (detailOther.length > 0) rebuilt.push({ key: 'other', label: t('other'), sections: detailOther, count: detailOther.reduce((n, s) => n + countBlocks(s.blocks), 0) })
+          return {
+            summary,
+            tabs: rebuilt,
+            highlights: sectionItems(recognised.highlights),
+            progress: progressBuckets(recognised.progress),
+            risks: sectionItems(recognised.risks),
+            detail,
+            detailFold,
+            detailSections,
+          }
+        }
+      }
+
+      return {
+        summary,
+        tabs,
+        highlights: sectionItems(recognised.highlights),
+        progress: progressBuckets(recognised.progress),
+        risks: sectionItems(recognised.risks),
+        detail,
+        detailFold,
+        detailSections,
+      }
+    }
+
+    /**
+     * Inside the fold, level-3 headings open a group and level-2 headings are
+     * the category sections the detail tabs already render. Keep the flat
+     * block list but mark where each `###` group starts so tabGroups can pick
+     * it up unchanged.
+     */
+    function mergeDetailSections(blocks) {
+      const sections = []
+      let current = { title: '', blocks: [] }
+      for (const block of blocks) {
+        if (block.kind === 'heading' && block.level === 2) {
+          if (current.title.length > 0 || current.blocks.length > 0) sections.push(current)
+          current = { title: block.text, blocks: [] }
+          continue
+        }
+        current.blocks.push(block)
+      }
+      if (current.title.length > 0 || current.blocks.length > 0) sections.push(current)
+      return sections
+    }
+
+    function splitDetailSections(blocks) {
+      return mergeDetailSections(blocks)
     }
 
     /**
@@ -2346,13 +2662,15 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * The grid: Monday-aligned columns around the natural year of the selected
-     * day. 53 columns hold an ordinary year; only a leap year that begins on a
-     * Sunday needs one more so that 12-31 is not dropped from the grid. Days
-     * before 01-01 and after 12-31 are rendered as empty placeholders.
+     * The grid: Monday-aligned columns around one natural year. 53 columns
+     * hold an ordinary year; only a leap year that begins on a Sunday needs
+     * one more so that 12-31 is not dropped from the grid. Days before 01-01
+     * and after 12-31 are rendered as empty placeholders. `year` is the year
+     * to display — the ‹ › switcher in the heat head may show a year other
+     * than the selected day's. Days after `today` are capped, so a past year
+     * ends at 12-31 while the current year ends at today.
      */
-    function heatWideSpec(day, today) {
-      const year = day.slice(0, 4)
+    function heatWideSpec(year, today) {
       const jan1 = `${year}-01-01`
       const dec31 = `${year}-12-31`
       const start = mondayOf(jan1)
@@ -2744,6 +3062,9 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
 .dsh-dr-heathead { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
 .dsh-dr-heattitle { display: inline-flex; align-items: center; gap: 7px; margin: 0; font-size: 14px; font-weight: 600; color: var(--drj-text); }
 .dsh-dr-heattitle svg { color: var(--drj-second); }
+.dsh-dr-heatyearswitch { display: inline-flex; align-items: center; gap: 2px; }
+.dsh-dr-heatyearbtn { width: 24px; height: 24px; border-radius: 7px; }
+.dsh-dr-heatyearbtn svg { display: block; }
 .dsh-dr-heatmeta { font-size: 11.5px; color: var(--drj-second); white-space: nowrap; }
 .dsh-dr-heatsum { margin: 5px 0 10px; font-size: 12.5px; color: var(--drj-second); }
 .dsh-dr-heatsum b { color: var(--drj-text); font-weight: 600; }
@@ -2851,6 +3172,51 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
 .dsh-dr-summarypoints { display: flex; flex-direction: column; gap: 2px; margin: 0; padding: 0; list-style: none; }
 .dsh-dr-summarypoint { position: relative; padding-left: 10px; color: var(--drj-text); overflow-wrap: anywhere; }
 .dsh-dr-summarypoint::before { content: ""; position: absolute; left: 1px; top: .68em; width: 3px; height: 3px; border-radius: 50%; background: var(--drj-tertiary); }
+
+/* ------------------------------------------------- 0.6.0 overview bands --- */
+/* Only new class names; every colour reuses an existing token so the dark
+ * theme follows for free. The bands sit between the action row and the meta
+ * line of the overview card, in the same visual weight as the old summary. */
+.dsh-dr-band { margin-top: 13px; padding-top: 12px; border-top: 1px solid var(--drj-hairline); }
+.dsh-dr-bandbar { display: flex; align-items: center; gap: 6px; }
+.dsh-dr-bandtitle { font-size: 12px; font-weight: 600; color: var(--drj-second); }
+.dsh-dr-hllist { display: flex; flex-direction: column; gap: 6px; margin: 7px 0 0; padding: 0; list-style: none; }
+.dsh-dr-hlli { position: relative; display: flex; align-items: baseline; gap: 7px; min-width: 0; font-size: 13px; line-height: 1.6; color: var(--drj-text); }
+.dsh-dr-hlli > .dsh-dr-itemeditbtn { flex: none; margin-left: auto; }
+.dsh-dr-hldot { flex: none; width: 5px; height: 5px; margin-top: .62em; border-radius: 50%; background: var(--drj-tertiary); }
+.dsh-dr-hltext { min-width: 0; overflow-wrap: anywhere; }
+/* A generated "nothing to distil" sentence: no dot, no pencil, quieter ink. */
+.dsh-dr-placeholder { font-size: 12.5px; color: var(--drj-second); }
+.dsh-dr-placeholder .dsh-dr-hltext { color: var(--drj-second); }
+/* 关键进展 buckets reuse the detail groups' tile + tone colours. */
+.dsh-dr-progband { display: flex; flex-direction: column; gap: 8px; }
+.dsh-dr-progband .dsh-dr-group { padding: 9px 12px 10px; }
+.dsh-dr-progband .dsh-dr-hllist { margin-top: 6px; }
+.dsh-dr-progband .dsh-dr-li { font-size: 12.5px; }
+/* 风险点: the danger token family, no new colours. */
+.dsh-dr-riskband { background: var(--drj-danger-soft); border: 1px solid var(--drj-danger-border); border-radius: 12px; padding: 10px 12px 11px; }
+.dsh-dr-riskband .dsh-dr-bandtitle { color: var(--drj-bad-ink); }
+.dsh-dr-riskband .dsh-dr-gicon { color: var(--drj-bad-ink); }
+.dsh-dr-riskband .dsh-dr-hlli { color: var(--drj-text); }
+.dsh-dr-riskband .dsh-dr-hldot { background: var(--drj-bad-ink); }
+/* Source hint chips: visual-only (the evidence drawer is v0.7), shaped like
+ * the manual badge so they read as metadata, not as buttons. */
+.dsh-dr-srctag {
+  flex: none; display: inline-flex; align-items: center; min-height: 18px; padding: 0 7px; border-radius: 999px;
+  background: var(--drj-tile); color: var(--drj-second); font-size: 11px; font-weight: 500; white-space: nowrap;
+  border: 1px solid var(--drj-hairline);
+}
+.dsh-dr-riskband .dsh-dr-srctag { background: var(--drj-card); }
+/* 明细 fold head: always present on new reports, never folded away. */
+.dsh-dr-detailhead { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-bottom: 10px; min-width: 0; }
+.dsh-dr-detailfold {
+  appearance: none; display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0;
+  background: transparent; color: var(--drj-primary); font-size: 12.5px; font-weight: 600; cursor: pointer;
+}
+.dsh-dr-detailfold:hover { color: var(--drj-accent-ink); }
+.dsh-dr-detailfold:disabled { opacity: .45; cursor: default; }
+.dsh-dr-foldsum { font-size: 12.5px; color: var(--drj-second); min-width: 0; overflow-wrap: anywhere; }
+.dsh-dr-detailhead .dsh-dr-addbtn { margin-bottom: 0; margin-left: auto; }
 
 /* ----------------------------------------------------------------- detail --- */
 .dsh-dr-detail { padding: 12px 16px 16px; }
@@ -3342,7 +3708,11 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
       const [toast, setToast] = useState('')
       const [loaded, setLoaded] = useState(false)
       const [reports, setReports] = useState([])
+      // '' = follow the selected day's year; otherwise the grid shows that
+      // explicit year while the selected day stays where it was.
+      const [heatYear, setHeatYear] = useState('')
       const [format, setFormat] = useState('md')
+      const [exportRange, setExportRange] = useState({ kind: 'today', from: '', to: '' })
       const [targets, setTargets] = useState([])
       const [repos, setRepos] = useState([])
       const [repoStatus, setRepoStatus] = useState({})
@@ -3372,6 +3742,10 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
       const [view, setView] = useState('read')
       const [pane, setPane] = useState('entries')
       const [detailTab, setDetailTab] = useState('')
+      // 0.6.0: the 明细 section folds by default. `null` means "not decided
+      // yet"; the effect settles it from the loaded report (a hand-edited
+      // report stays open so the person never loses sight of their text).
+      const [detailOpen, setDetailOpen] = useState(null)
       const [menu, setMenu] = useState('')
       const [confirm, setConfirm] = useState('')
       const [formOpen, setFormOpen] = useState('')
@@ -3665,6 +4039,8 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
 
       useEffect(() => {
         setDetailTab('')
+        // A new day re-seats the 明细 fold to that report's default.
+        setDetailOpen(null)
         setEditId('')
         setEditError('')
         if (date.length === 0) return
@@ -3784,6 +4160,17 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
       const model = useMemo(() => buildReportModel(hasReport ? record.markdown : '', t, categories), [hasReport, record?.markdown, t, categories])
       const summaryRows = model.summary ? summaryItems(model.summary, categories, t) : []
 
+      // 0.6.0: whether the report uses the new four-section shape. A report
+      // that recognises 明细 is new; an old one (summary + category tabs)
+      // keeps its exact old rendering — no fold head, tabs always visible.
+      const isNewReport = model.detail !== null
+      // The fold is user-controlled while it stays open; when the report
+      // changes underneath (day switch, rebuild, reset) it re-seats to the
+      // default: hand-edited reports open, generated ones fold. Old reports
+      // never fold at all.
+      const detailOpenNow = detailOpen === null ? Boolean(record?.manualMarkdown) : detailOpen
+      const detailIsFolded = isNewReport && !detailOpenNow
+
       const options = useMemo(() => {
         const map = new Map()
         const add = (value, sessions) => {
@@ -3839,6 +4226,9 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         setItemError('')
         setFooterResetConfirm(false)
         setFooterResetError('')
+        // Keep the heat grid on the selected day's year unless the user has
+        // parked it on another year with the ‹ › switcher.
+        setHeatYear(next.slice(0, 4))
         setDate(next)
         scrollToTop(`${uid}-body`)
       }
@@ -3966,7 +4356,20 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
       }
 
       const exportIt = (chosen) => act('export', async () => {
-        const result = await call('export', { date, sessionId: props.sessionId, format: chosen ?? format })
+        const chosenFormat = chosen ?? format
+        const body = { date, sessionId: props.sessionId, format: chosenFormat }
+        // The table formats carry an export range; Markdown and Word stay the
+        // single selected day, so they never send a range.
+        if (chosenFormat === 'csv' || chosenFormat === 'xlsx') {
+          if (exportRange.kind === 'range' && exportRange.from && exportRange.to) {
+            body.range = 'range'
+            body.from = exportRange.from
+            body.to = exportRange.to
+          } else if (exportRange.kind === 'all') {
+            body.range = 'all'
+          }
+        }
+        const result = await call('export', body)
         return `${t('exportedTo')} ${result.file}`
       })
 
@@ -4165,6 +4568,9 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
           }
           setEditId('')
           setDetailTab(category)
+          // 0.6.0: a saved entry reveals where it landed — the fold opens on
+          // the tab that just received the item.
+          setDetailOpen(true)
           notify(fill(t('entryUpdated'), { category: categoryName(category, t, categories), kind: kindLabel(kind, t) }))
           try {
             await Promise.all([loadReport(day), refreshList()])
@@ -4251,6 +4657,8 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
             setEntriesFor(day)
           }
           setDetailTab(category)
+          // 0.6.0: same reveal for the "＋ 记一条" sheet save.
+          setDetailOpen(true)
           notify(fill(t('entrySaved'), { category: categoryName(category, t, categories), kind: kindLabel(kind, t) }))
           setSheetOpen(false)
           setSheetText('')
@@ -4446,7 +4854,9 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
             if (viewRef.current !== day) return
             if (result?.report && typeof result.report === 'object') setRecord(result.report)
             clearItemEdit()
-            notify(t('entryUpdated'))
+            // 0.6.0: a line-level markdown save turns the whole report manual;
+            // say so, because the next auto-rebuild will not overwrite it.
+            notify(t('mdManualToast'))
             nextFrame(() => focusEl(itemEditReturnId(edit)))
           } catch (cause) {
             if (viewRef.current !== day) return
@@ -4582,14 +4992,28 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
       const renderHeatBlock = (variant) => {
         const narrow = variant === 'narrow'
         // Before bootstrap the selected date is still empty: the grid then
-        // follows today's natural year. Both layouts always show the whole
+        // follows today's natural year. An explicit heatYear (the ‹ › switcher
+        // in the heat head) overrides it; otherwise the grid shows the whole
         // natural year of the selected day - Jan 1 through Dec 31.
         const wideDay = parseDayKey(date) === null ? today : date
-        const spec = heatWideSpec(wideDay, today)
+        const shownYear = heatYear || wideDay.slice(0, 4)
+        const spec = heatWideSpec(shownYear, today)
         const heat = buildHeatModel(reports, `${spec.year}-01-01`, spec.end)
         const cells = heatCells(heat, spec, today)
         const months = t('months')
         const summaryText = fill(t('heatSummary'), { n: heat.recorded, m: heat.best })
+        // Year range for the ‹ › switcher: from the earliest year that has a
+        // report to this year. With no reports at all, the default of today's
+        // year is the only reachable year (both buttons disabled).
+        const heatYears = useMemo(() => {
+          const current = Number(today.slice(0, 4))
+          let earliest = current
+          for (const row of reports) {
+            const y = parseDayKey(row?.date) === null ? null : Number(String(row.date).slice(0, 4))
+            if (y !== null && y < earliest) earliest = y
+          }
+          return { earliest, current }
+        }, [reports, today])
         // A roving tab stop keeps the dense grid to one key stop; the other
         // days stay one click or one arrow key away. The selected day wins,
         // then today if it is open, then the first open day of the year.
@@ -4693,7 +5117,21 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         return h('div', { key: variant, className: `dsh-dr-heat-${variant}`, 'data-heat-layout': narrow ? 'bands' : 'year' }, [
           h('div', { key: 'head', className: 'dsh-dr-heathead' }, [
             h('h2', { key: 'title', className: 'dsh-dr-heattitle' }, [h(Icon, { key: 'i', name: 'calendar', size: 14 }), t('heatTitle')]),
-            h('span', { key: 'meta', className: 'dsh-dr-heatmeta' }, fill(t('heatYear'), { year: spec.year })),
+            h('span', { key: 'yearswitch', className: 'dsh-dr-heatyearswitch' }, [
+              h('button', {
+                key: 'py', type: 'button', className: 'dsh-dr-iconbtn dsh-dr-heatyearbtn',
+                'aria-label': t('heatPrevYear'), title: t('heatPrevYear'),
+                disabled: Number(spec.year) <= heatYears.earliest,
+                onClick: () => setHeatYear(String(Number(spec.year) - 1)),
+              }, h(Icon, { name: 'left', size: 15 })),
+              h('span', { key: 'meta', className: 'dsh-dr-heatmeta' }, fill(t('heatYear'), { year: spec.year })),
+              h('button', {
+                key: 'ny', type: 'button', className: 'dsh-dr-iconbtn dsh-dr-heatyearbtn',
+                'aria-label': t('heatNextYear'), title: t('heatNextYear'),
+                disabled: Number(spec.year) >= heatYears.current,
+                onClick: () => setHeatYear(String(Number(spec.year) + 1)),
+              }, h(Icon, { name: 'right', size: 15 })),
+            ]),
           ]),
           h('p', { key: 'sum', className: 'dsh-dr-heatsum' }, summaryText),
           body,
@@ -4729,14 +5167,34 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
       ])))
 
       const actionsDisabled = busy !== '' || reportLoading || (bodyError !== null && bodyError.date === date)
+      // The range picker only matters for the table formats; Markdown and Word
+      // always export the one selected day, so the picker is hidden for them.
+      const rangeRelevant = format === 'csv' || format === 'xlsx'
+      const rangeRow = (label, active, onClick) => h('button', {
+        key: label, type: 'button', role: 'menuitemradio', 'aria-checked': active, className: 'dsh-dr-menuitem',
+        disabled: actionsDisabled || !hasReport, onClick,
+      }, label)
+      const rangeControls = rangeRelevant ? h('div', { key: 'rng', className: 'dsh-dr-menu-range' }, [
+        h('span', { key: 'lab', className: 'dsh-dr-menu-range-label' }, t('format')),
+        rangeRow(t('menuRangeToday'), exportRange.kind === 'today', () => setExportRange({ kind: 'today', from: '', to: '' })),
+        rangeRow(t('menuRangeAll'), exportRange.kind === 'all', () => setExportRange({ kind: 'all', from: '', to: '' })),
+        rangeRow(t('menuRangeCustom'), exportRange.kind === 'range', () => setExportRange({ kind: 'range', from: exportRange.from || date, to: exportRange.to || date })),
+        exportRange.kind === 'range' ? h('span', { key: 'inputs', className: 'dsh-dr-menu-range-inputs' }, [
+          h('input', { key: 'from', type: 'date', value: exportRange.from, max: date, 'aria-label': t('rangeFrom'), onChange: (e) => setExportRange({ ...exportRange, from: e.target.value }) }),
+          h('span', { key: 'dash', className: 'dsh-dr-menu-range-dash' }, '–'),
+          h('input', { key: 'to', type: 'date', value: exportRange.to, max: date, 'aria-label': t('rangeTo'), onChange: (e) => setExportRange({ ...exportRange, to: e.target.value }) }),
+        ]) : null,
+      ]) : null
       const exportMenu = menu === 'export' ? h('div', { key: 'fmt', className: 'dsh-dr-menu', role: 'menu', 'aria-label': t('format') }, [
         ['md', t('menuFormatMd')],
         ['docx', t('menuFormatDocx')],
+        ['csv', t('menuFormatCsv')],
+        ['xlsx', t('menuFormatXlsx')],
       ].map(([value, label]) => h('button', {
         key: value, type: 'button', role: 'menuitemradio', 'aria-checked': format === value, className: 'dsh-dr-menuitem',
         disabled: actionsDisabled || !hasReport,
         onClick: () => { setFormat(value); setMenu(''); void exportIt(value) },
-      }, label))) : null
+      }, label)).concat(rangeControls ? [rangeControls] : [])) : null
 
       const actionsEl = h('div', { key: 'actions', className: 'dsh-dr-actions' }, [
         h('button', {
@@ -4787,7 +5245,10 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
       // 0.5.3: the summary is a read-only digest. Editing happens item by item
       // in the detail list below; the whole-report Markdown editor is only a
       // small optional link at the bottom of that card.
-      const summaryEl = hasReport
+      // 0.6.0: new reports show the highlights band instead of the summary
+      // band (the generator no longer emits 总结); old reports keep the old
+      // band byte-for-byte, read-only and pencil-free, as historical data.
+      const summaryEl = hasReport && !isNewReport
         ? h('div', { key: 'summary', className: 'dsh-dr-summarysection', 'data-report-edit': 'summary-readonly', 'data-summary-readonly': 'true' }, [
             h('div', { key: 'bar', className: 'dsh-dr-summarybar' }, [
               h('span', { key: 'label', className: 'dsh-dr-summarybartitle' }, t('summaryTitle')),
@@ -4817,83 +5278,6 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
               }))
           ])
         : null
-
-      const metaBits = hasReport
-        ? [rangeText(record), typeof record.updatedAt === 'number' ? `${t('updatedAt')} ${clockKey(record.updatedAt)}` : ''].filter((bit) => bit.length > 0)
-        : []
-      const overviewMeta = metaBits.length > 0
-        ? h('p', { key: 'meta', className: 'dsh-dr-updated' }, metaBits.join(' · '))
-        : null
-
-      const dateSelect = h('label', { key: 'pick', className: 'dsh-dr-dateselect', title: t('pickDate') }, [
-        h(Icon, { key: 'i', name: 'calendar', size: 15 }),
-        h('select', {
-          key: 's', className: 'dsh-dr-datein', 'aria-label': t('pickDate'), value: date,
-          disabled: busy !== '' || itemBusy || reportLoading || options.length === 0, onChange: (event) => chooseDate(event.target.value),
-        }, options.map((option) => h('option', { key: option.value, value: option.value }, dayLabels[option.value]))),
-      ])
-
-      const overviewCard = h('section', { key: 'overview', className: 'dsh-dr-card dsh-dr-overview' }, [
-        h('div', { key: 'head', className: 'dsh-dr-datehead' }, [
-          h('div', { key: 'lead', className: 'dsh-dr-datelead' }, [
-            h('button', {
-              key: 'prev', type: 'button', className: 'dsh-dr-iconbtn',
-              'aria-label': fill(t('prevDayOn'), { date: shortDate(addDays(date, -1)) }),
-              title: fill(t('prevDayOn'), { date: shortDate(addDays(date, -1)) }),
-              disabled: busy !== '' || itemBusy || !date, onClick: () => chooseDate(addDays(date, -1)),
-            }, h(Icon, { name: 'left', size: 17 })),
-            h('h1', { key: 'title', className: 'dsh-dr-daytitle' }, longDate),
-            h('span', { key: 'wd', className: 'dsh-dr-weekday' }, info.weekday),
-            h('button', {
-              key: 'next', type: 'button', className: 'dsh-dr-iconbtn',
-              'aria-label': fill(t('nextDayOn'), { date: shortDate(addDays(date, 1)) }),
-              title: fill(t('nextDayOn'), { date: shortDate(addDays(date, 1)) }),
-              disabled: busy !== '' || itemBusy || !date || date >= today, onClick: () => chooseDate(addDays(date, 1)),
-            }, h(Icon, { name: 'right', size: 17 })),
-          ]),
-          h('div', { key: 'tools', className: 'dsh-dr-datetools' }, [
-            dateSelect,
-            h('button', {
-              key: 'today', type: 'button', className: 'dsh-dr-todaybtn', disabled: busy !== '' || itemBusy || !date || date === today,
-              onClick: () => chooseDate(today),
-            }, t('today')),
-          ]),
-        ]),
-        statsEl,
-        actionsEl,
-        actionNote,
-        summaryEl,
-        overviewMeta,
-      ])
-
-      // ---------------------------------------------------------- detail card ---
-
-      const visibleEntries = entriesFor === date ? entries.filter((entry) => entry && typeof entry === 'object') : []
-      const entryTabs = model.tabs.map((tab) => ({
-        ...tab,
-        count: tab.count + (categoryKeySet.has(tab.key) ? visibleEntries.filter((entry) => entry.category === tab.key).length : 0),
-      }))
-      const activeTab = entryTabs.find((tab) => tab.key === detailTab) ?? entryTabs.find((tab) => tab.count > 0) ?? entryTabs[0]
-
-      const detailGroups = (tab) => {
-        const base = tabGroups(tab)
-        const list = base.groups.map((group) => ({ ...group, manual: [] }))
-        if (categoryKeySet.has(tab.key) && visibleEntries.length > 0) {
-          for (const [kind] of KIND_ORDER) {
-            const mine = visibleEntries.filter((entry) => entry.kind === kind && entry.category === tab.key)
-            if (mine.length === 0) continue
-            const title = kindLabel(kind, t)
-            const tone = groupTone(title)
-            let group = list.find((item) => groupTone(item.title) === tone)
-            if (!group) {
-              group = { title, blocks: [], manual: [] }
-              list.push(group)
-            }
-            group.manual.push(...mine)
-          }
-        }
-        return { groups: list, loose: base.loose }
-      }
 
       // Per-item in-place editor (0.5.3): a textarea + error + save/cancel
       // that replaces just the one item being edited.
@@ -4951,6 +5335,162 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         },
       }
 
+      // ------------------------------------------------- 0.6.0 overview bands ---
+
+      // One bullet row of a band: dot + text + optional source chip + pencil.
+      // A placeholder sentence (the generated "nothing to distil" line) loses
+      // its dot and its pencil; an unknown source gets no chip at all.
+      const bandItemRow = (item, i, keyBase, chipKey) => {
+        const text = String(item?.text ?? '')
+        const isPlaceholder = isPlaceholderSentence(text)
+        const meta = {
+          kind: 'md', id: `${keyBase}:${i}`, text,
+          line: typeof item?.line === 'number' ? item.line : -1,
+          endLine: typeof item?.endLine === 'number' ? item.endLine : (typeof item?.line === 'number' ? item.line : -1),
+          prefix: item?.prefix ?? '- ',
+        }
+        if (isPlaceholder) {
+          return h('li', { key: i, className: 'dsh-dr-hlli dsh-dr-placeholder' }, h('span', { key: 't', className: 'dsh-dr-hltext' }, inline(text, `${keyBase}-${i}`)))
+        }
+        // An explicit chipKey wins; otherwise the line's own prefix decides
+        // (完成待办：→ 待办, 提交 `hash` → 提交, a meeting line → 会议).
+        const src = chipKey !== '' ? chipKey : sourceTagOf(text)
+        const chip = src !== '' ? sourceTagLabel(src, t) : ''
+        return h('li', { key: i, className: 'dsh-dr-hlli' + (mdEdit.isEditing(meta.id, meta) ? ' is-editing' : '') },
+          mdEdit.isEditing(meta.id, meta)
+            ? [mdEdit.editor('md', meta.id)]
+            : [
+                h('span', { key: 'dot', className: 'dsh-dr-hldot', 'aria-hidden': 'true' }),
+                h('span', { key: 't', className: 'dsh-dr-hltext' }, inline(text, `${keyBase}-${i}`)),
+                chip.length > 0 ? h('span', { key: 'chip', className: 'dsh-dr-srctag', 'data-src': src }, chip) : null,
+                meta.line >= 0 ? mdEdit.button('md', meta.id, meta) : null,
+              ].filter((node) => node !== null))
+      }
+
+      // 今日要点：the results-first band that replaced the old summary band.
+      const highlightsBand = hasReport && isNewReport
+        ? h('section', { key: 'highlights', className: 'dsh-dr-band dsh-dr-hlband', 'data-report-section': 'highlights' }, [
+            h('div', { key: 'bar', className: 'dsh-dr-bandbar' }, [
+              h('span', { key: 'title', className: 'dsh-dr-bandtitle' }, t('highlightsTitle')),
+            ]),
+            model.highlights.length === 0
+              ? h('p', { key: 'empty', className: 'dsh-dr-catempty', style: { padding: '6px 0 0', textAlign: 'left' } }, t('summaryEmpty'))
+              : h('ul', { key: 'list', className: 'dsh-dr-hllist' }, model.highlights.map((item, i) => bandItemRow(item, i, `hl-${i}`, ''))),
+          ])
+        : null
+
+      // 关键进展：done / doing / todo, sharing the detail groups' tone colours.
+      // Empty buckets are simply not drawn (the generator skips them too).
+      const progressBand = hasReport && isNewReport && (model.progress.done.length > 0 || model.progress.doing.length > 0 || model.progress.todo.length > 0)
+        ? h('section', { key: 'progress', className: 'dsh-dr-band dsh-dr-progband', 'data-report-section': 'progress' }, [
+            ...[['done', 'kindDone'], ['doing', 'kindActive'], ['todo', 'kindTodo']].map(([bucket, labelKey]) => {
+              const items = model.progress[bucket]
+              if (items.length === 0) return null
+              const tone = bucket === 'done' ? 'done' : (bucket === 'doing' ? 'active' : 'todo')
+              return h('div', { key: bucket, className: `dsh-dr-group dsh-dr-tone-${tone}`, 'data-bucket': bucket }, [
+                h('div', { key: 'head', className: 'dsh-dr-grouphead' }, [
+                  h('span', { key: 'icon', className: 'dsh-dr-gicon' }, h(Icon, { name: GROUP_ICON[tone] ?? 'dot', size: 12 })),
+                  h('span', { key: 'title', className: 'dsh-dr-gtitle' }, t(labelKey)),
+                  h('span', { key: 'count', className: 'dsh-dr-gcount' }, String(items.length)),
+                ]),
+                h('ul', { key: 'body', className: 'dsh-dr-hllist dsh-dr-gbody' }, items.map((item, i) => bandItemRow(item, i, `${bucket}-${i}`, ''))),
+              ])
+            }).filter((node) => node !== null),
+          ])
+        : null
+
+      // 风险点：only when the generator emitted the section; danger colours,
+      // no new palette entries.
+      const riskBand = hasReport && isNewReport && model.risks.length > 0
+        ? h('section', { key: 'risks', className: 'dsh-dr-band dsh-dr-riskband', 'data-report-section': 'risks' }, [
+            h('div', { key: 'bar', className: 'dsh-dr-bandbar' }, [
+              h('span', { key: 'icon', className: 'dsh-dr-gicon' }, h(Icon, { name: 'alert', size: 12 })),
+              h('span', { key: 'title', className: 'dsh-dr-bandtitle' }, t('risksTitle')),
+            ]),
+            h('ul', { key: 'list', className: 'dsh-dr-hllist' }, model.risks.map((item, i) => bandItemRow(item, i, `risk-${i}`, ''))),
+          ])
+        : null
+
+      const metaBits = hasReport
+        ? [rangeText(record), typeof record.updatedAt === 'number' ? `${t('updatedAt')} ${clockKey(record.updatedAt)}` : ''].filter((bit) => bit.length > 0)
+        : []
+      const overviewMeta = metaBits.length > 0
+        ? h('p', { key: 'meta', className: 'dsh-dr-updated' }, metaBits.join(' · '))
+        : null
+
+      const dateSelect = h('label', { key: 'pick', className: 'dsh-dr-dateselect', title: t('pickDate') }, [
+        h(Icon, { key: 'i', name: 'calendar', size: 15 }),
+        h('select', {
+          key: 's', className: 'dsh-dr-datein', 'aria-label': t('pickDate'), value: date,
+          disabled: busy !== '' || itemBusy || reportLoading || options.length === 0, onChange: (event) => chooseDate(event.target.value),
+        }, options.map((option) => h('option', { key: option.value, value: option.value }, dayLabels[option.value]))),
+      ])
+
+      const overviewCard = h('section', { key: 'overview', className: 'dsh-dr-card dsh-dr-overview' }, [
+        h('div', { key: 'head', className: 'dsh-dr-datehead' }, [
+          h('div', { key: 'lead', className: 'dsh-dr-datelead' }, [
+            h('button', {
+              key: 'prev', type: 'button', className: 'dsh-dr-iconbtn',
+              'aria-label': fill(t('prevDayOn'), { date: shortDate(addDays(date, -1)) }),
+              title: fill(t('prevDayOn'), { date: shortDate(addDays(date, -1)) }),
+              disabled: busy !== '' || itemBusy || !date, onClick: () => chooseDate(addDays(date, -1)),
+            }, h(Icon, { name: 'left', size: 17 })),
+            h('h1', { key: 'title', className: 'dsh-dr-daytitle' }, longDate),
+            h('span', { key: 'wd', className: 'dsh-dr-weekday' }, info.weekday),
+            h('button', {
+              key: 'next', type: 'button', className: 'dsh-dr-iconbtn',
+              'aria-label': fill(t('nextDayOn'), { date: shortDate(addDays(date, 1)) }),
+              title: fill(t('nextDayOn'), { date: shortDate(addDays(date, 1)) }),
+              disabled: busy !== '' || itemBusy || !date || date >= today, onClick: () => chooseDate(addDays(date, 1)),
+            }, h(Icon, { name: 'right', size: 17 })),
+          ]),
+          h('div', { key: 'tools', className: 'dsh-dr-datetools' }, [
+            dateSelect,
+            h('button', {
+              key: 'today', type: 'button', className: 'dsh-dr-todaybtn', disabled: busy !== '' || itemBusy || !date || date === today,
+              onClick: () => chooseDate(today),
+            }, t('today')),
+          ]),
+        ]),
+        statsEl,
+        actionsEl,
+        actionNote,
+        highlightsBand,
+        progressBand,
+        riskBand,
+        summaryEl,
+        overviewMeta,
+      ])
+
+      // ---------------------------------------------------------- detail card ---
+
+      const visibleEntries = entriesFor === date ? entries.filter((entry) => entry && typeof entry === 'object') : []
+      const entryTabs = model.tabs.map((tab) => ({
+        ...tab,
+        count: tab.count + (categoryKeySet.has(tab.key) ? visibleEntries.filter((entry) => entry.category === tab.key).length : 0),
+      }))
+      const activeTab = entryTabs.find((tab) => tab.key === detailTab) ?? entryTabs.find((tab) => tab.count > 0) ?? entryTabs[0]
+
+      const detailGroups = (tab) => {
+        const base = tabGroups(tab)
+        const list = base.groups.map((group) => ({ ...group, manual: [] }))
+        if (categoryKeySet.has(tab.key) && visibleEntries.length > 0) {
+          for (const [kind] of KIND_ORDER) {
+            const mine = visibleEntries.filter((entry) => entry.kind === kind && entry.category === tab.key)
+            if (mine.length === 0) continue
+            const title = kindLabel(kind, t)
+            const tone = groupTone(title)
+            let group = list.find((item) => groupTone(item.title) === tone)
+            if (!group) {
+              group = { title, blocks: [], manual: [] }
+              list.push(group)
+            }
+            group.manual.push(...mine)
+          }
+        }
+        return { groups: list, loose: base.loose }
+      }
+
       let detailBody = null
       if (reportLoading || (!loaded && date.length === 0)) {
         detailBody = h('div', { key: 'loading', className: 'dsh-dr-loading', role: 'status', 'aria-busy': 'true' }, [
@@ -4977,7 +5517,10 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
                     h('span', { key: 'count', className: 'dsh-dr-gcount' }, String(count)),
                   ]),
                   h('div', { key: 'body', className: 'dsh-dr-gbody dsh-dr-prose' }, [
-                    ...group.blocks.map((block, j) => renderBlock(block, `g${i}-${j}`, mdEdit)),
+                    ...group.blocks.map((block, j) => renderBlock(block, `g${i}-${j}`, mdEdit,
+                      // 0.6.0: the 腾讯会议 group tags its lines as meetings.
+                      group.title === '腾讯会议' ? 'meeting' : '',
+                      group.title === '腾讯会议' ? t('srcMeeting') : '')),
                     group.manual.length > 0
                       ? h('ul', { key: 'manual', className: 'dsh-dr-list' }, group.manual.map((entry, j) => {
                           const eid = `entry:${entry.id}`
@@ -5047,34 +5590,79 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
           ])
         : null
 
-      const detailCard = hasReport && activeTab ? h('section', { key: 'detail', className: 'dsh-dr-card dsh-dr-detail' }, [
-        h('div', { key: 'bar', className: 'dsh-dr-tabsbar' }, [
-          h('div', { key: 'tabs', className: 'dsh-dr-tabs', role: 'tablist', 'aria-label': t('tabsLabel') }, entryTabs.map((tab, index) => {
-            const active = tab.key === activeTab.key
-            // The underline carries the category's own colour, so built-ins,
-            // renamed categories and user-defined ones all read correctly.
-            const accent = active && categoryKeySet.has(tab.key) ? categoryColor(tab.key, categories) : ''
-            const accentInk = active && categoryKeySet.has(tab.key) ? categoryInk(tab.key, categories) : ''
-            return h('button', {
-              key: tab.key, id: `${uid}-dt-${tab.key}`, type: 'button', role: 'tab', 'data-cat': tab.key,
-              className: 'dsh-dr-tab' + (active ? ' is-on' : ''), 'aria-selected': active,
-              style: accent.length > 0 ? { borderBottomColor: accent } : undefined,
-              'aria-controls': `${uid}-dp-${tab.key}`, tabIndex: active ? 0 : -1,
-              onClick: () => setDetailTab(tab.key),
-              onKeyDown: (event) => handleTabKey(event, entryTabs, index, `${uid}-dt-`, setDetailTab),
+      // 0.6.0: the 明细 fold head lives in the card and never folds away:
+      // "＋ 记一条", the manual badge and the restore entry stay reachable
+      // even while the record itself is collapsed. The fold button is always
+      // rendered; its `aria-controls` only points at the panel while the
+      // panel exists, so it never references a missing id.
+      const detailFoldHead = hasReport && isNewReport
+        ? h('div', { key: 'foldhead', className: 'dsh-dr-detailhead', 'data-report-foldhead': 'true' }, [
+            h('button', {
+              key: 'fold', id: `${uid}-detail-fold`, type: 'button', className: 'dsh-dr-detailfold',
+              'aria-expanded': !detailIsFolded, 'aria-controls': detailIsFolded ? undefined : `${uid}-dp-${activeTab.key}`,
+              disabled: busy !== '' || reportLoading,
+              onClick: () => { setDetailOpen(detailIsFolded) },
             }, [
-              h('span', { key: 'l' }, tab.label),
-              h('span', { key: 'c', className: 'dsh-dr-tabcount', style: accentInk.length > 0 ? { color: accentInk } : undefined }, String(tab.count)),
-            ])
-          })),
-          h('button', {
-            key: 'add', id: `${uid}-add-read`, type: 'button', className: 'dsh-dr-addbtn',
-            disabled: busy !== '' || !date, onClick: () => openSheet('read'),
-          }, t('addEntryOpen')),
-        ]),
-        h('div', { key: 'panel', id: `${uid}-dp-${activeTab.key}`, role: 'tabpanel', 'aria-labelledby': `${uid}-dt-${activeTab.key}` }, detailBody),
-        detailFoot,
-      ]) : null
+              h(Icon, { key: 'i', name: detailIsFolded ? 'right' : 'down', size: 13 }),
+              h('span', { key: 'l' }, detailIsFolded ? t('detailFoldClose') : t('detailFoldOpen')),
+            ]),
+            h('span', { key: 'sum', className: 'dsh-dr-foldsum' }, model.detailFold ?? ''),
+            record?.manualMarkdown
+              ? h('span', { key: 'badge', className: 'dsh-dr-manualtag', 'data-report-edit': 'manual' }, t('reportManualBadge'))
+              : null,
+            record?.manualMarkdown
+              ? h('button', {
+                  key: 'reset', id: `${uid}-fold-reset`, type: 'button', className: 'dsh-dr-linkbtn dsh-dr-detailresetbtn',
+                  'data-report-edit': 'reset-open', disabled: busy !== '' || reportLoading || itemBusy || reportEditBusy || footerResetBusy,
+                  onClick: askFooterReset,
+                }, t('reportReset'))
+              : null,
+            h('button', {
+              key: 'add', id: `${uid}-fold-add`, type: 'button', className: 'dsh-dr-addbtn',
+              disabled: busy !== '' || !date, onClick: () => openSheet('read'),
+            }, t('addEntryOpen')),
+          ])
+        : null
+
+      const detailTabsBar = hasReport && activeTab
+        ? h('div', { key: 'bar', className: 'dsh-dr-tabsbar' }, [
+            h('div', { key: 'tabs', className: 'dsh-dr-tabs', role: 'tablist', 'aria-label': t('tabsLabel') }, entryTabs.map((tab, index) => {
+              const active = tab.key === activeTab.key
+              // The underline carries the category's own colour, so built-ins,
+              // renamed categories and user-defined ones all read correctly.
+              const accent = active && categoryKeySet.has(tab.key) ? categoryColor(tab.key, categories) : ''
+              const accentInk = active && categoryKeySet.has(tab.key) ? categoryInk(tab.key, categories) : ''
+              return h('button', {
+                key: tab.key, id: `${uid}-dt-${tab.key}`, type: 'button', role: 'tab', 'data-cat': tab.key,
+                className: 'dsh-dr-tab' + (active ? ' is-on' : ''), 'aria-selected': active,
+                style: accent.length > 0 ? { borderBottomColor: accent } : undefined,
+                'aria-controls': `${uid}-dp-${tab.key}`, tabIndex: active ? 0 : -1,
+                onClick: () => setDetailTab(tab.key),
+                onKeyDown: (event) => handleTabKey(event, entryTabs, index, `${uid}-dt-`, setDetailTab),
+              }, [
+                h('span', { key: 'l' }, tab.label),
+                h('span', { key: 'c', className: 'dsh-dr-tabcount', style: accentInk.length > 0 ? { color: accentInk } : undefined }, String(tab.count)),
+              ])
+            })),
+            h('button', {
+              key: 'add', id: `${uid}-add-read`, type: 'button', className: 'dsh-dr-addbtn',
+              disabled: busy !== '' || !date, onClick: () => openSheet('read'),
+            }, t('addEntryOpen')),
+          ])
+        : null
+
+      // A folded new report keeps only the fold head: the tabs, panel and
+      // footer are out of the DOM, so no tab focus or panel landmark leaks
+      // while collapsed. Old reports keep the old full card untouched.
+      const detailCard = hasReport && activeTab ? h('section', { key: 'detail', className: 'dsh-dr-card dsh-dr-detail' },
+        detailIsFolded
+          ? [detailFoldHead]
+          : [
+              detailFoldHead,
+              detailTabsBar,
+              h('div', { key: 'panel', id: `${uid}-dp-${activeTab.key}`, role: 'tabpanel', 'aria-labelledby': `${uid}-dt-${activeTab.key}` }, detailBody),
+              detailFoot,
+            ]) : null
 
       const loadingCard = (!hasReport && (reportLoading || (!loaded && date.length === 0)))
         ? h('section', { key: 'loading', className: 'dsh-dr-card dsh-dr-loadcard' }, h('div', { className: 'dsh-dr-loading', role: 'status', 'aria-busy': 'true' }, [

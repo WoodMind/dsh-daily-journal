@@ -2,6 +2,33 @@
 
 版本号与 `package.json` 的 `version` 保持一致，封版时打 `v<version>` 标签。
 
+## 0.6.0 — 2026-12-23
+
+**日报重排为「要点 → 关键进展 → 风险点 → 明细」；AI 整理只留接口，不实装。**
+
+### 新增与改进
+
+- **`RENDER_VERSION` 9 → 10，升级链自动重渲染。** 旧的 23 天历史日报（未被手工编辑过的）由既有 `refreshStaleReports` 机制按新版本重新渲染成新结构；`manualMarkdown` 报告仍然永不被覆盖，`touch:false` 不动 `updatedAt`。
+- **今日要点（规则版，3–5 条结果句）。** 候选句按优先级拼装：手写 done 行（本来就是人话，最优先）→ 完成待办 → 高信号 commit（按 repo 聚合计数）→ 会议 summary 首句；数字一律取 snapshot.stats 原文，拼不出的不编造。当天完全没有记录时写「今日没有记录。」；有活动但拼不出结果句时写「今日暂无可提炼的结果句。」。
+- **AI 整理接入点（第一期预留，不实装）。** `renderMarkdown(snapshot, { highlights: string[] })`：外部算好的要点句数组，传了（非空数组）就整体替换规则版「今日要点」，没传走规则版。硬约束写进代码注释：只基于当天 snapshot、不新增事实、不改数字。第一期不调用任何大模型。
+- **关键进展三分：完成 / 在做 / 待办。** 复用现有 `### 完成/进行中/待开始` 数据跨分类扁平聚合（去重、沿用 maxCommits/maxNarrated/maxTodos 截断）；「在做」并入会话叙述与 in_progress 待办；空子节省略，三节全空则整节省略。
+- **风险点规则块（无风险时整块省略）。** 规则：① sessions 带 errors 的会话（报错误数与命中的会话名，最多列 3 个）；② 待开始待办积压超过阈值 5 项；③ 会议读取失败（`meetingStatus.ok === false`）；④ 会议 summary 不可读（`summaryStatus === 'unavailable'`）。延续「没有数据就说没有，不凑数」原则。
+- **明细收进折叠区。** 现有会话/文件/提交/会议明细与分类概览整体收进 `<details><summary>完整记录（…）</summary>…</details>`，maxCommits 等截断不变；分类聚合 categoryGroups 逻辑保留，三段是在它之上重排。
+
+### 兼容与边界
+
+- **docx 导出不折叠明细。** docx 解析器只认标题/段落/列表/表格/引用，`<details>` 会漏成普通文本，所以 `renderMarkdown` 新增 `options.format`：web/markdown 默认用 `<details>` 折叠，docx 传 `format: 'docx'` 时「明细」输出为普通 `##` 小节，不折叠。
+- 函数签名不变（`renderMarkdown(snapshot, options = {})` 只增不改既有 options）；`manualMarkdown`、分类、推送范围、日历范围、导出格式均不受影响。
+
+### 文档与测试
+
+- `test/report.mjs`、`test/empty.mjs`、`test/tmeet-summary.mjs`、`test/routing-050.mjs`、`test/host.mjs`、`test/tmeet.mjs`、`test/schedule-054.mjs`、`test/categories.mjs` 断言更新到新结构；`test/inline-edit-053.mjs:1111` 顺带修复一处与本次无关的日期陈旧断言（写死的 `'12-15'` → 相对日期 `DAY_OLDER.slice(5)`，该断言在 12-17 写就时恰好等于 today-2，跨日后失效）。
+- **客户端跟上四新节（client.js）。** `buildReportModel` 识别「今日要点 / 关键进展 / 风险点 / 明细」四节（`newSectionKind`），不再掉进「其他」页签；今日要点带替代旧「总结」摘要带，修掉有日报却误报「今天没有记录。」；`parseMarkdown` 把 `<details>/<summary>` 解析为默认折叠块（`aria-controls` 仅展开时输出），标签不再字面泄漏；风险点 danger 强调带、明细折叠计数、来源类别提示 chip（不可点）、占位句 `.dsh-dr-placeholder` 无圆点、三段统一铅笔（改一条转手工并 toast「已转为手工编辑，自动更新暂停。」）、「＋ 记一条」常驻折叠头、手工报告默认展开且「恢复自动生成」入口常显。旧版（0.5.x）报告按 `isNewReport = detail !== null` 走旧路径完整降级渲染。`test/client.mjs` 新增 34 条断言覆盖四新节渲染、`<details>` 折叠、误报修复与旧报告降级。
+- **测试隔离。** 集成测试经 `plugin.apply` 启动真实插件时，`openStore` 的 auto 分支会打开真实用户 sqlite 库；9 个测试文件（`host` / `report-edit` / `routing-050` / `schedule-054` / `tmeet` / `tmeet-login` / `tmeet-logout` / `tmeet-summary` / `domain`）现于 import 插件前把 `DSH_DAILY_REPORT_DB` / `DSH_DAILY_REPORT_JSON` 指向各自临时目录、exit 恢复，`domain` 的 memoryHost 循环显式 `backend:'json'`，生产代码 `lib/domain.js` 未改。`test/layout.mjs`、`test/heat-054-browser.mjs` 驱动无头 Chrome 时改用 `mkdtempSync` 隔离临时 profile（同 `test/tmeet-qr.mjs`），不再触碰真实 Chrome profile（避免 macOS「Chrome Safe Storage」钥匙串弹窗）；`CHROME_PATH` 存在即按它解析（哨兵值则干净跳过），未设才回落系统浏览器。
+- **占位文案。** 今日要点占位句由「今日没有可提炼的结果句（待确认）。」改为「今日暂无可提炼的结果句。」（`lib/render.js:465`），去掉悬空的「（待确认）」；「今日没有记录。」零活动占位不变。
+- `package.json` 与 `docs/market/index.json` 升到 0.6.0（市场条目 `publishTimestamp` 使用发版时的当前 Unix 秒）。
+- **测试结果：** `CHROME_PATH=/nonexistent npm test` exit 0，**27 个子测试脚本全部 exit 0**，逐条 **3098 条 ok、0 FAIL**。`client`（含其内 `layout`，无 Chrome 时 0 checks 跳过）、`routing-050 219/219`、`ui-050 40/40`、`heat-052 21/21`、`heat-054 122/122`、`report-edit 265/265`、`inline-edit-053 57/57`、`schedule-054 38/38`、`tmeet 128/128`、`tmeet-login 382/382`、`tmeet-logout 130/130`、`tmeet-qr 82/82`、`tmeet-summary 82/82` 等全绿；`host` / `collector` / `entries` / `domain` / `categories` / `meetings` / `build` / `empty` / `git` / `calendar` / `locale` / `ics` / `report` / `export-data` 输出集成结果或无编号 ok 行、exit 0。真实用户库 `~/.dsh/storages/daily_report.db` 测试前后 MD5 `de81bf3354ac7dfb185b5321382c4270`、size 757760 逐字节不变。
+
 ## 0.5.4 — 2026-12-17
 
 **热力先看全年；到点生成的是「当天」。**
