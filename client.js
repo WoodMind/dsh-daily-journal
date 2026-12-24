@@ -5644,10 +5644,17 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
                 h('span', { key: 'c', className: 'dsh-dr-tabcount', style: accentInk.length > 0 ? { color: accentInk } : undefined }, String(tab.count)),
               ])
             })),
-            h('button', {
-              key: 'add', id: `${uid}-add-read`, type: 'button', className: 'dsh-dr-addbtn',
-              disabled: busy !== '' || !date, onClick: () => openSheet('read'),
-            }, t('addEntryOpen')),
+            // 0.6.1: new reports keep their ＋ 记一条 in the always-present fold
+            // head (detailFoldHead, `${uid}-fold-add`), so the tabs bar must not
+            // render a second one — that duplicate was the 0.6.0 walk-through
+            // bug. Old (0.5.x) reports have no fold head, so the tabs bar stays
+            // their only add-entry button.
+            isNewReport
+              ? null
+              : h('button', {
+                  key: 'add', id: `${uid}-add-read`, type: 'button', className: 'dsh-dr-addbtn',
+                  disabled: busy !== '' || !date, onClick: () => openSheet('read'),
+                }, t('addEntryOpen')),
           ])
         : null
 

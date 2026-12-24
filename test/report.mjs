@@ -238,14 +238,20 @@ ok('the old overview is gone', !markdown.includes('## 数据概览'))
 ok('the old session table is gone', !markdown.includes('## 会话明细'))
 ok('the old error section is gone', !markdown.includes('## 遇到的错误'))
 ok('there is no stray table row separator', !markdown.includes('| ---'))
-ok('only commit hashes stay in backticks', (markdown.match(/`/g) ?? []).length === 8)
+// 0.6.1: the 关键进展/完成 band no longer lists commits one by one (it says
+// 「完成 N 次提交」 instead), so the backticked hashes only remain in the two
+// detail-section 完成 blocks: two commits × two backticks each.
+ok('only commit hashes stay in backticks', (markdown.match(/`/g) ?? []).length === 4)
 
 // 关键进展 — 完成 / 在做 / 待办, flat across categories.
 const progressBlock = markdown.split('## 关键进展')[1].split('\n## 明细')[0]
 const progressDone = progressBlock.split('### 完成')[1]?.split('### ')[0] ?? ''
 const progressDoing = progressBlock.split('### 在做')[1]?.split('### ')[0] ?? ''
 ok('关键进展 has 完成 and 在做', progressBlock.includes('### 完成') && progressBlock.includes('### 在做'))
-ok('完成 holds the hand-written line, the completed todo and the commits', progressDone.includes('- 手写一条学习笔记') && progressDone.includes('- 完成待办：读一章书') && progressDone.includes('- 提交 `aaa1111` 修好对账表') && progressDone.includes('- 提交 `bbb2222` 拆分超长页面'))
+// 0.6.1: the 关键进展/完成 band keeps summarising lines only — the per-commit
+// rows moved out of the band (they stay in the detail card's 完成 block).
+ok('完成 holds the hand-written line, the completed todo and a commit summary line', progressDone.includes('- 手写一条学习笔记') && progressDone.includes('- 完成待办：读一章书') && progressDone.includes('- 完成 2 次提交'))
+ok('完成 no longer lists the commits one by one', !progressDone.includes('提交 `aaa1111`') && !progressDone.includes('提交 `bbb2222`'))
 ok('在做 holds the in-progress todo and both session narrations', progressDoing.includes('- 打磨图表') && progressDoing.includes('- **healthy-finances** — 把对账表修好') && progressDoing.includes('- **react19Vite8** — 总结项目'))
 ok('an empty 待办 subsection is omitted', !progressBlock.includes('### 待办'))
 

@@ -3818,7 +3818,7 @@ console.log('panel: the 0.6.0 four-section report (client)')
     '### 完成',
     '',
     '- 完成待办：补上回滚说明',
-    '- 提交 `a1b2c3d` 修复明细折叠',
+    '- 完成 1 次提交',
     '',
     '### 在做',
     '',
@@ -3876,7 +3876,7 @@ console.log('panel: the 0.6.0 four-section report (client)')
   const progBand = rowsByClass(rows, 'dsh-dr-progband')[0]
   const riskBand = rowsByClass(rows, 'dsh-dr-riskband')[0]
   check('今日要点 renders as its own band with the highlight text', hlBand !== undefined && bandText(hlBand).includes('完成提交：把日报面板的明细折叠修好了') && bandText(hlBand).includes('腾讯会议对齐了 0.6.0 的界面方案'), bandText(hlBand).slice(0, 120))
-  check('关键进展 renders as its own band with done/doing/todo buckets', progBand !== undefined && bandText(progBand).includes('完成待办：补上回滚说明') && bandText(progBand).includes('修复明细折叠') && bandText(progBand).includes('整理 0.6.0 的界面方案') && bandText(progBand).includes('给风险点补一条回归测试'), bandText(progBand).slice(0, 160))
+  check('关键进展 renders as its own band with done/doing/todo buckets', progBand !== undefined && bandText(progBand).includes('完成待办：补上回滚说明') && bandText(progBand).includes('完成 1 次提交') && bandText(progBand).includes('整理 0.6.0 的界面方案') && bandText(progBand).includes('给风险点补一条回归测试'), bandText(progBand).slice(0, 160))
   check('风险点 renders as its own band with the risk text', riskBand !== undefined && bandText(riskBand).includes('会话里有 2 次报错，今天的会议可能有遗漏'), bandText(riskBand).slice(0, 120))
   const otherTab = tabOf(rows, '其他')
   const otherTexts = otherTab === undefined ? [] : textsOf(flatten(otherTab))
@@ -3894,6 +3894,11 @@ console.log('panel: the 0.6.0 four-section report (client)')
   check('the 明细 card carries an always-present fold head with a fold button', foldHead !== undefined && foldBtn !== undefined)
   check('the fold head shows the count summary from <summary>', foldHead !== undefined && bandText(foldHead).includes('完整记录（2 个会话 · 1 次提交 · 1 场会议）'), bandText(foldHead).slice(0, 120))
   check('the fold head keeps ＋ 记一条 visible while folded', foldHead !== undefined && bandText(foldHead).includes('＋ 记一条'))
+  // 0.6.1: while folded there is exactly one add-entry button on the page —
+  // the one in the fold head; the tabs bar does not exist yet. The build
+  // button also carries .dsh-dr-addbtn, so count only the ＋ 记一条 ones.
+  const addEntryButtons = (list) => rowsByClass(list, 'dsh-dr-addbtn').filter((n) => labelOf(n) === '＋ 记一条')
+  check('folded: exactly one ＋ 记一条 button (in the fold head)', addEntryButtons(rows).length === 1, addEntryButtons(rows).map((n) => n.props?.id).join(','))
   // The view tabpanel (看日报/设置) always exists; the detail panel must not.
   const detailPanels = rows.filter((n) => n.props?.role === 'tabpanel' && String(n.props?.id ?? '').includes('-dp-'))
   check('a new report folds by default (no detail tabpanel in the DOM)', rowsByClass(rows, 'dsh-dr-tabsbar').length === 0 && detailPanels.length === 0, `panels=${detailPanels.length}`)
@@ -3906,6 +3911,9 @@ console.log('panel: the 0.6.0 four-section report (client)')
   rows = await rerender()
   const foldBtnOpen = rowsByClass(rows, 'dsh-dr-detailhead')[0] === undefined ? undefined : flatten(rowsByClass(rows, 'dsh-dr-detailhead')[0]).find((n) => n.type === 'button' && classesOf(n).includes('dsh-dr-detailfold'))
   check('after expanding, the fold button reads 收起明细 and is expanded', foldBtnOpen !== undefined && textOf(foldBtnOpen) === '收起明细' && foldBtnOpen.props?.['aria-expanded'] === true)
+  // 0.6.1: expanding the detail must NOT bring a second add-entry button —
+  // the tabs bar no longer carries one, so the page still has exactly one.
+  check('expanded: still exactly one ＋ 记一条 button (no duplicate from the tabs bar)', addEntryButtons(rows).length === 1, addEntryButtons(rows).map((n) => n.props?.id).join(','))
   const panel = rows.find((n) => n.props?.role === 'tabpanel' && String(n.props?.id ?? '').includes('-dp-'))
   check('expanding reveals the detail tabpanel', panel !== undefined)
   check('the fold button now controls the revealed panel', foldBtnOpen !== undefined && panel !== undefined && foldBtnOpen.props?.['aria-controls'] === panel.props?.id, `ctl=${foldBtnOpen?.props?.['aria-controls']} panel=${panel?.props?.id}`)
