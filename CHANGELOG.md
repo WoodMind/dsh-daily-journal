@@ -2,6 +2,49 @@
 
 版本号与 `package.json` 的 `version` 保持一致，封版时打 `v<version>` 标签。
 
+## 0.6.3 — 2026-12-24
+
+**设置页面向非程序员优化轮：全页签去行话、导出文件夹默认态主视图、导出目录存在性校验。**
+
+### 新增
+
+- **设置页可用性审计与改造**（`client.js`，依据 `reports/settings-063-audit.md` 27 条问题）：「存储」页签更名「导出」并整体降级——WAL 展示删除、「各表行数」芯片改为「25 篇日报 / 10 条录入」式用户语言、数据库路径降为只读脚注并加「请不要手动修改」提示；导出文件夹改「默认态主视图」：默认时只显示「导出到：下载文件夹（系统默认）」+「打开文件夹」+「自定义路径…」链接，输入框隐藏，自定义态才露出路径编辑与「改回下载文件夹」；推送页 webhook 术语改「群机器人网址」并说明去哪获取；Git 目录页去 git 行话、探测徽章「正常 · 近 7 天 N 次提交」、后端 probe.reason 英文串前端映射（`repoReason` 查表）；腾讯会议页去 tmeet 裸词并补安装指引。
+- **导出目录存在性校验**（`index.js`）：`POST export-dir` 非空路径保存前按 `exportDirOf` 同一解析（`~` 展开、相对路径按 home）校验目录存在且为目录，否则 400 `code=export-dir-missing` 且不落库；前端 `describeError` 接该 code（「这个文件夹不存在，请检查路径。」）并有不以 `/` `~` `X:\` 开头的预校验提醒（`exportDirLooksOff`）。
+- **设置页徽章口径统一**：会议/定时/导出三个状态页签 count 为空时不渲染徽章节点；错误码映射扩充 7 条（invalid-export-dir / export-dir-missing / reveal-unavailable / db-not-created / not-logged-in / not-installed / no-url）；推送 URL 超 40 字符截断展示；「在访达中显示」等链接按钮补 ≥32px 点击区；tabcount/gcount/badge/catlock 低对比修复至 AA。
+
+### 修复
+
+- 读屏页签 aria-label「设置分区」→「设置页签」（`manageTabsLabel`，中英同步）。
+- 分类页「同步日历的分类」补「一个都不选 = 全部同步」与「当前：全部同步」状态说明；仓库分类 chip 补「不选 = 按目录名自动判断」；定时页保存后反馈上次/下次生成时间。
+
+### 测试
+
+- 全量 `npm test` exit 0、0 FAIL、4154 ok；`test/host.mjs` 新增 export-dir 三态断言（缺失路径/是文件/真实目录，被拒不落库、恢复默认回基线）；`test/locale.mjs` 340 key 中英对称无缺失；真实用户库测试前后 MD5 `297952820c2ef9b2dafb7b73975cd343` 不变。
+
+## 0.6.2 — 2026-12-24
+
+**呈现层收尾轮：今日要点规则重写、导出默认落下载文件夹、设置新增「存储」页签、布局与阅读体验修复。**
+
+### 新增
+
+- **今日要点生成规则重写**（`lib/render.js`）：新增 `PHRASE_TABLE` 句式清洗表（先于 `TERM_TABLE` 应用），高价值提交输出清洗后的结果句本身，不再带「完成提交：」前缀与裸计数；P0 手写要点去尾句号、P1 完成待办改写为「待办「X」做完了」、P2 加 scope 计分与 concrete tie-break；当天提炼不出任何要点时不渲染「## 今日要点」节。要点上限由 3 提到 5（`MAX_HIGHLIGHTS`），超出部分在要点带尾部显示「另有 n 条，见明细」链接按钮，点击展开明细并滚动到明细卡（`client.js` `hl-more`）。`RENDER_VERSION` 11 → 12，存量报告自动重渲。
+- **导出默认落下载文件夹**（`index.js`）：删除两处 sessionId 目录推导，`exportDir` 配置默认 `Downloads`，目录优先级为 设置存储行 → 静态配置 → Downloads；新增 `POST export-dir`（校验目录存在性）、`GET storage`（只报数据库路径与行数，不读内容）、`POST reveal`（Finder 定位白名单）。
+- **设置新增「存储」页签**（`client.js`）：展示本地存储与导出说明、数据库位置、导出文件夹设置与「在访达中显示」入口；导出目录作为既有 `preferences` 表新行键 `exportDir` 落库，不新增表/字段/域版本（仍为 6），随 preferences 一起备份恢复（见 `docs/BACKUP.md`）。
+
+### 修复
+
+- **明细内联编辑错行**（`client.js`）：`parseMarkdown` 增加全文行偏移参数，`<details>` 内条目的行号改为全文行号，保存路径按全文行号原位重写并带 stale 校验，折叠内编辑不再串到别的行。
+- **左栏「关键进展 / 完成」与右栏明细重叠**：完成节不再逐条列提交，只留手写要点与完成待办；逐条提交完整保留在明细折叠区（maxCommits 200，超出显示「另有 N 次提交（见数据库 reports 表）」）。
+- **明细「＋ 记一条」重复**：新报告页签栏不再渲染第二个入口，入口只在折叠头，折叠/展开态全页各一个。
+- **loadEntries 同日期并发竞态**：`entriesSeq` 请求序号守卫，快速切换日期时旧响应被拦截（`test/client.mjs` 两条乱序回归）。
+- **空态与宽屏折叠**：空态块收进概览卡（唯一主按钮「生成 MM-DD」+ 至多一个昨天 ghost），空日不渲染统计格与操作行；宽屏折叠态 `is-folded` 收拢右列空白。
+- **导出菜单**：`.dsh-dr-menu-range` 四类补 CSS，分组标签修正。
+- **docx / ics 导出**：列表与内容格式修复（`test/docx-ics.mjs` 17 项断言全绿）。
+
+### 测试
+
+- 全量 `CHROME_PATH=真实Chrome npm test` exit 0、0 FAIL、4151 ok；layout 674 checks（新增 new-report 380×700 场景与要点带验收）；新增 `test/export-061.mjs` 导出管线独立测试 91 checks（文件名五格式、CSV 五列+BOM、xlsx sheet 结构、manualMarkdown 优先、ics、分类重命名重渲、500 边界、dir override），已加入 `package.json` 测试链。真实用户库测试前后 MD5 `84d174d9abd28ed2636838b9a8685301` 不变。
+
 ## 0.6.1 — 2026-12-24
 
 **修复 0.6.0 真机走查发现的两个问题：「＋ 记一条」重复与左右两栏内容重叠。**

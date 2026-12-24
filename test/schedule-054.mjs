@@ -252,7 +252,7 @@ async function flush(rounds = 40) {
   }
 }
 {
-  const sentinel = { date: '2026-12-17', markdown: 'ORIGINAL-REPORT', updatedAt: 123, stats: { sessions: 7 }, renderVersion: 10 }
+  const sentinel = { date: '2026-12-17', markdown: 'ORIGINAL-REPORT', updatedAt: 123, stats: { sessions: 7 }, renderVersion: 12 }
   const host = await openHost(at(2026, 12, 17, 10, 0, 0), {
     enabled: true,
     time: '09:00',

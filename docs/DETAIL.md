@@ -85,7 +85,7 @@ Git 目录是**你显式维护的列表**，不是从会话里猜出来的。会
 
 **设置**
 
-顶栏的「设置」进来是一页标题「设置」+ 副标「管理每日定时、手动录入、读取的 Git 目录、推送地址和腾讯会议。」，下有六个带数量/状态的页签：`手动录入 N`、`Git 目录 N`、`分类 N`、`推送地址 N`、`会议 开/关`、`定时 HH:mm`（关闭时显示「关」）。六枚页签不换行，窄栏或英文较长时只在页签行内部横向滚动，计数不截断。每个页签内容都放在一张白卡里，标题 + 右上角浅蓝描边胶囊按钮（＋ 记一条 / 检查 / ＋ 添加目录 / ＋ 添加分类 / ＋ 添加地址），说明文字在下；列表行以分隔线隔开，右侧红色「删除」。切换一级视图、二级页签或日期都会收起菜单/确认/表单并回到内容顶部。
+顶栏的「设置」进来是一页标题「设置」+ 副标「管理每日定时、手动录入、读取的 Git 目录、推送地址和腾讯会议。」，下有七个带数量/状态的页签：`手动录入 N`、`Git 目录 N`、`分类 N`、`推送地址 N`、`会议 开/关`、`定时 HH:mm`（关闭时显示「关」）、`存储`。七枚页签不换行，窄栏或英文较长时只在页签行内部横向滚动，计数不截断。每个页签内容都放在一张白卡里，标题 + 右上角浅蓝描边胶囊按钮（＋ 记一条 / 检查 / ＋ 添加目录 / ＋ 添加分类 / ＋ 添加地址），说明文字在下；列表行以分隔线隔开，右侧红色「删除」。切换一级视图、二级页签或日期都会收起菜单/确认/表单并回到内容顶部。
 
 - **会议**：卡内标题「腾讯会议」+ 说明「仅读取登录账号下已结束的会议，生成日报时写入工作部分的『腾讯会议』。平时用微信小程序、客户端还是手机端开会均可，只要授权同一个腾讯会议账号。」；浅灰圆角开关行「读取腾讯会议」（`role=switch`、`aria-checked`，开时蓝色滑块，关闭时换成「已关闭：生成日报时不会读取腾讯会议。」）。开关默认开启，切换即 POST `tmeet`，成功 toast「腾讯会议设置已保存。」；保存中禁用，失败只 toast「保存失败：{原因}」、开关保持原状。不重算已有日报，下次生成/重新生成才读取（含会议纪要）。底部「连接状态」行：尚未同步写「尚未同步，下次生成日报时自动检测。」；上次成功写「上次同步成功 · 读取 N 场」（没有 `count` 时退回「连接正常 · HH:mm」或「连接正常」）；`not-logged-in` 单独写「未登录腾讯会议，请先登录。」；`not-installed` 单独写「未找到 tmeet，请先安装或配置。」；其余失败写「同步失败：{原因}」，原因取 `last.error`，为空才退回 `last.code`。0.4.0 的 build 已把 `last.error` 写成固定安全摘要：`timeout` →「读取腾讯会议超时」、`bad-json` →「tmeet 返回格式无法识别」、`failed` →「读取腾讯会议失败」，因此常见显示是「同步失败：读取腾讯会议超时」等；仅 `not-logged-in` / `not-installed` 在 UI 单独本地化，其他失败不展示原始 CLI stderr / stdout。GET `tmeet` 失败时卡内显示「读取腾讯会议状态失败：{error}」与「重试」，不显示开关；整体刷新也会重读这一状态。**连接状态只反映 `meeting list-ended` 的最近结果，不反映 0.4.5 纪要读取成败**；纪要失败或降级只在日报的对应会议行下显示，不会把这里变成失败。详细前置条件与排查见 [TMEET.md](TMEET.md)。
 
@@ -100,6 +100,7 @@ Git 目录是**你显式维护的列表**，不是从会话里猜出来的。会
 - **分类**：页签标题「分类标签」，说明「给工作、学习和个人研究换一个名字，也可以添加自己的分类。分类会用在页签、摘要、录入、目录和推送范围里。」。列表每行是类别色圆点、名称和「内置 / 自定义」标签；内置分类有「改名」，删除处写「不可删除」；自定义分类有「改名」「删除」。右上「＋ 添加分类」展开名称输入框（1–20 字，不换行，重名拒绝）。改名在原行内进行；删除用行内二次确认，仍被条目、目录、推送目标或日历范围引用时拒绝并说明原因。保存失败显示行内错误，不关闭表单。同一张卡底部是「同步日历的分类」chips（说明「不选则同步全部类别；选了以后只把这些分类的条目写入日历。」），点选立即保存，空选 = 同步全部。分类改名、增删后服务端重渲染未手工编辑的已存日报；日历范围只影响后续导出/同步。
 - **Git 目录**：说明 + 右上「检查」；输入框（仓库目录路径，支持 `~`）+ 「＋ 添加目录」；检查结果写「N 个目录可用 · 最近 7 天读到 M 条提交」；每行是目录名、路径、右侧「删除」、下方当前分类的 chips（内置加自定义，可多选，都不选按路径自动判断；自定义分类不会被自动猜中）。
 - **推送地址**：说明 + 「＋ 添加地址」展开表单：Webhook 地址、类型（Webhook / 企业微信 / 飞书）和「接收分类」chips（说明「不选则推送全部类别；选了以后只推送这些分类的条目。」，空选 = 全部类别）。列表每行显示标签、类型、脱敏地址、「已启用 / 已停用」徽标、「删除」，以及接收范围文字和同一组 chips；点 chip 立即提交并保存该目标的 `categories`。Webhook 默认体保留全天完整报告；设了接收分类后只推送所选分类的统计与条目（企业微信/飞书文本按同范围生成）。卡底说明自动推送和失败记录。
+- **存储（0.6.2 起第七个页签）**：卡内标题「本地存储与导出」，说明「日报、录入、仓库、推送地址和设置都保存在这台电脑上。这里可以查看数据库位置，并设置导出文件存放的文件夹。」。上块「本地数据库」只读展示数据库文件路径（标签「数据库文件」，`<home>/.dsh/storages/daily_report.db`，`DSH_DAILY_REPORT_DB` 可覆盖时显示生效值）、文件大小（标签「文件大小」；WAL 文件存在且非 0 时附「· WAL <大小>」）、以及 7 个行数 chips（`aria-label="各表行数"`）：日报、录入、仓库、推送、定时、会议、偏好（只显示计数，不显示任何行内容）；底部小字「只显示位置与行数，不显示日报内容或推送密钥。」。操作行「刷新」「复制路径」（成功后短暂显示「已复制」；`navigator.clipboard` 不可用时提示手动选择路径）「在访达中显示」；数据库还不存在时只显示路径、「数据库文件尚未创建：生成第一份日报后会出现在这里。」与复制路径，不显示大小/行数/在访达中显示。块内上方可显示「读取存储信息失败，请稍后重试。」（`role="alert"`），「在访达中显示」失败提示「无法打开所在文件夹，请手动前往上面的路径。」。下块标题「导出文件夹」：先显示「当前使用默认的下载文件夹：」或「当前生效：」+ 路径，再是带 `aria-label="导出文件夹"` 的文本输入（`placeholder="~/Downloads 或绝对路径"`，最长 1024 字符）和同一行右端的保存按钮（草稿 trim 为空时文案「恢复默认」，否则「保存文件夹」；保存中「保存中…」并禁用）。成功 toast「导出文件夹已保存。」或「已恢复默认的下载文件夹。」并刷新路径/按钮/设置；输入不合法或服务端拒绝时在行内显示「请输入有效的文件夹路径（最多 1024 个字符）。」/服务端安全文案（`role="alert"`）。输入框下方说明「导出的 Markdown、CSV、Word、Excel 和日历文件会放到这里。留空并保存可恢复默认的下载文件夹。」；底部「在访达中显示导出文件夹」（必要时服务端先创建目录）。读取设置失败时输入与保存禁用并提示「读取设置失败，暂时无法修改导出文件夹。」。导出目录只影响之后的导出与 `.ics`，不改已有文件。
 - **删除**：手动录入、Git 目录、自定义分类、推送地址列表都是行内二次确认，「删除这条？」+ 取消 / 删除；取消自动聚焦，Esc 也可取消；确认中显示「正在删除……」；不做假撤销。内置分类不能删除。
 
 推送地址、Git 目录等业务数据仍存插件 storage，面板里看到的永远是服务端脱敏/计算后的结果。
@@ -131,7 +132,7 @@ Git 目录是**你显式维护的列表**，不是从会话里猜出来的。会
 
 ## 数据存在哪里
 
-`ctx.storageDomain` 里一个名为 `daily_report` 的域，0.5.0 起共七张表（DSH 落盘为 `~/.dsh/storages/daily_report.json`）：
+`daily_report` 域自 0.5.0 起共七张表；0.6.0 起落盘在本地 SQLite 文件 `~/.dsh/storages/daily_report.db`（Node 内置 `node:sqlite` 的 `DatabaseSync`，WAL 模式；`DSH_DAILY_REPORT_DB` 可覆盖路径，同目录还会有 `daily_report.db-wal` / `-shm`）。每张表的列都是 `key TEXT PRIMARY KEY, value TEXT, record TEXT NOT NULL`，`record` 是完整 JSON 记录的权威副本；`value` 是给外部查看的投影（目前只有 `reports` 写入 `{ date, updatedAt }`）。旧版 `daily_report.json` 在迁移前仍会被识别使用，`tools/migrate-to-sqlite.mjs` 负责一次性迁入数据库（成功后把旧文件改名为 `daily_report.json.bak`）。表结构：
 
 | 表 | 键 | 内容 |
 | --- | --- | --- |
@@ -147,7 +148,7 @@ Git 目录是**你显式维护的列表**，不是从会话里猜出来的。会
 
 日报记录 `reports[date]` 的 `snapshot` 在启用会议时保存 `meetings`（0.4.5 起每条归一会议是 `id`、`subject`、`start`、`end`、`durationMinutes`，再加可选 `summary`（字符串）与 `summaryStatus`（`ok` / `empty` / `unavailable`）；厂商会议号和组织者信息在归一化时丢弃，不保存原始 minutes JSON、网页全文、逐字稿或 todos）与 `meetingStatus`（`{ ok, code, error, at }`，成功时另有 `count`；只记 `meeting list-ended` 的最近结果，不记纪要成败）。失败时的 `error` 是 build 写入的固定安全摘要（`timeout`「读取腾讯会议超时」、`bad-json`「tmeet 返回格式无法识别」、`failed`「读取腾讯会议失败」、`not-installed`「未找到 tmeet，请先安装或配置 PATH」、`not-logged-in`「tmeet 未登录，请在「设置 → 会议」登录」），**不保存原始 CLI stderr / stdout**；0.4.1 起面板只按失败码显示新文案并在设置页给出登录入口（已经落库的旧报告里可能仍保留旧终端摘要，界面不再展示，重新生成会写成新文案）。成功时 `code: 'ok'`、`error: ''` 并带 `count`。每次生成/重新生成用当天新结果覆盖快照；关闭会议时 `meetings: []`、`meetingStatus: null`。会议采集失败仍保存报告，`meetingStatus.ok=false` 并记失败码，其余数据照常；**失败不会抹掉当天上一次成功采集的会议**：已有 `snapshot.meetings` 就保留，没有才写空数组。已有日报只用快照重渲染，不会因为改开关或补录而重新调用 tmeet。 0.4.2 的取消授权不会改写已保存报告或这些快照，只将 Host 内存的最近读取状态记为未登录。 0.4.3 也不改写快照；二维码和临时授权链接只在页面内存，不进入报告。0.4.4 的取消授权幂等成功同样不改写快照，原始 CLI 输出不落库。0.4.5 重新生成时，纪要阶段本次 `unavailable` 且同 `id` 上次有可用旧摘要就保留旧摘要；新的 `ok` / `empty` 覆盖旧值；`list-ended` 整体失败沿用旧会议数组；启动升级只重渲染 Markdown，不回填旧会议摘要。`RENDER_VERSION` 为 9（0.5.0 的分类重渲染也走同一版本；0.5.1 不升版本）；分类改名、增删只重渲染未手工编辑的已存报告，不回填会议摘要、不重算数字。重新生成带 `manualMarkdown` 的日报会刷新 `snapshot` / `stats` 但保留手工正文。
 
-**卸载也不丢，能直接带走。** 禁用或卸载插件不会删除 `daily_report.json`。仓库里的 `tools/export-report-data.mjs` 不导入插件、不联网、只读源文件，直接把存储导出为 `reports/<日期>.md`、`entries.csv`、带 checksum 的 `backup.json` 和 `README.txt`：`node tools/export-report-data.mjs --out ~/Desktop/我的日报`。0.5.0 起 `backup.json` 的 `domainVersion` 为 6，`data` 含 `reports`、`entries`、`repos`、`schedule`、`tmeet`、`preferences`（分类定义与日历范围；`entries.csv` 的类别列用当前显示名，已删除的自定义 key 回退显示 key；已写入的会议块与 0.4.5 摘要子项仍在日报 Markdown 与 `reports.snapshot.meetings` 里，不另导出原始 minutes JSON 或网页全文），`counts` 对应包含 `tmeet` 与 `preferences`；旧存储没有 `tmeet` 或 `preferences` 时导出空表 `{}`、计数 0。默认不写含 webhook 密钥的 `targets` 表（`omittedTargets` 记数），加 `--include-secrets` 才带上。格式和恢复语义见 [docs/BACKUP.md](BACKUP.md)。
+**卸载也不丢，能直接带走。** 禁用或卸载插件不会删除 `daily_report.db`，也不会删除迁移前的旧版 `daily_report.json`。数据库是标准 SQLite 文件：备份可用 SQLite 的在线 backup（如 `sqlite3 ~/.dsh/storages/daily_report.db ".backup '/path/daily_report-backup.db'"`）或先停掉 DSH 再连同 `-wal` 一起复制——运行中只拷 `.db` 可能丢 `-wal` 里的最新提交。仓库里的 `tools/export-report-data.mjs` 仍面向旧版 JSON 存储文件（`daily_report.json`，不导入插件、不联网、只读源文件），把旧存储导出为 `reports/<日期>.md`、`entries.csv`、带 checksum 的 `backup.json` 和 `README.txt`：`node tools/export-report-data.mjs --out ~/Desktop/我的日报`。0.5.0 起 `backup.json` 的 `domainVersion` 为 6，`data` 含 `reports`、`entries`、`repos`、`schedule`、`tmeet`、`preferences`（分类定义与日历范围；`entries.csv` 的类别列用当前显示名，已删除的自定义 key 回退显示 key；已写入的会议块与 0.4.5 摘要子项仍在日报 Markdown 与 `reports.snapshot.meetings` 里，不另导出原始 minutes JSON 或网页全文），`counts` 对应包含 `tmeet` 与 `preferences`；旧存储没有 `tmeet` 或 `preferences` 时导出空表 `{}`、计数 0。默认不写含 webhook 密钥的 `targets` 表（`omittedTargets` 记数），加 `--include-secrets` 才带上。格式和恢复语义见 [docs/BACKUP.md](BACKUP.md)。
 
 `entries` 的键故意带日期前缀：取某一天的录入就是一次前缀扫描，不需要扫全表。录入、编辑或删除之后会把那天的报告**重新渲染一遍**（用存下来的采集快照，不重新采集），所以手写的内容立刻出现在正文里，而数字不会被重算；已有 `manualMarkdown` 的日报不参与这种只重渲染，保留手工正文。编辑是同一个 `id` 原地更新：保留 `createdAt`，写入新的 `updatedAt`，原文为空或超过 500 字拒绝。分类改名或增删会按新定义重渲染未手工编辑的已存报告；删除仍被条目、目录、推送目标或日历范围引用的自定义分类会被拒绝。
 
@@ -161,7 +162,7 @@ Git 目录是**你显式维护的列表**，不是从会话里猜出来的。会
 | --- | --- | --- |
 | GET | `list` | 有报告的日期和统计 |
 | GET | `get?date=YYYY-MM-DD` | 某一天的报告（没有则 404） |
-| GET | `config` | 当前配置：`scheduleEnabled`、`scheduleTime`、`calendarEnabled`、`calendarName`、`pushEnabled`、`exportDir` |
+| GET | `config` | 当前配置：`scheduleEnabled`、`scheduleTime`、`calendarEnabled`、`calendarName`、`pushEnabled`、`exportDir`（生效的绝对路径）、`exportDirIsDefault`（没有保存过自定义导出目录且静态配置仍是 `'Downloads'` 时为 `true`） |
 | GET | `tmeet` | 腾讯会议设置与上次同步状态：`{ ok: true, tmeet: { enabled, last } }`；`last` 为 `null` 或上次 `meetingStatus` 加 `count` |
 | POST | `tmeet` | 保存腾讯会议开关：`{ enabled: boolean }`；持久化到 `tmeet` 表并返回与 GET 相同结构；非法 `enabled` 回 400，不触发重算或采集 |
 | GET | `categories` | 当前分类与日历范围：`{ ok: true, categories: [{ key, label, builtin }], calendarCategories: [key] }`；内置三类总在且不可删，自定义 key 形如 `c-xxxxxxxx` |
@@ -173,8 +174,11 @@ Git 目录是**你显式维护的列表**，不是从会话里猜出来的。会
 | GET | `targets` / `repos` / `entries?date=` | 推送地址（脱敏，含接收 `categories`，空 = 全部）、Git 目录（含 `categories`，空 = 自动猜）、手动录入（含 `category`、`createdAt`、`updatedAt`） |
 | POST | `build` / `export` / `ics` / `push` | 生成、导出、同步日历、推送；0.5.1 起导出与分享都读最终正文，手工版优先；按分类限定时只输出选中的手工 `## 分类` 段（见上文「部分分类范围」） |
 | POST | `targets` / `repos` / `entries` | 增删改这三类数据（`op: "remove"` 是删除；`repos` 还支持 `op: "check"`）；`targets` 可带 `categories` 设接收范围（`[]` = 全部），`repos` 可带 `categories` 设类别（`[]` = 自动猜）；`entries` 带 `id` 时更新同一天该条（可改 `kind` / `text` / `category`，日期不可改），不带 `id` 是新增 |
+| GET | `storage` | 只读存储概览：`{ ok: true, storage: { dbPath, exists, sizeBytes, walBytes, exportDir, exportDirIsDefault, counts: { reports, entries, repos, targets, schedule, tmeet, preferences } } }`。`dbPath` 为 `DSH_DAILY_REPORT_DB` 或 `~/.dsh/storages/daily_report.db`；数据库文件不存在时 `exists: false`、`sizeBytes` 与 `walBytes` 均为 0；`walBytes` 是 `-wal` 文件大小（不存在为 0）；`counts` 取自各表的行数，不返回任何行内容、正文或推送密钥 |
+| POST | `export-dir` | 保存导出目录：同源 JSON `{ dir }`，必须带 `application/json`（否则 415），跨源 403。`dir` 必须是字符串；trim 后为空表示恢复默认 `~/Downloads` 并删除 `preferences.exportDir`；否则保存为 `preferences.exportDir.value`。trim 后超过 1024 字符或含 NUL 回 400 `invalid-export-dir`。成功 200 `{ ok: true, config }`，形状同 GET `config`（`exportDir` 为展开 `~` 后的绝对路径）。`exportDir` 的生效顺序：`preferences.exportDir` → 静态配置 `exportDir`（默认 `'Downloads'`，相对路径以家目录为基准，`~` 展开）。只影响之后的导出与 `.ics`，不移动或删除旧目录中的文件 |
+| POST | `reveal` | 定位数据库或导出目录：同源 JSON `{ target: "db" \| "exportDir" }`，必须带 `application/json`（否则 415），跨源 403；target 不是这两个值回 400 `invalid-reveal-target`，非对象 JSON 回 400 `bad-request`。目标由服务端按当前配置计算，客户端不能传路径：`db` 是当前数据库文件（不存在回 404 `db-not-created`），`exportDir` 是当前生效导出目录（不存在时先递归创建）。通过宿主的 `subprocess.spawn` 以 argv 数组、不经 shell 打开：macOS `db` 为 `['/usr/bin/open', '-R', 数据库路径]`、`exportDir` 为 `['/usr/bin/open', 目录]`；Windows 用 `explorer.exe`（db 用 `/select,<路径>`）；Linux 用 `xdg-open`（db 定位其所在目录）。`cwd` 为家目录、`stdin: 'ignore'`、stdout/stderr 各最多 4 KiB、`graceMs: 5000`、signal 跟随插件生命周期；没有 subprocess 能力、启动抛错、退出码非 0 或其他失败回 503 `reveal-unavailable`；成功 200 `{ ok: true }` |
 
-`config` 端点只暴露面板要显示的那几项，不把整个配置对象倒出去。面板调用 `export` / `ics` 时会带上当前会话的 `sessionId` 作为凭据。
+`config` 端点只暴露面板要显示的那几项，不把整个配置对象倒出去。导出与 `.ics` 不再依赖面板所在的会话：服务端使用生效的导出目录（`preferences.exportDir`，否则静态配置 `exportDir`，默认 `~/Downloads`）落盘，旧客户端仍可能带上的 `sessionId` 会被忽略；`export` 的显式 `dir` 仍可临时覆盖这一次的导出目录。旧版本使用的 `~/daily-reports` 与 `<cwd>/reports` 均不再作为默认落点，旧目录不迁移、不删除。
 
 **腾讯会议采集合同（Host 内部，不是 HTTP 路由）。** `lib/meetings.js` 导出 `collectMeetings({ subprocess, signal, date, executable?, timeoutMs?, summaryTimeoutMs?, summaryMeetingTimeoutMs? })`。它只读调用本机 `tmeet meeting list-ended --start <ISO> --end <ISO> --page-size 30 --format json`；有下一页时带 `--page-token` 继续，最多 5 页、默认整次预算 15 秒（包含查可执行文件和全部分页）。`start`/`end` 是这台电脑本地时区当天 `00:00` 到次日 `00:00` 的 ISO 时间。可执行文件按入参 `executable` → `TMEET_BIN` 环境变量 → `subprocess.resolveExecutable('tmeet')` → 已知安装路径（如 `~/.dsh/profiles/desktop/node_modules/.bin/tmeet`、`~/.dsh/profiles/desktop/node_modules/@tencentcloud/tmeet/dist/tmeet-macOS-AppleSilicon`）的顺序查找。失败统一归为 `not-installed`、`not-logged-in`、`timeout`、`bad-json`、`failed`；调用方的取消信号原样传播（`collectMeetings` 只对取消抛错，其余失败都落在返回值里）。成功时丢弃缺 `id` 或缺可解析 `start` 的条目，空标题归一为「线上会议」，按 `id` 去重（先出现者保留），再在本地按开始时间过滤到当天的半开区间 `[00:00, 次日 00:00)`，按开始时间升序返回；基础字段是 `id`、`subject`、`start`、`end`、`durationMinutes`。没有可用结束时间时用显式分钟数回退，否则按 0 分钟处理。真实账号成功响应的字段名和分页 token 形状按多种 schema 容错，已在已登录的真机验证 2026-12-17 读取到 1 场已结束会议（只限该账号、已授权范围内；分页未单独验证）。
 
@@ -193,7 +197,7 @@ Git 目录是**你显式维护的列表**，不是从会话里猜出来的。会
 - **记录热力**：格子按列宽撑满、保持方形，圆角 3px，周一开头共 7 行；五档蓝从 `#eef2f8`（空/无活动）到 `#1d4ed8`（最多），由会话 + 提交数决定；今天与所选日用同样的蓝色外环。窄栏（<760px）把所选自然年拆成上下两带（7 月 1 日所在周列分界，1–6 月 / 7–12 月），宽栏（≥760px）是同一年的单带网格；两栏都从 1 月 1 日所在周的周一开始，普通年 53 列，闰年且 1 月 1 日为周日的年份（2012、2040、2068、2096…）用 54 列。年外空白不可点击、不参与统计也不进 Tab；未来日同样不可交互。月份标签在每带列顶按跨度排布（不再同列折叠），≤260px 时仍保留并缩到 9.5px；图例在右下，窄栏脚注「色块越深，当天做的事越多」，宽栏脚注「每一天 = 日报里的会话与提交活跃度」。副行「今年已记录 N 天 · 最长连续 M 天」统计 1 月 1 日至今天或 12 月 31 日内已有日报的日期；连续天数按自然日并跨月；选择往年时文案仍写「今年」是已知口径。已记录但会话和提交均为 0 的格子不填蓝，加 `is-recorded` 内环，`title` / `aria-label` 写「已记录 · 当天没有活动」；它计入「已记录 N 天」和连续天数。
 - **概览卡**：四格固定 `2×2` 栅格；颜色用在数字本身（会话蓝、轮次紫、文件青 `#0f766e`、提交琥珀 `#b45309`），底色统一 `#f6f7f9`，窄栏和宽页都保持同一结构。摘要无框，按当前分类逐行排 `6px 圆点 + 类别加粗墨字（12px/600） + 11.5px 计数 + 13px 重点`，新增分类自动取类别调色板、点与文字颜色一致；重点前无主列表圆点。`+ 记一条` 是浅蓝描边胶囊（蓝字、白/浅底），不是实底。
 - **明细分组卡**：`#f6f7f9` 浅灰底、12px 圆角、内边距 11px 13px；左上是 22px 圆角小方图标（完成绿对勾、进行中蓝 spinner 圆、待开始灰虚线圆、在做紫圈点、备注灰文档），标题 13px/600，计数小胶囊；下面是 14px/1.7 的项目列表，圆点次级灰，行内 code 是白色小胶囊。
-- **管理 / 设置**：沿用同一套白卡、浅灰输入底、细边圆角；0.5.0 起有六个下划线式页签（录入 / 目录 / 分类 / 推送 / 会议 / 定时），窄栏可滚动或换行；所有添加/检查按钮均为白底、1px 蓝边、蓝字的 pill（不是渐变）。分类、Git 目录、推送接收范围和日历范围共用同一组 chips：默认白底细边，选中项类别色浅底 + 类别墨字 + 该色圆点；自定义分类也参与同一顺序与配色。录入编辑用原行内嵌表单（textarea + 类型/分类下拉 + 取消/保存），分类改名也走行内输入，错误行内显示。删除是红字动作；启用/停用是绿/灰小圆角徽标。会议卡沿用「标题 + 灰底开关行 + 状态行」的定时卡版式，状态用绿/红文字区分，不另起一套组件。
+- **管理 / 设置**：沿用同一套白卡、浅灰输入底、细边圆角；0.6.2 起有七个下划线式页签（录入 / 目录 / 分类 / 推送 / 会议 / 定时 / 存储），窄栏可滚动或换行；所有添加/检查按钮均为白底、1px 蓝边、蓝字的 pill（不是渐变）。分类、Git 目录、推送接收范围和日历范围共用同一组 chips：默认白底细边，选中项类别色浅底 + 类别墨字 + 该色圆点；自定义分类也参与同一顺序与配色。录入编辑用原行内嵌表单（textarea + 类型/分类下拉 + 取消/保存），分类改名也走行内输入，错误行内显示。删除是红字动作；启用/停用是绿/灰小圆角徽标。会议卡沿用「标题 + 灰底开关行 + 状态行」的定时卡版式，状态用绿/红文字区分，不另起一套组件。0.6.2 的「存储」页是两张浅灰描边小块：「本地数据库」块里路径/大小为等宽只读文本、行数是描边 chip（label + 加粗数字），操作为 ghost 文字按钮；「导出目录」块里目录输入是等宽文本输入，保存主按钮仍是唯一实底蓝，取消/定位为 ghost 文字按钮。
 - **逐条编辑（0.5.3）**：可编辑的明细条目末尾是一枚 12px 铅笔图标按钮（`aria-label` / `title` 带「编辑这一条：」与条目前 18 字），不改动「分类 → 分组」的卡片结构；点开后在原行出现「这一条的内容」输入区以及「取消 / 保存」，校验错误在行内显示；摘要标题行的「只读」标签与没有铅笔的只读块，和可编辑明细明确区分。
 - **底部 sheet**：固定底部、顶部 20px 圆角、白底（暗色卡片底），上边有 36×4 拖拽把手；类型是灰底分段（当前白底浮起），类别 chips，textarea 白色细边 + 聚焦蓝环 2px，右下取消 ghost + 记下来 蓝色实底（禁用为 `#a9c7fb`）。打开时背景加轻遮罩，焦点先到 textarea。0.5.3 的「高级编辑（Markdown）」沿用同一底部弹层：标题「编辑日报」+ 说明，正文 textarea 14 行，底部有「恢复自动生成」（仅手工版可见）、「取消」「保存修改」；入口缩到明细底部，弹层内 Esc 不会误关外层，Tab 焦点限制在弹层内。
 - **动效**：按钮 hover 只改背景/边框/颜色 120–140ms；卡片无入场动画；主按钮/标签按下时颜色变深；`prefers-reduced-motion` 把过渡压到 0.001ms。
@@ -214,7 +218,7 @@ Git 目录是**你显式维护的列表**，不是从会话里猜出来的。会
 | --- | --- | --- |
 | `scheduleEnabled` | `true` | 首次启动的默认开关；之后以存储域 `schedule` 表中保存的值为准 |
 | `scheduleTime` | `09:00` | 首次启动的默认生成时间（`HH:mm`，按宿主本地时钟）；之后以 `schedule` 表为准 |
-| `exportDir` | `daily-reports` | 导出目录，相对路径以家目录为基准 |
+| `exportDir` | `Downloads` | 首次使用的导出目录，相对路径以家目录为基准，支持 `~` 展开；在「设置 → 存储」保存过之后以 `preferences.exportDir` 为准 |
 | `maxSessions` | `40` | 单日最多检查多少个会话（按创建时间从新到旧） |
 | `excludeCwd` | `[]` | 跳过这些工作目录下的会话（精确前缀匹配） |
 | `pushEnabled` | `true` | 定时生成后是否自动推送 |

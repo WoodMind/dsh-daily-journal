@@ -200,7 +200,31 @@ const fakeData = {
     { id: 'e-aaa', date: '2026-11-30', kind: 'done', text: '重写了日报面板，工具栏按用途分组', category: 'work' },
     { id: 'e-bbb', date: '2026-11-30', kind: 'note', text: '明天补 .ics 的时区测试', category: 'work' },
   ] },
-  config: { ok: true, config: { scheduleEnabled: true, scheduleTime: '09:00', calendarEnabled: true, calendarName: 'DSH 日报' } },
+  config: { ok: true, config: { scheduleEnabled: true, scheduleTime: '09:00', calendarEnabled: true, calendarName: 'DSH 日报', exportDir: '/Users/liyu/Downloads', exportDirIsDefault: true } },
+  // The settings "Export" pane reads this. Defaults mirror a real install: an
+  // existing database and the default Downloads export folder.
+  storage: {
+    ok: true,
+    storage: {
+      dbPath: '/Users/liyu/.dsh/storages/daily_report.db',
+      exists: true,
+      sizeBytes: 757760,
+      walBytes: 24752,
+      exportDir: '/Users/liyu/Downloads',
+      exportDirIsDefault: true,
+      counts: { reports: 25, entries: 10, repos: 8, targets: 0, schedule: 1, tmeet: 1, preferences: 0 },
+    },
+  },
+  categories: {
+    ok: true,
+    categories: [
+      { key: 'work', label: '工作', builtin: true },
+      { key: 'study', label: '学习', builtin: true },
+      { key: 'research', label: '个人研究', builtin: true },
+    ],
+    calendarCategories: [],
+  },
+  tmeet: { ok: true, tmeet: { enabled: true, last: { ok: true, code: 'ok', error: '', at: Date.now(), count: 3 } } },
 }
 
 // The preview is opened on a different day than the sample report was
@@ -230,6 +254,77 @@ const fakeData = {
   }
   if (scenario.get('report') === 'today') {
     fakeData.list = { ok: true, reports: [{ date: today, status: 'ready', stats: demoStats }, ...fakeData.list.reports] }
+  }
+  // Switch for the 要点带 readability regression (see layout.js): yesterday's
+  // report becomes the new four-section shape (RENDER_VERSION 12) with seven
+  // highlights — one of them a deliberately long sentence — so the 380×700
+  // audit can measure the capped band and the overflow link in a real browser.
+  if (scenario.get('report') === 'new') {
+    fakeData.get.report.markdown = [
+      '# 日报 · ' + yday,
+      '',
+      '> 00:00 – 24:00 · 2 个会话 · 12 轮对话',
+      '',
+      '## 今日要点',
+      '',
+      '- 重写了日报面板：工具栏分组、正文按章节分卡片',
+      '- 待办「补上回滚说明」做完了',
+      '- 提交 `4a1c9e2` 把定时生成从 agent 挪到 Host 内部定时器',
+      '- 拆分 collector 的重试逻辑，失败路径有了回归测试兜底',
+      '- 整理界面方案并对齐了 0.6.0 的视觉规范，这是一条特意写长的要点句，用来验证 380px 窄屏下首条要点完整可见、长句折行体面、不会把卡片撑破或者把行折成半截',
+      '- 完成待办：把推送地址存进 targets 表',
+      '- 核实 timer / 存储域版本迁移 / schedule 删除 API',
+      '',
+      '## 关键进展',
+      '',
+      '### 完成',
+      '',
+      '- 重写了日报面板：工具栏分组、正文按章节分卡片',
+      '- 完成待办：补上回滚说明',
+      '',
+      '### 在做',
+      '',
+      '- 核实 timer / 存储域版本迁移 / schedule 删除 API',
+      '',
+      '### 待办',
+      '',
+      '- 端到端验证并更新文档',
+      '',
+      '## 风险点',
+      '',
+      '- 阻塞：等待接口文档确认字段语义',
+      '',
+      '## 明细',
+      '',
+      '<details>',
+      '<summary>完整记录（2 个会话 · 3 次提交）</summary>',
+      '',
+      '## 工作',
+      '',
+      '### 完成',
+      '',
+      '- 重写了日报面板：工具栏分组、正文按章节分卡片',
+      '- 提交 `4a1c9e2` 把定时生成从 agent 挪到 Host 内部定时器',
+      '- 完成待办：把推送地址存进 targets 表',
+      '',
+      '### 在做',
+      '',
+      '- 核实 timer / 存储域版本迁移 / schedule 删除 API',
+      '',
+      '### 待办',
+      '',
+      '- 端到端验证并更新文档',
+      '- 补一条回滚说明',
+      '',
+      '## 个人研究',
+      '',
+      '### 在做',
+      '',
+      '- **react19Vite8** — 拆分 collector 的重试逻辑',
+      '',
+      '</details>',
+      '',
+    ].join('\n')
   }
 }
 
@@ -261,6 +356,19 @@ window.fetch = async (url) => {
   }
   if (key === 'entries') {
     return { ok: true, status: 200, text: async () => JSON.stringify({ ...fakeData.entries, entries: (fakeData.entries?.entries ?? []).filter((entry) => !wanted || entry.date === wanted) }) }
+  }
+  // `repos` with `op=check` is the soft git probe; answer it so the Git pane can
+  // show a healthy badge and a failing one (the second repo fails on purpose).
+  if (key === 'repos' && init?.method === 'POST') {
+    const payload = typeof init.body === 'string' ? JSON.parse(init.body) : undefined
+    if (payload?.op === 'check') {
+      const repos = fakeData.repos?.repos ?? []
+      const status = repos.map((repo, i) => (i === 0
+        ? { path: repo.path, ok: true, count: 3 }
+        : { path: repo.path, ok: false, reason: 'not-a-work-tree' }))
+      return { ok: true, status: 200, text: async () => JSON.stringify({ ok: true, status }) }
+    }
+    return { ok: true, status: 200, text: async () => JSON.stringify(fakeData.repos ?? { ok: true }) }
   }
   const body = fakeData[key] ?? { ok: true }
   return { ok: true, status: 200, text: async () => JSON.stringify(body) }
@@ -416,16 +524,20 @@ if (openPane !== null || openWhat !== null) {
       return
     }
     // Settings live behind the top-level switch; click it first, then the
-    // pane tab once the repaint has landed.
+    // pane tab once the repaint has landed. The pane click is deferred so the
+    // reading view (which also has a same-named export button) is already gone
+    // before we look for the tab.
     clickText('设置', true)
-    clickText(openPane)
     setTimeout(() => {
       clickText(openPane)
       setTimeout(() => {
-        if (openWhat === 'form') clickText('＋')
-        else if (openWhat === 'confirm') clickText('删除', true)
-        else if (openWhat === 'sheet') clickText('＋ 记一条')
-      }, 120)
+        clickText(openPane)
+        setTimeout(() => {
+          if (openWhat === 'form') clickText('＋')
+          else if (openWhat === 'confirm') clickText('删除', true)
+          else if (openWhat === 'sheet') clickText('＋ 记一条')
+        }, 120)
+      }, 200)
     }, 200)
   }, 120)
 }

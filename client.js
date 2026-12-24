@@ -33,6 +33,7 @@ window.__ModuleLoader__.load({
       menuRangeToday: '当天',
       menuRangeAll: '全部',
       menuRangeCustom: '自定义范围',
+      menuRangeLabel: '范围',
       rangeFrom: '起',
       rangeTo: '止',
       push: '推送',
@@ -45,20 +46,19 @@ window.__ModuleLoader__.load({
       exportedTo: '已导出到',
       format: '格式',
       targets: '推送地址',
-      targetsEmpty: '还没有配置推送地址。',
-      targetsHint: '填一个 webhook 地址,每天生成后自动推送。',
-      add: '添加',
+      targetsEmpty: '还没有添加推送地址。在群里加好机器人后，把它的网址粘贴到下面。',
+      targetsHint: '把每天生成的日报自动发到企业微信群或飞书群。在群里添加「机器人」，把它给的 https:// 网址粘贴到下面即可。',
       remove: '删除',
       enabled: '已启用',
       disabled: '已停用',
-      urlPlaceholder: 'https://…',
+      urlPlaceholder: '粘贴机器人给的 https:// 网址',
       saved: '已保存',
       removed: '已删除',
       back: '返回对话',
       repos: 'Git 目录',
-      reposEmpty: '还没有配置 git 目录。',
-      reposHint: '填一个仓库目录,日报会读它的提交记录。目录下面的标签可以多选:点一下加进这一类,再点一下去掉;都不选就按路径自动判断。支持 ~。',
-      pathPlaceholder: '/Users/you/code/project',
+      reposEmpty: '还没有添加项目文件夹。',
+      reposHint: '添加你日常写代码的项目文件夹，日报会读里面的代码提交。每个项目可以挂几个标签（工作、学习……）；不挂标签时按文件夹路径自动判断归类。',
+      pathPlaceholder: '项目文件夹路径，例如 /Users/你/code/项目',
       check: '检查',
       entries: '手动录入',
       entriesEmpty: '这一天还没有手动录入。',
@@ -76,7 +76,7 @@ window.__ModuleLoader__.load({
       icsTo: '日历已写入,文件在',
       icsFailed: '日历未写入',
       checking: '正在检查……',
-      badLabel: '不可用',
+      badLabel: '有问题',
       emptyReport: '导出、日历和推送都要先生成日报。',
       built: '已生成',
       statsSessions: '会话',
@@ -122,7 +122,7 @@ window.__ModuleLoader__.load({
       errBadDate: '日期格式不对,应该是 YYYY-MM-DD。',
       errBadTime: '时间格式不对,应该是 HH:mm。',
       errBadKind: '类型不对。',
-      errBadUrl: '推送地址不对,必须是 http 或 https 的完整网址。',
+      errBadUrl: '网址不对。请粘贴完整的 https:// 开头网址。',
       errEmptyPath: '目录不能为空。',
       errPushTimeout: '推送超时了,对方没有在 10 秒内回应。',
       errPushRejected: '对方拒收了这份日报。',
@@ -137,17 +137,20 @@ window.__ModuleLoader__.load({
       entryTextLabel: '做了什么',
       cancel: '取消',
       repoPathLabel: '仓库目录',
-      webhookLabel: 'Webhook 地址',
-      targetKindLabel: '推送类型',
+      webhookLabel: '群机器人网址',
+      targetKindLabel: '发到哪种群',
       kindWebhook: 'Webhook',
       kindWecom: '企业微信',
       kindFeishu: '飞书',
       confirmRemove: '删除这条？',
-      entryDateLabel: '录入到',
+      entryDateLabel: '记到哪一天',
       addEntryOpen: '＋ 记一条',
       entriesLoading: '手动录入加载中……',
       addRepoOpen: '＋ 添加目录',
-      available: '可用',
+      addRepoSubmit: '添加目录',
+      addTargetSubmit: '添加地址',
+      addCategorySubmit: '添加分类',
+      available: '正常',
       addTargetOpen: '＋ 添加地址',
       dateTitle: '{m}月{d}日',
       buildYesterdayFor: '生成昨天 {date}',
@@ -160,33 +163,72 @@ window.__ModuleLoader__.load({
       noCategoryItems: '这一天没有{c}记录。',
       entriesPending: '已录入 {n} 条，生成时一并写入',
       viewSwitch: '视图切换',
-      manageTabsLabel: '设置分区',
+      manageTabsLabel: '设置页签',
       settingsTitle: '设置',
-      settingsSubtitle: '管理每日定时、手动录入、读取的 Git 目录、推送地址和腾讯会议。',
+      settingsSubtitle: '调整日报的生成时间、内容来源和推送方式。',
       tabSchedule: '定时',
       tabTmeet: '会议',
+      tabStorage: '导出',
+      storageTitle: '日报存在哪里、导出去哪',
+      storageHint: '这里能看到日报文件存在本机哪里、导出的文件放到哪个文件夹。只读信息，不会改动任何内容。',
+      dbBlockTitle: '已保存的内容（只读）',
+      dbPathLabel: '数据文件位置（备份/求助时给客服看）',
+      dbPathMissing: '你还没有生成过日报，所以暂时还没有保存的数据文件。生成第一份日报后这里会显示。',
+      dbHint: '这部分不用你管：日报内容不会离开这台电脑，这里只显示位置和条数。',
+      dbSizeLabel: '文件大小',
+      dbRowsLabel: '本机已保存',
+      dbCountReports: '日报',
+      dbCountEntries: '录入条目',
+      dbCountRepos: 'Git 目录',
+      dbCountTargets: '推送地址',
+      dbCountSchedule: '定时设置',
+      dbCountTmeet: '会议',
+      dbCountPreferences: '偏好设置',
+      dbRefresh: '刷新',
+      dbLoading: '正在读取存储信息…',
+      dbError: '读取存储信息失败，请稍后重试。',
+      dbOpenFinder: '在访达中显示',
+      dbOpenFailed: '无法打开所在文件夹，请手动前往上面的路径。',
+      dbCopyPath: '复制路径',
+      dbCopied: '已复制',
+      dbCopyFailed: '复制失败，请手动选择路径。',
+      dbExportDirLabel: '导出文件夹',
+      dbExportDirPlaceholder: '粘贴一个文件夹路径，例如 /Users/你/文档/日报',
+      dbExportDirHint: '导出的 Markdown、CSV、Word、Excel 和日历文件会放到这里。',
+      dbExportDirDefault: '导出到：下载文件夹（默认）',
+      dbExportDirCustomize: '自定义路径…',
+      dbExportDirWarn: '提醒：路径看起来不太像文件夹位置。确认无误再继续，保存前不会丢失已有文件。',
+      dbExportDirSave: '保存文件夹',
+      dbExportDirSaveDefault: '恢复默认',
+      dbExportDirSaving: '保存中…',
+      dbExportDirSaved: '导出文件夹已保存。',
+      dbExportDirReset: '已恢复默认的下载文件夹。',
+      dbExportDirInvalid: '请输入有效的文件夹路径（最多 1024 个字符）。',
+      dbExportDirCurrent: '导出到：',
+      dbExportDirMissing: '这个文件夹不存在，请检查路径。',
+      dbExportDirReadOnly: '读取设置失败，暂时无法修改导出文件夹。',
+      dbRevealDir: '打开文件夹',
+      dbExportDirResetLink: '改回默认',
+      dbExportDirEditLink: '修改路径',
       scheduleTitle: '每日定时',
       scheduleHint: '每天到点自动生成当天的日报，并推送给已启用的地址。按这台电脑的本地时间计算。',
       scheduleEnabledLabel: '自动生成日报',
       scheduleEnabledHint: '到点自动生成当天的日报，并把已启用的推送地址发出去。',
       scheduleDisabledHint: '已关闭：日报需要在「看日报」里手动生成。',
-      scheduleTimeLabel: '运行时间',
-      scheduleTimeHint: '按这台电脑的本地时间。',
-      scheduleCurrent: '当前生效',
-      scheduleSave: '保存定时设置',
+      scheduleTimeLabel: '每天几点生成',
+      scheduleTimeHint: '按这台电脑的时间。',
+      scheduleCurrent: '现在的设置',
+      scheduleSave: '保存',
       scheduleSaved: '定时设置已保存。',
-      scheduleOffShort: '关',
       tmeetTitle: '腾讯会议',
       tmeetHint: '仅读取登录账号下已结束的会议，生成日报时写入工作部分的『腾讯会议』。平时用微信小程序、客户端还是手机端开会均可，只要授权同一个腾讯会议账号。',
       tmeetEnabledLabel: '读取腾讯会议',
       tmeetEnabledHint: '开启后，生成日报时会自动读取已结束的会议；未登录时可点下方按钮登录腾讯会议。',
       tmeetDisabledHint: '已关闭：生成日报时不会读取腾讯会议。',
-      tmeetOnShort: '开',
-      tmeetOffShort: '关',
-      tmeetStatusLabel: '连接状态',
+      tmeetStatusLabel: '读取状态',
       tmeetLoading: '正在读取腾讯会议状态…',
       tmeetLoadFailed: '读取腾讯会议状态失败：{error}',
-      tmeetNotSynced: '尚未同步，下次生成日报时自动检测。',
+      tmeetNotSynced: '还没读取过。下次生成日报时会自动检查。',
       tmeetOk: '连接正常',
       tmeetOkCount: '上次同步成功 · 读取 {count} 场',
       tmeetOkTime: '连接正常 · {time}',
@@ -204,7 +246,7 @@ window.__ModuleLoader__.load({
       tmeetLoginOpenFailed: '无法在面板内打开授权页',
       tmeetLogout: '取消授权',
       tmeetLogoutWorking: '正在取消授权…',
-      tmeetLogoutHint: '会清除本机 tmeet 的登录凭证，不会撤销腾讯会议账号侧的授权。',
+      tmeetLogoutHint: '会清除本机保存的腾讯会议登录凭证（tmeet），不会撤销腾讯会议账号侧的授权。',
       tmeetLogoutFailed: '取消授权没有成功，请稍后重试。',
       tmeetLogoutDone: '已清除本机授权凭证。',
       tmeetLoginWaiting: '正在获取授权链接…',
@@ -212,7 +254,7 @@ window.__ModuleLoader__.load({
       tmeetLoginDone: '已登录腾讯会议。重新生成日报后会把本次会议写入日报。',
       tmeetLoginTimeout: '登录等待超时，请重新登录。',
       tmeetLoginNoUrl: '没有获取到腾讯会议授权链接，请重新登录。',
-      tmeetLoginNotInstalled: '未找到 tmeet，无法登录腾讯会议。请先安装后再试。',
+      tmeetLoginNotInstalled: '电脑上还没装腾讯会议助手（tmeet），无法登录。请先安装 tmeet。',
       tmeetLoginSpawnFailed: '无法启动腾讯会议登录，请稍后重试。',
       tmeetLoginAuthFailed: '腾讯会议登录没有完成，请重新登录。',
       tmeetLoginDisabled: '请先开启「读取腾讯会议」再登录。',
@@ -221,8 +263,9 @@ window.__ModuleLoader__.load({
       tmeetLoginStartFailed: '无法开始登录，请稍后重试。',
       tmeetLoginCancelFailed: '取消登录没有成功，请稍后重试。',
       tmeetLoginPollFailed: '暂时无法确认登录状态，正在重试…',
-      tmeetNotInstalled: '未找到 tmeet，请先安装或配置。',
+      tmeetNotInstalled: '电脑上还没装腾讯会议助手（tmeet），所以读不到会议。请先安装 tmeet 再回来。',
       tmeetFailed: '同步失败：{error}',
+      tmeetAuthExpired: '登录已过期，请重新登录',
       tmeetUnknownError: '未知错误',
       tmeetSaved: '腾讯会议设置已保存。',
       tmeetSaveFailed: '保存失败：{error}',
@@ -251,25 +294,30 @@ window.__ModuleLoader__.load({
       heatWeekdays: ['一', '', '三', '', '五', '', ''],
       months: ['1月', '2月', '3月', '4月', '5月', '6月', '7月', '8月', '9月', '10月', '11月', '12月'],
       summaryEmpty: '今天没有记录。',
-      checkSummary: '{ok} 个目录可用 · 最近 7 天读到 {commits} 条提交',
-      checkSummaryBad: '{ok} 个目录可用、{bad} 个不可用 · 最近 7 天读到 {commits} 条提交',
+      checkSummary: '{ok} 个项目正常 · 最近 7 天读到 {commits} 次代码提交',
+      checkSummaryBad: '{ok} 个项目正常、{bad} 个有问题 · 最近 7 天读到 {commits} 次代码提交',
+      repoProbeOk: '正常 · 近 7 天 {count} 次提交',
+      repoReasonNotWorkTree: '这个文件夹不是 git 仓库（或不是仓库根目录）。',
+      repoReasonGitUnavailable: '这台电脑上找不到 git 命令。',
+      repoReasonNoSubprocess: '当前环境不允许运行检查。',
+      repoReasonUnknown: '无法读取这个文件夹，请确认路径正确。',
       entryEdit: '编辑',
       entrySave: '保存',
       entryUpdated: '已保存修改。',
       categoriesTab: '分类',
-      categoriesTitle: '分类标签',
-      categoriesHint: '给工作、学习和个人研究换一个名字，也可以添加自己的分类。分类会用在页签、摘要、录入、目录和推送范围里。',
+      categoriesTitle: '分类',
+      categoriesHint: '给「工作、学习、个人研究」换个名字，或添加自己的分类。分类会出现在日报、录入和推送里。',
       categoryNameLabel: '分类名称',
       categoryPlaceholder: '例如：阅读',
       categoryRenameLabel: '分类名称',
       categoryRename: '改名',
       categoryAddOpen: '＋ 添加分类',
-      categoryBuiltinTag: '内置',
-      categoryCustomTag: '自定义',
-      categoryBuiltinHint: '内置分类可以改名，但不能删除。',
-      categoryBuiltinLocked: '不可删除',
+      categoryBuiltinTag: '默认',
+      categoryCustomTag: '我添加的',
+      categoryBuiltinHint: '默认分类可以改名，但不能删除。',
+      categoryBuiltinLocked: '默认分类',
       calendarScopeTitle: '同步日历的分类',
-      calendarScopeHint: '不选则同步全部类别；选了以后只把这些分类的条目写入日历。',
+      calendarScopeHint: '不选＝全部同步；选了以后只把这些分类的条目写入日历。',
       targetCategoriesLabel: '接收分类',
       targetCategoriesHint: '不选则推送全部类别；选了以后只推送这些分类的条目。',
       targetAllCategories: '全部类别',
@@ -311,6 +359,9 @@ window.__ModuleLoader__.load({
       kindActive: '在做',
       detailFoldOpen: '收起明细',
       detailFoldClose: '展开明细',
+      // 要点带是摘要不是清单：超过 HIGHLIGHT_BAND_CAP 条时，尾部用一条
+      // 链接按钮指路明细（UI-060：另有 n 条，见明细）。
+      moreInDetail: '另有 {n} 条，见明细',
       srcCommit: '提交',
       srcTodo: '待办',
       srcMeeting: '会议',
@@ -328,6 +379,7 @@ window.__ModuleLoader__.load({
       menuRangeToday: 'Today',
       menuRangeAll: 'All',
       menuRangeCustom: 'Custom range',
+      menuRangeLabel: 'Range',
       rangeFrom: 'From',
       rangeTo: 'To',
       push: 'Push',
@@ -340,20 +392,19 @@ window.__ModuleLoader__.load({
       exportedTo: 'Exported to',
       format: 'Format',
       targets: 'Push targets',
-      targetsEmpty: 'No push target configured yet.',
-      targetsHint: 'Add a webhook address and every daily report is delivered to it.',
-      add: 'Add',
+      targetsEmpty: 'No push address added yet. After adding a bot in your group, paste its URL below.',
+      targetsHint: 'Deliver the daily report to your WeCom or Feishu group automatically. Add a “bot” in the group and paste the https:// URL it gives you below.',
       remove: 'Remove',
       enabled: 'Enabled',
       disabled: 'Disabled',
-      urlPlaceholder: 'https://…',
+      urlPlaceholder: 'Paste the https:// URL your bot gives',
       saved: 'Saved',
       removed: 'Removed',
       back: 'Back to chat',
       repos: 'Git directories',
-      reposEmpty: 'No git directory yet.',
-      reposHint: 'Add a repository directory; the report reads its commits. Pick as many tags as you like under a directory — click again to remove one. With none picked, the path decides. "~" is allowed.',
-      pathPlaceholder: '/Users/you/code/project',
+      reposEmpty: 'No project folder added yet.',
+      reposHint: 'Add the project folders you code in; the report reads their commits. Each project can carry tags (Work, Study…); with none picked, the folder path decides the category.',
+      pathPlaceholder: 'Project folder path, e.g. /Users/you/code/project',
       check: 'Check',
       entries: 'Manual entries',
       entriesEmpty: 'Nothing written for this day yet.',
@@ -371,7 +422,7 @@ window.__ModuleLoader__.load({
       icsTo: 'Calendar updated, file at',
       icsFailed: 'Calendar not updated',
       checking: 'Checking…',
-      badLabel: 'unavailable',
+      badLabel: 'has issues',
       emptyReport: 'Export, Calendar and push all need a report first.',
       built: 'Built',
       statsSessions: 'sessions',
@@ -417,7 +468,7 @@ window.__ModuleLoader__.load({
       errBadDate: 'The date must look like YYYY-MM-DD.',
       errBadTime: 'The time must look like HH:mm.',
       errBadKind: 'That kind is not known.',
-      errBadUrl: 'The push address must be a full http or https URL.',
+      errBadUrl: 'The URL is not right. Paste the full https:// URL your bot gives.',
       errEmptyPath: 'The directory cannot be empty.',
       errPushTimeout: 'The push timed out — no answer within 10 seconds.',
       errPushRejected: 'The target rejected the report.',
@@ -432,17 +483,20 @@ window.__ModuleLoader__.load({
       entryTextLabel: 'What did you do?',
       cancel: 'Cancel',
       repoPathLabel: 'Repository directory',
-      webhookLabel: 'Webhook URL',
-      targetKindLabel: 'Target type',
+      webhookLabel: 'Group bot URL',
+      targetKindLabel: 'Which kind of group',
       kindWebhook: 'Webhook',
       kindWecom: 'WeCom',
       kindFeishu: 'Feishu',
       confirmRemove: 'Delete this?',
-      entryDateLabel: 'Entries for',
+      entryDateLabel: 'Record into this day',
       addEntryOpen: '+ New entry',
       entriesLoading: 'Loading manual entries…',
       addRepoOpen: '+ Add directory',
-      available: 'Available',
+      addRepoSubmit: 'Add directory',
+      addTargetSubmit: 'Add address',
+      addCategorySubmit: 'Add category',
+      available: 'Healthy',
       addTargetOpen: '+ Add address',
       dateTitle: '{m}/{d}',
       buildYesterdayFor: 'Build yesterday ({date})',
@@ -457,31 +511,70 @@ window.__ModuleLoader__.load({
       viewSwitch: 'Switch view',
       manageTabsLabel: 'Settings sections',
       settingsTitle: 'Settings',
-      settingsSubtitle: 'Manage the daily schedule, manual entries, Git directories, push addresses, and Tencent Meeting.',
+      settingsSubtitle: 'Adjust when the report is built, where its content comes from, and how it is delivered.',
       tabSchedule: 'Schedule',
       tabTmeet: 'Meetings',
+      tabStorage: 'Export',
+      storageTitle: 'Where reports live and where exports go',
+      storageHint: 'See where your report files live on this computer and which folder exported files go to. Read-only — nothing here is modified.',
+      dbBlockTitle: 'Saved content (read-only)',
+      dbPathLabel: 'Data file location (for backups or support)',
+      dbPathMissing: 'You have not built a report yet, so there is no saved data file yet. It will appear here after the first report is built.',
+      dbHint: 'Nothing to manage here: your report content never leaves this computer; only the location and item counts are shown.',
+      dbSizeLabel: 'File size',
+      dbRowsLabel: 'Saved on this computer',
+      dbCountReports: 'Reports',
+      dbCountEntries: 'Entries',
+      dbCountRepos: 'Git directories',
+      dbCountTargets: 'Push addresses',
+      dbCountSchedule: 'Schedule settings',
+      dbCountTmeet: 'Meetings',
+      dbCountPreferences: 'Preferences',
+      dbRefresh: 'Refresh',
+      dbLoading: 'Reading storage information…',
+      dbError: 'Could not read storage information. Please try again.',
+      dbOpenFinder: 'Show in Finder',
+      dbOpenFailed: 'Could not open the folder. Go to the path above manually.',
+      dbCopyPath: 'Copy path',
+      dbCopied: 'Copied',
+      dbCopyFailed: 'Copy failed. Select the path and copy it manually.',
+      dbExportDirLabel: 'Export folder',
+      dbExportDirPlaceholder: 'Paste a folder path, e.g. /Users/you/Documents/daily',
+      dbExportDirHint: 'Exported Markdown, CSV, Word, Excel and calendar files go here.',
+      dbExportDirDefault: 'Export to: Downloads folder (default)',
+      dbExportDirCustomize: 'Custom path…',
+      dbExportDirWarn: 'Heads-up: this does not look like a folder path. Double-check it — nothing is lost before you save.',
+      dbExportDirSave: 'Save folder',
+      dbExportDirSaveDefault: 'Restore default',
+      dbExportDirSaving: 'Saving…',
+      dbExportDirSaved: 'Export folder saved.',
+      dbExportDirReset: 'Restored the default Downloads folder.',
+      dbExportDirInvalid: 'Enter a valid folder path (at most 1024 characters).',
+      dbExportDirCurrent: 'Export to: ',
+      dbExportDirMissing: 'This folder does not exist. Please check the path.',
+      dbExportDirReadOnly: 'Settings could not be read, so the export folder cannot be changed yet.',
+      dbRevealDir: 'Open folder',
+      dbExportDirResetLink: 'Back to default',
+      dbExportDirEditLink: 'Change path',
       scheduleTitle: 'Daily schedule',
       scheduleHint: 'Build today’s report at the set time and deliver it to enabled push targets. Uses this computer’s local time.',
       scheduleEnabledLabel: 'Build the daily report automatically',
       scheduleEnabledHint: 'At the set time, build today’s report and send it to enabled push targets.',
       scheduleDisabledHint: 'Off — build the report by hand from the Daily report tab.',
-      scheduleTimeLabel: 'Run at',
-      scheduleTimeHint: 'Local time on this computer.',
-      scheduleCurrent: 'Currently active',
-      scheduleSave: 'Save schedule',
+      scheduleTimeLabel: 'Build at what time each day',
+      scheduleTimeHint: 'Uses the clock on this computer.',
+      scheduleCurrent: 'Current setting',
+      scheduleSave: 'Save',
       scheduleSaved: 'Schedule saved.',
-      scheduleOffShort: 'Off',
       tmeetTitle: 'Tencent Meeting',
       tmeetHint: 'Only finished meetings under the signed-in account are read, and they are written to the “Tencent Meeting” block in the Work section when the report is built. Meetings held in the WeChat mini program, desktop client, or mobile app all count, as long as you authorize the same Tencent Meeting account.',
       tmeetEnabledLabel: 'Read Tencent Meeting',
       tmeetEnabledHint: 'When on, finished meetings are read automatically while building the report. If you are signed out, sign in to Tencent Meeting from the button below.',
       tmeetDisabledHint: 'Off — meetings are not read when the report is built.',
-      tmeetOnShort: 'On',
-      tmeetOffShort: 'Off',
-      tmeetStatusLabel: 'Connection',
+      tmeetStatusLabel: 'Read status',
       tmeetLoading: 'Reading Tencent Meeting status…',
       tmeetLoadFailed: 'Could not read Tencent Meeting status: {error}',
-      tmeetNotSynced: 'Not synced yet — checked automatically the next time the report is built.',
+      tmeetNotSynced: 'Not read yet. Checked automatically the next time the report is built.',
       tmeetOk: 'Connected',
       tmeetOkCount: 'Last sync succeeded · {count} meetings read',
       tmeetOkTime: 'Connected · {time}',
@@ -499,7 +592,7 @@ window.__ModuleLoader__.load({
       tmeetLoginOpenFailed: 'Could not open the authorization page in the panel',
       tmeetLogout: 'Remove authorization',
       tmeetLogoutWorking: 'Removing authorization…',
-      tmeetLogoutHint: 'Clears the local tmeet credentials. It does not revoke the authorization granted to your Tencent Meeting account.',
+      tmeetLogoutHint: 'Clears the Tencent Meeting sign-in credentials saved on this computer (tmeet). It does not revoke the authorization granted to your Tencent Meeting account.',
       tmeetLogoutFailed: 'Could not remove the authorization. Please try again.',
       tmeetLogoutDone: 'Cleared the local authorization credentials.',
       tmeetLoginWaiting: 'Fetching the authorization link…',
@@ -507,7 +600,7 @@ window.__ModuleLoader__.load({
       tmeetLoginDone: 'Signed in to Tencent Meeting. Rebuild the report to include this meeting.',
       tmeetLoginTimeout: 'Sign-in timed out. Please sign in again.',
       tmeetLoginNoUrl: 'No Tencent Meeting authorization link was received. Please sign in again.',
-      tmeetLoginNotInstalled: 'tmeet was not found, so Tencent Meeting cannot be signed in. Install it and try again.',
+      tmeetLoginNotInstalled: 'Tencent Meeting helper (tmeet) is not installed, so sign-in is not possible. Install tmeet first.',
       tmeetLoginSpawnFailed: 'Could not start Tencent Meeting sign-in. Please try again.',
       tmeetLoginAuthFailed: 'Tencent Meeting sign-in did not complete. Please sign in again.',
       tmeetLoginDisabled: 'Turn on “Read Tencent Meeting” before signing in.',
@@ -516,8 +609,9 @@ window.__ModuleLoader__.load({
       tmeetLoginStartFailed: 'Could not start sign-in. Please try again.',
       tmeetLoginCancelFailed: 'Could not cancel sign-in. Please try again.',
       tmeetLoginPollFailed: 'Could not confirm the sign-in status yet — retrying…',
-      tmeetNotInstalled: 'tmeet was not found. Install or configure it first.',
+      tmeetNotInstalled: 'Tencent Meeting helper (tmeet) is not installed, so meetings cannot be read. Install tmeet first.',
       tmeetFailed: 'Sync failed: {error}',
+      tmeetAuthExpired: 'your sign-in has expired — please sign in again',
       tmeetUnknownError: 'unknown error',
       tmeetSaved: 'Tencent Meeting settings saved.',
       tmeetSaveFailed: 'Could not save: {error}',
@@ -546,25 +640,30 @@ window.__ModuleLoader__.load({
       heatWeekdays: ['Mon', '', 'Wed', '', 'Fri', '', ''],
       months: ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'],
       summaryEmpty: 'No record today.',
-      checkSummary: '{ok} directories available · {commits} commits read in the last 7 days',
-      checkSummaryBad: '{ok} available, {bad} unavailable · {commits} commits in the last 7 days',
+      checkSummary: '{ok} projects healthy · {commits} commits read in the last 7 days',
+      checkSummaryBad: '{ok} healthy, {bad} with issues · {commits} commits in the last 7 days',
+      repoProbeOk: 'Healthy · {count} commits in 7 days',
+      repoReasonNotWorkTree: 'This folder is not a git repository (or not the repository root).',
+      repoReasonGitUnavailable: 'The git command was not found on this computer.',
+      repoReasonNoSubprocess: 'This environment does not allow running the check.',
+      repoReasonUnknown: 'This folder could not be read. Please check the path.',
       entryEdit: 'Edit',
       entrySave: 'Save',
       entryUpdated: 'Changes saved.',
       categoriesTab: 'Categories',
       categoriesTitle: 'Categories',
-      categoriesHint: 'Rename work, study and research, or add categories of your own. Categories drive the tabs, summary, entries, directories and push scope.',
+      categoriesHint: 'Rename “Work, Study, Research”, or add categories of your own. Categories show up in reports, entries and pushes.',
       categoryNameLabel: 'Category name',
       categoryPlaceholder: 'e.g. Reading',
       categoryRenameLabel: 'Category name',
       categoryRename: 'Rename',
       categoryAddOpen: '+ Add category',
-      categoryBuiltinTag: 'Built-in',
-      categoryCustomTag: 'Custom',
-      categoryBuiltinHint: 'Built-in categories can be renamed but not deleted.',
-      categoryBuiltinLocked: 'Locked',
+      categoryBuiltinTag: 'Default',
+      categoryCustomTag: 'Added by me',
+      categoryBuiltinHint: 'Default categories can be renamed but not deleted.',
+      categoryBuiltinLocked: 'Default category',
       calendarScopeTitle: 'Categories in the calendar',
-      calendarScopeHint: 'With none selected every category is written to the calendar. Select categories to include only those entries.',
+      calendarScopeHint: 'None selected = sync everything. With categories selected, only those entries are written to the calendar.',
       targetCategoriesLabel: 'Categories to send',
       targetCategoriesHint: 'With none selected every category is sent. Select categories to send only those entries.',
       targetAllCategories: 'All categories',
@@ -604,6 +703,7 @@ window.__ModuleLoader__.load({
       kindActive: 'Active',
       detailFoldOpen: 'Collapse details',
       detailFoldClose: 'Expand details',
+      moreInDetail: '{n} more, see details',
       srcCommit: 'Commit',
       srcTodo: 'Todo',
       srcMeeting: 'Meeting',
@@ -806,6 +906,21 @@ window.__ModuleLoader__.load({
       if (cause?.code === 'category-in-use') return t('errCategoryInUse')
       if (cause?.code === 'unknown-category') return t('errCategoryUnknown')
       if (cause?.code === 'invalid-categories' || cause?.code === 'bad-request') return t('errCategoryInvalid')
+      // Export folder + Finder reveal answer with stable codes; show a friendly
+      // Chinese/English sentence instead of the backend's kebab-case code.
+      if (cause?.code === 'invalid-export-dir') return t('dbExportDirInvalid')
+      if (cause?.code === 'export-dir-missing') return t('dbExportDirMissing')
+      if (cause?.code === 'reveal-unavailable') return t('dbOpenFailed')
+      if (cause?.code === 'db-not-created') return t('dbPathMissing')
+      // A folder path the host refused. The error is already the host's own
+      // actionable sentence (apiFailure puts parsed.error in message), so show
+      // it; only fall back when it is missing.
+      if (cause?.code === 'export-dir-failed') return raw.length > 0 ? raw : t('dbExportDirInvalid')
+      // tmeet sync failures carry a stable `code`; map it instead of leaking the
+      // raw server string, mirroring tmeetLoginFailureText.
+      if (cause?.code === 'not-logged-in') return t('tmeetNotLoggedIn')
+      if (cause?.code === 'not-installed') return t('tmeetNotInstalled')
+      if (cause?.code === 'no-url') return t('tmeetLoginNoUrl')
       if (lower.includes('failed to fetch') || lower.includes('networkerror') || lower.includes('load failed')) {
         return t('errNetwork')
       }
@@ -831,6 +946,11 @@ window.__ModuleLoader__.load({
       }
       if (lower.includes('unknown entry kind') || lower.includes('unknown push kind')) return t('errBadKind')
       if (lower.startsWith('daily-report record:')) return t('errBadRecord')
+      // tmeet sync failures carry a stable `code`; map it instead of leaking the
+      // raw server string, mirroring tmeetLoginFailureText.
+      if (cause?.code === 'not-logged-in') return t('tmeetNotLoggedIn')
+      if (cause?.code === 'not-installed') return t('tmeetNotInstalled')
+      if (cause?.code === 'no-url') return t('tmeetLoginNoUrl')
       // A bare status line means the server answered without a reason, which
       // is a server-side failure rather than anything the reader did wrong.
       if (lower.startsWith('http ')) return t('errServer')
@@ -1744,6 +1864,24 @@ window.__ModuleLoader__.load({
       return t('tmeetLoginFailed')
     }
 
+    // ------------------------------------------------------ git probe ---
+    // `probe.reason` from the backend is a stable kebab-case code (or a raw
+    // message). Translate it here so a non-technical reader never sees
+    // `not-a-work-tree` on screen; unknown reasons fall back to a safe sentence.
+    const REPO_PROBE_REASON_KEYS = {
+      'not-a-work-tree': 'repoReasonNotWorkTree',
+      'git-unavailable': 'repoReasonGitUnavailable',
+      'no-subprocess': 'repoReasonNoSubprocess',
+      'no-subprocess-capability': 'repoReasonNoSubprocess',
+      'subprocess-unavailable': 'repoReasonNoSubprocess',
+    }
+    /** Friendly sentence for a repo probe failure; never the raw backend string. */
+    function repoProbeFailureText(reason, t) {
+      const code = typeof reason === 'string' ? reason.trim().toLowerCase() : ''
+      const key = REPO_PROBE_REASON_KEYS[code] ?? 'repoReasonUnknown'
+      return t(key)
+    }
+
     function categoryLabel(key, t) {
       if (key === 'work') return t('categoryWork')
       if (key === 'study') return t('categoryStudy')
@@ -1854,6 +1992,25 @@ window.__ModuleLoader__.load({
       if (el && typeof el.scrollTo === 'function') el.scrollTo({ top: 0 })
     }
 
+    /**
+     * Bring an element into view without assuming a scrollable ancestor: the
+     * reading pane scrolls on its own container in some layouts, so the DOM's
+     * scrollIntoView (with a guard for environments that lack it, like the
+     * test sandbox) is the honest primitive.
+     */
+    function scrollIntoViewSafely(id) {
+      if (typeof document === 'undefined' || typeof document.getElementById !== 'function') return
+      const el = typeof id === 'string' ? document.getElementById(id) : null
+      if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'nearest' })
+    }
+
+    /**
+     * 要点带只画前 N 条：要点是摘要不是清单（UI-060）。模型里保留全量，
+     * 渲染时截断，尾部给一条「另有 n 条，见明细」链接按钮，点击展开明细
+     * 并滚动过去——全文可见不靠要点带扛。
+     */
+    const HIGHLIGHT_BAND_CAP = 5
+
     // One small inline icon set: no font, no image, currentColor only.
     function Icon({ name, size = 16 }) {
       const common = {
@@ -1961,7 +2118,7 @@ window.__ModuleLoader__.load({
     }
 
     /** Parse the narrow Markdown vocabulary the report generator emits. */
-    function parseMarkdown(source) {
+    function parseMarkdown(source, lineOffset = 0) {
       const lines = String(source ?? '').split(/\r?\n/)
       const blocks = []
       let index = 0
@@ -1983,13 +2140,19 @@ window.__ModuleLoader__.load({
             summary = summaryTextOf(lines[index])
             index += 1
           }
+          // L-01: the body is parsed from its own zero, but every line number
+          // it produces must address the FULL document. Add the absolute line
+          // where the body starts (the line after the open tag + optional
+          // summary) so saving an edit inside the fold rewrites the right
+          // full-text line instead of shifting into another row.
+          const bodyStart = index
           const body = []
           while (index < lines.length && detailsTag(lines[index]) !== 'close') {
             body.push(lines[index])
             index += 1
           }
           if (index < lines.length) index += 1 // consume `</details>`
-          blocks.push({ kind: 'details', summary, blocks: parseMarkdown(body.join('\n')) })
+          blocks.push({ kind: 'details', summary, blocks: parseMarkdown(body.join('\n'), lineOffset + bodyStart) })
           continue
         }
         // A stray close/summary line without a matching open is structure
@@ -2044,9 +2207,9 @@ window.__ModuleLoader__.load({
             // edit can rewrite exactly this line without touching the rest.
             const marker = /^(\s*[-*]\s+)/.exec(current)
             if (nested && items.length > 0) {
-              items[items.length - 1].children.push({ text, line: index, endLine: index, prefix: marker ? marker[1] : '  - ' })
+              items[items.length - 1].children.push({ text, line: lineOffset + index, endLine: lineOffset + index, prefix: marker ? marker[1] : '  - ' })
             } else {
-              items.push({ text, children: [], line: index, endLine: index, prefix: marker ? marker[1] : '- ' })
+              items.push({ text, children: [], line: lineOffset + index, endLine: lineOffset + index, prefix: marker ? marker[1] : '- ' })
             }
             index += 1
           }
@@ -2060,7 +2223,7 @@ window.__ModuleLoader__.load({
             const marker = /^(\s*\d+\.\s+)/.exec(current)
             items.push({
               text: current.trim().replace(/^\d+\.\s+/, ''),
-              line: index, endLine: index, prefix: marker ? marker[1] : '1. ',
+              line: lineOffset + index, endLine: lineOffset + index, prefix: marker ? marker[1] : '1. ',
             })
             index += 1
           }
@@ -2088,14 +2251,14 @@ window.__ModuleLoader__.load({
           index += 1
         }
         if (paragraph.length > 0) {
-          blocks.push({ kind: 'paragraph', text: paragraph.join(' '), line: paragraphFrom, endLine: index - 1 })
+          blocks.push({ kind: 'paragraph', text: paragraph.join(' '), line: lineOffset + paragraphFrom, endLine: lineOffset + index - 1 })
         } else {
           // A line the narrow vocabulary does not know (`#### ...`, `#tag`,
           // or a lone `|` cell without a separator) used to satisfy every
           // break condition above without any branch consuming it: the
           // paragraph stayed empty and the loop never advanced. Show such a
           // line as plain text instead of hanging the whole panel.
-          blocks.push({ kind: 'paragraph', text: trimmed, line: index, endLine: index })
+          blocks.push({ kind: 'paragraph', text: trimmed, line: lineOffset + index, endLine: lineOffset + index })
           index += 1
         }
       }
@@ -3158,6 +3321,37 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
 }
 .dsh-dr-menuitem:hover, .dsh-dr-menuitem[aria-checked="true"] { background: var(--drj-tile); }
 .dsh-dr-menuitem:disabled { opacity: .45; cursor: default; }
+/* 0.6.2: the export menu's range group (today / all / custom + date inputs).
+   Matches the menu's card background, radius and spacing; the date inputs are
+   flex items so the two boxes and the dash stay on one row and never overflow
+   the 132px narrow menu. */
+.dsh-dr-menu-range {
+  display: flex; flex-direction: column; gap: 1px; margin-top: 4px; padding-top: 4px;
+  border-top: 1px solid var(--drj-hairline); min-width: 0;
+}
+.dsh-dr-menu-range-label {
+  padding: 3px 9px 2px; font-size: 11px; font-weight: 600; letter-spacing: .02em;
+  color: var(--drj-tertiary); white-space: nowrap;
+}
+.dsh-dr-menu-range-inputs {
+  display: flex; align-items: center; gap: 4px; padding: 2px 6px 4px; min-width: 0;
+}
+.dsh-dr-menu-range-inputs input[type="date"] {
+  appearance: none; flex: 1 1 0; min-width: 0; max-width: 100%;
+  padding: 4px 5px; border: 1px solid var(--drj-border); border-radius: 7px;
+  background: var(--drj-card); color: var(--drj-text);
+  font-family: inherit; font-size: 11.5px; line-height: 1.4;
+}
+.dsh-dr-menu-range-inputs input[type="date"]:focus-visible { outline: 2px solid var(--drj-accent, var(--drj-primary)); outline-offset: 1px; }
+.dsh-dr-menu-range-dash { flex: none; color: var(--drj-tertiary); font-size: 12px; line-height: 1; }
+/* The confirm that finishes a table-format export. It reads as the primary
+   action but stays inside the menu's width, so it never forces the 132px
+   narrow menu to scroll sideways. */
+.dsh-dr-menuexport {
+  margin-top: 4px; min-height: 30px; justify-content: center; border-radius: 8px;
+  background: var(--drj-primary); color: #ffffff; font-weight: 600;
+}
+.dsh-dr-menuexport:hover:not(:disabled) { background: var(--drj-primary-hover); }
 .dsh-dr-scrim { position: absolute; inset: 0; z-index: 20; background: transparent; }
 .dsh-dr-summarysection { margin-top: 13px; padding-top: 12px; border-top: 1px solid var(--drj-hairline); }
 .dsh-dr-summarylist { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
@@ -3188,6 +3382,10 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
 /* A generated "nothing to distil" sentence: no dot, no pencil, quieter ink. */
 .dsh-dr-placeholder { font-size: 12.5px; color: var(--drj-second); }
 .dsh-dr-placeholder .dsh-dr-hltext { color: var(--drj-second); }
+/* 「另有 n 条，见明细」: the band's overflow link. Right-aligned under the
+   last row so it reads as a pointer, not as a sixth bullet. */
+.dsh-dr-hlmore { display: flex; justify-content: flex-end; margin-top: 2px; }
+.dsh-dr-hlmorebtn { font-size: 12px; }
 /* 关键进展 buckets reuse the detail groups' tile + tone colours. */
 .dsh-dr-progband { display: flex; flex-direction: column; gap: 8px; }
 .dsh-dr-progband .dsh-dr-group { padding: 9px 12px 10px; }
@@ -3235,7 +3433,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
  * token), so a renamed or user-defined category underlines itself. Only the
  * neutral "other" bucket keeps a fixed rule here. */
 .dsh-dr-tab.is-on[data-cat="other"] { border-bottom-color: var(--drj-second); }
-.dsh-dr-tabcount { font-size: 10.5px; font-weight: 600; color: var(--drj-tertiary); }
+.dsh-dr-tabcount { font-size: 11px; font-weight: 600; color: var(--drj-second); }
 .dsh-dr-tab.is-on[data-cat="other"] .dsh-dr-tabcount { color: var(--drj-second); }
 .dsh-dr-detail .dsh-dr-tabs { border-bottom: 0; margin-bottom: -1px; }
 .dsh-dr-detail .dsh-dr-tabsbar { border-bottom: 1px solid var(--drj-hairline); }
@@ -3252,7 +3450,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
 .dsh-dr-tone-note .dsh-dr-gicon { background: var(--drj-tag); color: var(--drj-second); }
 .dsh-dr-tone-neutral .dsh-dr-gicon { color: var(--drj-second); }
 .dsh-dr-gtitle { font-size: 13px; font-weight: 600; color: var(--drj-text); }
-.dsh-dr-gcount { display: inline-flex; align-items: center; justify-content: center; min-width: 17px; height: 17px; padding: 0 5px; border-radius: 999px; background: var(--drj-tag); color: var(--drj-second); font-size: 10.5px; font-weight: 600; line-height: 1; }
+.dsh-dr-gcount { display: inline-flex; align-items: center; justify-content: center; min-width: 17px; height: 17px; padding: 0 5px; border-radius: 999px; background: var(--drj-tile); color: var(--drj-second); font-size: 10.5px; font-weight: 600; line-height: 1; }
 .dsh-dr-tone-done .dsh-dr-gcount { background: var(--drj-ok-soft); color: var(--drj-ok-ink); }
 .dsh-dr-tone-doing .dsh-dr-gcount, .dsh-dr-tone-active .dsh-dr-gcount { background: var(--drj-blue-soft); color: var(--drj-accent-ink); }
 .dsh-dr-gbody { margin-top: 5px; }
@@ -3297,6 +3495,12 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
 .dsh-dr-emptytext { margin: 0 0 3px; font-size: 12.5px; color: var(--drj-second); }
 .dsh-dr-emptyactions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 11px; }
 .dsh-dr-emptynote { margin: 9px 0 0; font-size: 11.5px; color: var(--drj-second); }
+/* L-02: the empty block now lives inside the overview card (there is no
+   separate empty card). One hairline separates it from the date head; the
+   action row keeps its own top gap. */
+.dsh-dr-overview-empty .dsh-dr-empty { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--drj-hairline); }
+.dsh-dr-overview-empty .dsh-dr-emptyactions { margin-top: 12px; }
+.dsh-dr-overview-empty .dsh-dr-emptytext { max-width: 56ch; }
 .dsh-dr-footer { display: flex; flex-direction: column; gap: 2px; padding: 13px 2px 0; font-size: 11.5px; color: var(--drj-second); }
 
 /* ---------------------------------------------------------------- settings --- */
@@ -3337,9 +3541,9 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
 .dsh-dr-itemmeta { font-size: 11.5px; color: var(--drj-second); overflow-wrap: anywhere; max-width: 100%; }
 .dsh-dr-itemside { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex: 0 0 auto; flex-wrap: wrap; padding-top: 1px; }
 .dsh-dr-itemmeta .dsh-dr-tag, .dsh-dr-entrymeta { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; margin-top: 1px; }
-.dsh-dr-tag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 6px; background: var(--drj-tag); color: var(--drj-second); font-size: 10.5px; font-weight: 500; white-space: nowrap; }
+.dsh-dr-tag { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px; border-radius: 6px; background: var(--drj-tile); color: var(--drj-second); font-size: 10.5px; font-weight: 500; white-space: nowrap; }
 .dsh-dr-entrymeta .dsh-dr-tag:last-child { background: var(--drj-blue-soft); color: var(--drj-accent-ink); }
-.dsh-dr-badge { display: inline-flex; align-items: center; padding: 1px 9px; border-radius: 999px; font-size: 10.5px; font-weight: 600; white-space: nowrap; background: var(--drj-off-soft); color: var(--drj-off-ink); }
+.dsh-dr-badge { display: inline-flex; align-items: center; padding: 1px 9px; border-radius: 999px; font-size: 10.5px; font-weight: 600; white-space: nowrap; background: var(--drj-tile); color: var(--drj-second); }
 .dsh-dr-badge.is-ok { background: var(--drj-ok-soft); color: var(--drj-ok-ink); }
 .dsh-dr-badge.is-bad { background: var(--drj-bad-soft); color: var(--drj-bad-ink); }
 .dsh-dr-probe { margin-top: 2px; }
@@ -3475,7 +3679,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
 .dsh-dr-catname { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; font-size: 13px; font-weight: 600; color: var(--drj-text); overflow-wrap: anywhere; }
 .dsh-dr-catrow .dsh-dr-dot { width: 7px; height: 7px; }
 .dsh-dr-catactions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex: 0 0 auto; flex-wrap: wrap; padding-top: 1px; }
-.dsh-dr-catlock { font-size: 11.5px; color: var(--drj-tertiary); white-space: nowrap; }
+.dsh-dr-catlock { font-size: 11.5px; color: var(--drj-second); white-space: nowrap; }
 .dsh-dr-catedit { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
 .dsh-dr-catedit .dsh-dr-input { flex: 1 1 160px; min-width: 100px; height: 32px; }
 .dsh-dr-addhint { font-size: 11.5px; line-height: 1.6; color: var(--drj-second); }
@@ -3507,6 +3711,11 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
   .dsh-dr-heatdays { width: 20px; }
   .dsh-dr-readgrid { grid-template-columns: 340px minmax(0, 1fr); gap: 16px; }
   .dsh-dr-readgrid.is-single { grid-template-columns: minmax(0, 1fr); }
+  /* L-03: a folded report keeps only the thin fold head, so the grid also
+     goes single-column — the overview takes the full width and the second
+     column no longer leaves a ~400px blank strip. */
+  .dsh-dr-readgrid.is-folded { grid-template-columns: minmax(0, 1fr); }
+  .dsh-dr-readgrid.is-folded .dsh-dr-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .dsh-dr-read { gap: 16px; }
   .dsh-dr-overview { padding: 17px 18px 18px; }
   .dsh-dr-detail { padding: 14px 18px 18px; }
@@ -3517,6 +3726,11 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
   /* Five settings tabs at 380px: tighten the run so the last one never hides. */
   .dsh-dr-settings .dsh-dr-tabs { gap: 10px; }
   .dsh-dr-settings .dsh-dr-tab { font-size: 12.5px; }
+  /* Seven settings tabs no longer fit at 300–420px: let them wrap, and keep
+     the settings pane itself scrollable both ways as a fallback so no control
+     is clipped (L-04). */
+  .dsh-dr-settings { overflow-x: auto; overflow-y: auto; scrollbar-width: thin; overscroll-behavior: contain; }
+  .dsh-dr-settings .dsh-dr-tabs { flex-wrap: wrap; row-gap: 2px; overflow-x: visible; }
   .dsh-dr-actions { flex-wrap: wrap; justify-content: flex-start; column-gap: 2px; row-gap: 2px; }
   .dsh-dr-actionnote { justify-content: flex-start; }
   .dsh-dr-buildbtn { padding: 0 9px; }
@@ -3539,6 +3753,8 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
 @container (max-width: 290px) {
   .dsh-dr-brand { display: none; }
   .dsh-dr-exportwrap .dsh-dr-menu { left: 0; right: auto; min-width: 132px; }
+  .dsh-dr-menu-range-inputs { padding: 2px 4px 4px; gap: 3px; }
+  .dsh-dr-menu-range-inputs input[type="date"] { padding: 4px 3px; font-size: 11px; }
   .dsh-dr-segbtn { padding: 5px 10px; font-size: 12.5px; }
   .dsh-dr-overview { padding: 12px 10px 13px; }
   .dsh-dr-detail { padding: 10px 10px 13px; }
@@ -3602,6 +3818,11 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
 .dsh-dr-formactions { display: flex; justify-content: flex-end; align-items: center; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
 .dsh-dr-datelead .dsh-dr-daytitle { min-width: 0; }
 .dsh-dr-menuitem[aria-checked="true"] { font-weight: 600; color: var(--drj-accent-ink); }
+/* 0.6.2: the native date picker icon sits on the card background in dark mode
+   and keeps the two range boxes the same width as their text. */
+.dsh-dr-menu-range-inputs input[type="date"]::-webkit-calendar-picker-indicator { opacity: .65; }
+html.dark .dsh-dr-menu-range-inputs input[type="date"]::-webkit-calendar-picker-indicator,
+[data-ds-dark-theme] .dsh-dr-menu-range-inputs input[type="date"]::-webkit-calendar-picker-indicator { filter: invert(.85); opacity: .8; }
 .dsh-dr-loadcard .dsh-dr-empty { margin-top: 0; }
 .dsh-dr-updated { margin: 10px 0 0; font-size: 11.5px; color: var(--drj-tertiary); line-height: 1.5; letter-spacing: .01em; }
 .dsh-dr-pane .dsh-dr-loadingline { margin-top: 14px; }
@@ -3652,6 +3873,25 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
 .dsh-dr-loginhint { margin: 0; font-size: 11.5px; line-height: 1.6; color: var(--drj-second); }
 .dsh-dr-qr { display: block; width: 176px; height: 176px; max-width: 100%; margin: 2px 0 0; border-radius: 10px; background: #ffffff; box-shadow: 0 0 0 1px var(--drj-hairline); shape-rendering: crispEdges; image-rendering: pixelated; flex: none; }
 .dsh-dr-schedactions { display: flex; justify-content: flex-end; align-items: center; flex-wrap: wrap; gap: 8px; }
+.dsh-dr-storage { display: flex; flex-direction: column; gap: 14px; }
+.dsh-dr-storageblock { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 12px 14px; border: 1px solid var(--drj-hairline); border-radius: 12px; background: var(--drj-tile); }
+.dsh-dr-storageblocktitle { margin: 0; font-size: 13px; font-weight: 600; color: var(--drj-text); }
+.dsh-dr-storagefield { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.dsh-dr-storagefield .dsh-dr-input { flex: 1 1 220px; min-width: 0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+.dsh-dr-storagelabel { flex: none; min-width: 76px; margin: 0; font-size: 12px; font-weight: 500; color: var(--drj-second); }
+.dsh-dr-storagevalue { flex: 1 1 200px; min-width: 0; margin: 0; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; line-height: 1.6; color: var(--drj-text); overflow-wrap: anywhere; user-select: text; }
+.dsh-dr-storagevalue.is-muted { font-family: inherit; font-size: 11.5px; color: var(--drj-second); }
+.dsh-dr-storagechips { display: flex; flex-wrap: wrap; gap: 6px 8px; margin: 0; padding: 0; list-style: none; }
+.dsh-dr-storagechip { display: inline-flex; align-items: baseline; gap: 5px; padding: 4px 9px; border: 1px solid var(--drj-hairline); border-radius: 999px; background: var(--drj-card); font-size: 11.5px; color: var(--drj-second); }
+.dsh-dr-storagechip b { font-weight: 600; color: var(--drj-text); }
+.dsh-dr-storagefoot { margin: 0; font-size: 11.5px; line-height: 1.6; color: var(--drj-second); overflow-wrap: anywhere; }
+.dsh-dr-storageactions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+/* Link-style buttons inside the storage/export blocks get a comfortable touch
+   target (≥32px tall) without the border of a ghost button. */
+.dsh-dr-storageactions .dsh-dr-linkbtn { display: inline-flex; align-items: center; min-height: 32px; padding: 0 6px; }
+.dsh-dr-storageerror { margin: 0; color: var(--drj-bad-ink); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.dsh-dr-storagenotice { margin: 0; color: var(--drj-second); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.dsh-dr-storagewarn { margin: 0; color: var(--drj-warn-ink, #9a6700); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 @media (min-width: 760px) { .dsh-dr-settings .dsh-dr-tabs { font-size: 13.5px; } }
 `
 
@@ -3721,6 +3961,22 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
       const [entriesPending, setEntriesPending] = useState(false)
       const [entriesError, setEntriesError] = useState('')
       const [settings, setSettings] = useState(undefined)
+      // 0.6.x storage pane: the read-only storage report, the export folder
+      // draft and their independent busy/error/notice lines. Loading is lazy:
+      // only when the storage pane is opened, so other panes never pay for it.
+      const [storage, setStorage] = useState(undefined)
+      const [storageError, setStorageError] = useState('')
+      const [storageLoading, setStorageLoading] = useState(false)
+      const [exportDirDraft, setExportDirDraft] = useState('')
+      // Whether the custom-path input is revealed. The export folder defaults to
+      // a "main view" (Downloads + Open folder + a discreet "Custom path…" link);
+      // the input only shows when the reader opts into a custom path.
+      const [exportDirEditing, setExportDirEditing] = useState(false)
+      const [exportDirBusy, setExportDirBusy] = useState(false)
+      const [exportDirWarn, setExportDirWarn] = useState('')
+      const [exportDirError, setExportDirError] = useState('')
+      const [exportDirNotice, setExportDirNotice] = useState('')
+      const [storageNotice, setStorageNotice] = useState('')
       const [schedEnabled, setSchedEnabled] = useState(true)
       const [schedTime, setSchedTime] = useState('09:00')
       const [tmeet, setTmeet] = useState(undefined)
@@ -3908,9 +4164,130 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         const result = await call('config')
         const cfg = result.config ?? {}
         setSettings(cfg)
+        setExportDirDraft(typeof cfg.exportDir === 'string' ? cfg.exportDir : '')
+        setExportDirEditing(false)
         setSchedEnabled(cfg.scheduleEnabled !== false)
         setSchedTime(typeof cfg.scheduleTime === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(cfg.scheduleTime) ? cfg.scheduleTime : '09:00')
       }, [])
+
+      // ------------------------------------------------------- storage pane ---
+      // The host answers with the database location, its size, per-table row
+      // counts and the effective export folder. Only plain metadata is read;
+      // the pane never lists records themselves.
+      const loadStorage = useCallback(async () => {
+        setStorageLoading(true)
+        try {
+          const result = await call('storage')
+          const info = result?.storage
+          if (info === null || typeof info !== 'object' || info.counts === null || typeof info.counts !== 'object') throw new Error('unexpected response')
+          setStorage(info)
+          setStorageError('')
+        } catch {
+          setStorageError(t('dbError'))
+        } finally {
+          setStorageLoading(false)
+        }
+      }, [t])
+
+      // A light front-end pre-check: warn (never block) when the typed value
+      // does not look like a folder path. The backend accepts relative paths and
+      // "~", so this is a nudge, not a gate.
+      const exportDirLooksOff = (value) => {
+        const trimmed = value.trim()
+        if (trimmed.length === 0) return false
+        return !(trimmed.startsWith('/') || trimmed.startsWith('~') || /^[A-Za-z]:[\\/]/.test(trimmed))
+      }
+      const saveExportDir = useCallback(async () => {
+        if (exportDirBusy) return
+        const dir = exportDirDraft.trim()
+        if (dir.length > 1024 || dir.includes('\0')) {
+          setExportDirError(t('dbExportDirInvalid'))
+          setExportDirNotice('')
+          setExportDirWarn('')
+          return
+        }
+        setExportDirBusy(true)
+        setExportDirError('')
+        setExportDirNotice('')
+        setExportDirWarn(exportDirLooksOff(dir) ? t('dbExportDirWarn') : '')
+        try {
+          const result = await call('export-dir', { dir })
+          const cfg = result?.config ?? {}
+          setSettings(cfg)
+          setExportDirDraft(typeof cfg.exportDir === 'string' ? cfg.exportDir : '')
+          setExportDirNotice(dir.length === 0 ? t('dbExportDirReset') : t('dbExportDirSaved'))
+          setExportDirEditing(false)
+          void loadStorage()
+        } catch (cause) {
+          setExportDirError(describeError(cause, t))
+          // Keep the editor open with the typed value so the reader can fix it.
+          setExportDirEditing(true)
+        } finally {
+          setExportDirBusy(false)
+        }
+      }, [exportDirBusy, exportDirDraft, t, loadStorage])
+
+      // "Back to default": save an empty export folder, which the backend
+      // resolves to the system Downloads folder.
+      const resetExportDir = useCallback(async () => {
+        if (exportDirBusy) return
+        setExportDirBusy(true)
+        setExportDirError('')
+        setExportDirNotice('')
+        setExportDirWarn('')
+        try {
+          const result = await call('export-dir', { dir: '' })
+          const cfg = result?.config ?? {}
+          setSettings(cfg)
+          setExportDirDraft('')
+          setExportDirEditing(false)
+          setExportDirNotice(t('dbExportDirReset'))
+          void loadStorage()
+        } catch (cause) {
+          setExportDirError(describeError(cause, t))
+        } finally {
+          setExportDirBusy(false)
+        }
+      }, [exportDirBusy, t, loadStorage])
+
+      // Ask the host to reveal a server-computed location (the database file or
+      // the export folder). No path ever comes from the client here.
+      const revealStorage = useCallback(async (target) => {
+        if (target === 'db') setStorageNotice('')
+        else setExportDirError('')
+        try {
+          await call('reveal', { target })
+        } catch {
+          if (target === 'db') setStorageNotice(t('dbOpenFailed'))
+          else setExportDirError(t('dbOpenFailed'))
+        }
+      }, [t])
+
+      const copyStoragePath = useCallback(async (text) => {
+        try {
+          if (typeof navigator === 'undefined' || navigator.clipboard === undefined || typeof navigator.clipboard.writeText !== 'function') throw new Error('no clipboard')
+          await navigator.clipboard.writeText(text)
+          setStorageNotice(t('dbCopied'))
+        } catch {
+          // Older WebViews without the async clipboard API: select a temporary
+          // textarea and ask the browser to copy the selection.
+          try {
+            const element = document.createElement('textarea')
+            element.value = text
+            element.setAttribute('readonly', '')
+            element.style.position = 'fixed'
+            element.style.opacity = '0'
+            document.body.appendChild(element)
+            element.select()
+            const copied = typeof document.execCommand === 'function' && document.execCommand('copy')
+            document.body.removeChild(element)
+            if (!copied) throw new Error('copy failed')
+            setStorageNotice(t('dbCopied'))
+          } catch {
+            setStorageNotice(t('dbCopyFailed'))
+          }
+        }
+      }, [t])
 
       // Categories are configuration, like push targets: read once on mount
       // and again whenever the reader refreshes. A failed read keeps whatever
@@ -4036,6 +4413,14 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         void loadTmeetLogin()
         void loadCategories()
       }, [loadTargets, loadRepos, loadSettings, loadTmeet, loadTmeetLogin, loadCategories])
+
+      // The storage pane reads its metadata only while it is on screen; every
+      // visit refreshes it so file size and row counts stay current.
+      useEffect(() => {
+        if (view !== 'manage' || pane !== 'storage') return undefined
+        void loadStorage()
+        return undefined
+      }, [view, pane, loadStorage])
 
       useEffect(() => {
         setDetailTab('')
@@ -4628,11 +5013,29 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         nextFrame(() => focusEl(`${uid}-sheet-text`))
       }
 
+      // 0.6.2: the focus target follows the button that opened the sheet.
+      // `sheetFrom.current` already holds the real button kind — 'fold' for the
+      // fold-head ＋ 记一条 (new reports), 'read' for the tabs-bar one (old
+      // reports), 'manage' for the settings pane — so `${uid}-add-${from}` is
+      // exactly right, except that the fold head's id is `${uid}-fold-add`, not
+      // `${uid}-add-fold`. The old code hard-coded 'read' for the fold head, so
+      // a new report looked for `${uid}-add-read`, which no longer renders, and
+      // focus silently vanished on close/save.
+      const sheetReturnId = () => {
+        const from = sheetFrom.current
+        if (from === 'fold') return `${uid}-fold-add`
+        // 'read' is the tabs-bar entry, which only old (0.5.x) reports render;
+        // a new report's tabs bar has no add button, so fall back to the fold
+        // head rather than chase an id that is not in the DOM.
+        if (from === 'read') return isNewReport ? `${uid}-fold-add` : `${uid}-add-read`
+        return `${uid}-add-${from}`
+      }
+
       const closeSheet = () => {
         if (sheetBusy) return
         setSheetOpen(false)
         setSheetError('')
-        const back = `${uid}-add-${sheetFrom.current}`
+        const back = sheetReturnId()
         nextFrame(() => focusEl(back))
       }
 
@@ -4662,7 +5065,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
           notify(fill(t('entrySaved'), { category: categoryName(category, t, categories), kind: kindLabel(kind, t) }))
           setSheetOpen(false)
           setSheetText('')
-          nextFrame(() => focusEl(`${uid}-add-${sheetFrom.current}`))
+          nextFrame(() => focusEl(sheetReturnId()))
           try {
             await Promise.all([loadReport(day), refreshList()])
           } catch (cause) {
@@ -5167,15 +5570,18 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
       ])))
 
       const actionsDisabled = busy !== '' || reportLoading || (bodyError !== null && bodyError.date === date)
-      // The range picker only matters for the table formats; Markdown and Word
-      // always export the one selected day, so the picker is hidden for them.
-      const rangeRelevant = format === 'csv' || format === 'xlsx'
+      // The table formats (CSV/Excel) carry a range, so picking one only arms
+      // the format and keeps the menu open: the range picker and the 导出
+      // confirm appear right there, and nothing is exported until the user
+      // confirms. Markdown and Word need no range, so they still export on
+      // click and close the menu.
+      const rangeFormat = format === 'csv' || format === 'xlsx'
       const rangeRow = (label, active, onClick) => h('button', {
         key: label, type: 'button', role: 'menuitemradio', 'aria-checked': active, className: 'dsh-dr-menuitem',
         disabled: actionsDisabled || !hasReport, onClick,
       }, label)
-      const rangeControls = rangeRelevant ? h('div', { key: 'rng', className: 'dsh-dr-menu-range' }, [
-        h('span', { key: 'lab', className: 'dsh-dr-menu-range-label' }, t('format')),
+      const rangeControls = rangeFormat ? h('div', { key: 'rng', className: 'dsh-dr-menu-range' }, [
+        h('span', { key: 'lab', className: 'dsh-dr-menu-range-label' }, t('menuRangeLabel')),
         rangeRow(t('menuRangeToday'), exportRange.kind === 'today', () => setExportRange({ kind: 'today', from: '', to: '' })),
         rangeRow(t('menuRangeAll'), exportRange.kind === 'all', () => setExportRange({ kind: 'all', from: '', to: '' })),
         rangeRow(t('menuRangeCustom'), exportRange.kind === 'range', () => setExportRange({ kind: 'range', from: exportRange.from || date, to: exportRange.to || date })),
@@ -5185,6 +5591,13 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
           h('input', { key: 'to', type: 'date', value: exportRange.to, max: date, 'aria-label': t('rangeTo'), onChange: (e) => setExportRange({ ...exportRange, to: e.target.value }) }),
         ]) : null,
       ]) : null
+      // The confirm that finishes a table-format export: it fires with the
+      // format and range chosen above, then closes the menu.
+      const rangeConfirm = rangeFormat ? h('button', {
+        key: 'confirm', type: 'button', role: 'menuitem', className: 'dsh-dr-menuitem dsh-dr-menuexport',
+        disabled: actionsDisabled || !hasReport,
+        onClick: () => { setMenu(''); void exportIt() },
+      }, t('export')) : null
       const exportMenu = menu === 'export' ? h('div', { key: 'fmt', className: 'dsh-dr-menu', role: 'menu', 'aria-label': t('format') }, [
         ['md', t('menuFormatMd')],
         ['docx', t('menuFormatDocx')],
@@ -5193,8 +5606,15 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
       ].map(([value, label]) => h('button', {
         key: value, type: 'button', role: 'menuitemradio', 'aria-checked': format === value, className: 'dsh-dr-menuitem',
         disabled: actionsDisabled || !hasReport,
-        onClick: () => { setFormat(value); setMenu(''); void exportIt(value) },
-      }, label)).concat(rangeControls ? [rangeControls] : [])) : null
+        onClick: () => {
+          setFormat(value)
+          // CSV/Excel arm the format and stay open for the range + confirm;
+          // Markdown/Word export straight away and close the menu.
+          if (value === 'csv' || value === 'xlsx') return
+          setMenu('')
+          void exportIt(value)
+        },
+      }, label)).concat([rangeControls, rangeConfirm].filter(Boolean))) : null
 
       const actionsEl = h('div', { key: 'actions', className: 'dsh-dr-actions' }, [
         h('button', {
@@ -5368,6 +5788,12 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
       }
 
       // 今日要点：the results-first band that replaced the old summary band.
+      // The band is a summary, not a checklist (UI-060): at most
+      // HIGHLIGHT_BAND_CAP rows, and when the day produced more than that a
+      // trailing link button opens the 明细 and scrolls to it. Full text stays
+      // reachable — the band never hides anything, it only refuses to list it.
+      const shownHighlights = model.highlights.slice(0, HIGHLIGHT_BAND_CAP)
+      const overflowCount = model.highlights.length - shownHighlights.length
       const highlightsBand = hasReport && isNewReport
         ? h('section', { key: 'highlights', className: 'dsh-dr-band dsh-dr-hlband', 'data-report-section': 'highlights' }, [
             h('div', { key: 'bar', className: 'dsh-dr-bandbar' }, [
@@ -5375,7 +5801,24 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
             ]),
             model.highlights.length === 0
               ? h('p', { key: 'empty', className: 'dsh-dr-catempty', style: { padding: '6px 0 0', textAlign: 'left' } }, t('summaryEmpty'))
-              : h('ul', { key: 'list', className: 'dsh-dr-hllist' }, model.highlights.map((item, i) => bandItemRow(item, i, `hl-${i}`, ''))),
+              : [
+                  h('ul', { key: 'list', className: 'dsh-dr-hllist' }, shownHighlights.map((item, i) => bandItemRow(item, i, `hl-${i}`, ''))),
+                  overflowCount > 0
+                    ? h('div', { key: 'more', className: 'dsh-dr-hlmore' }, [
+                        h('button', {
+                          key: 'btn', id: `${uid}-hl-more`, type: 'button', className: 'dsh-dr-linkbtn dsh-dr-hlmorebtn',
+                          'data-report-more': 'detail', disabled: busy !== '' || reportLoading,
+                          onClick: () => {
+                            setDetailOpen(true)
+                            // The fold head is in the DOM even while folded, so
+                            // the scroll target exists in both states; next frame
+                            // lets React mount the expanded panel first.
+                            nextFrame(() => scrollIntoViewSafely(`${uid}-detailcard`))
+                          },
+                        }, fill(t('moreInDetail'), { n: overflowCount })),
+                      ])
+                    : null,
+                ].filter((node) => node !== null),
           ])
         : null
 
@@ -5426,7 +5869,46 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         }, options.map((option) => h('option', { key: option.value, value: option.value }, dayLabels[option.value]))),
       ])
 
-      const overviewCard = h('section', { key: 'overview', className: 'dsh-dr-card dsh-dr-overview' }, [
+      // 0.6.x L-02: on an empty day the date card keeps only its date head, a
+      // hairline and the empty block — no stats, no action row, no push note.
+      // The block carries the single primary 生成 action (and at most one ghost
+      // for yesterday), so the page never shows four empty stat boxes nor two
+      // generate buttons side by side. The block lives inside the overview card
+      // (there is no separate empty card any more); the card gets
+      // .dsh-dr-overview-empty so the CSS can draw the hairline separator.
+      // A failed load is NOT an empty day: it keeps the old action row (all
+      // buttons disabled) so the retry affordance and the disabled state are
+      // still there.
+      const reportFailed = bodyError !== null && bodyError.date === date
+      const emptyInner = loaded && date.length > 0 && loadedDate === date && !hasReport && !reportFailed
+        ? h('div', { key: 'empty', className: 'dsh-dr-empty' }, [
+            h('h3', { key: 'title', className: 'dsh-dr-emptytitle' }, t('noReportHint')),
+            h('p', { key: 'note', className: 'dsh-dr-emptytext' }, scheduleLine.length > 0 ? scheduleLine : t('emptyReport')),
+            entriesFor === date && entries.length > 0
+              ? h('p', { key: 'pend', className: 'dsh-dr-emptytext' }, fill(t('entriesPending'), { n: entries.length }))
+              : null,
+            h('div', { key: 'actions', className: 'dsh-dr-emptyactions' }, [
+              h('button', {
+                key: 'build', type: 'button', className: 'dsh-dr-primary', disabled: busy !== '' || !date,
+                title: fill(t('buildForHint'), { date: shortDate(date) }),
+                onClick: () => { void build(date) },
+              }, fill(t('buildFor'), { date: shortDate(date) })),
+              date === today
+                ? (yesterdayReady
+                    ? h('button', {
+                        key: 'yd', type: 'button', className: 'dsh-dr-ghost', disabled: busy !== '', title: t('viewYesterdayHint'),
+                        onClick: () => chooseDate(yesterday),
+                      }, fill(t('viewYesterdayFor'), { date: shortDate(yesterday) }))
+                    : h('button', {
+                        key: 'yd', type: 'button', className: 'dsh-dr-ghost', disabled: busy !== '',
+                        onClick: () => { void build(yesterday) },
+                      }, fill(t('buildYesterdayFor'), { date: shortDate(yesterday) })))
+                : null,
+            ]),
+          ])
+        : null
+
+      const overviewCard = h('section', { key: 'overview', className: 'dsh-dr-card dsh-dr-overview' + (emptyInner ? ' dsh-dr-overview-empty' : '') }, [
         h('div', { key: 'head', className: 'dsh-dr-datehead' }, [
           h('div', { key: 'lead', className: 'dsh-dr-datelead' }, [
             h('button', {
@@ -5452,14 +5934,18 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
             }, t('today')),
           ]),
         ]),
-        statsEl,
-        actionsEl,
-        actionNote,
+        // L-02: an empty day draws no stats and no action row — the empty
+        // block below is the only thing with a button. A failed load keeps the
+        // old (disabled) action row.
+        hasReport || reportFailed ? statsEl : null,
+        hasReport || reportFailed ? actionsEl : null,
+        hasReport || reportFailed ? actionNote : null,
         highlightsBand,
         progressBand,
         riskBand,
         summaryEl,
         overviewMeta,
+        emptyInner,
       ])
 
       // ---------------------------------------------------------- detail card ---
@@ -5619,7 +6105,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
               : null,
             h('button', {
               key: 'add', id: `${uid}-fold-add`, type: 'button', className: 'dsh-dr-addbtn',
-              disabled: busy !== '' || !date, onClick: () => openSheet('read'),
+              disabled: busy !== '' || !date, onClick: () => openSheet('fold'),
             }, t('addEntryOpen')),
           ])
         : null
@@ -5661,7 +6147,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
       // A folded new report keeps only the fold head: the tabs, panel and
       // footer are out of the DOM, so no tab focus or panel landmark leaks
       // while collapsed. Old reports keep the old full card untouched.
-      const detailCard = hasReport && activeTab ? h('section', { key: 'detail', className: 'dsh-dr-card dsh-dr-detail' },
+      const detailCard = hasReport && activeTab ? h('section', { key: 'detail', id: `${uid}-detailcard`, className: 'dsh-dr-card dsh-dr-detail' },
         detailIsFolded
           ? [detailFoldHead]
           : [
@@ -5687,34 +6173,8 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
           ]))
         : null
 
-      const emptyCard = loaded && date.length > 0 && loadedDate === date && !hasReport && !(bodyError && bodyError.date === date)
-        ? h('section', { key: 'empty', className: 'dsh-dr-card dsh-dr-loadcard' }, h('div', { className: 'dsh-dr-empty' }, [
-            h('h3', { key: 'title', className: 'dsh-dr-emptytitle' }, t('noReportHint')),
-            h('p', { key: 'note', className: 'dsh-dr-emptytext' }, scheduleLine.length > 0 ? scheduleLine : t('emptyReport')),
-            entriesFor === date && entries.length > 0
-              ? h('p', { key: 'pend', className: 'dsh-dr-emptytext' }, fill(t('entriesPending'), { n: entries.length }))
-              : null,
-            h('div', { key: 'actions', className: 'dsh-dr-emptyactions' }, [
-              h('button', {
-                key: 'build', type: 'button', className: 'dsh-dr-primary', disabled: busy !== '' || !date,
-                title: fill(t('buildForHint'), { date: shortDate(date) }),
-                onClick: () => { void build(date) },
-              }, fill(t('buildFor'), { date: shortDate(date) })),
-              date === today
-                ? (yesterdayReady
-                    ? h('button', {
-                        key: 'yd', type: 'button', className: 'dsh-dr-ghost', disabled: busy !== '', title: t('viewYesterdayHint'),
-                        onClick: () => chooseDate(yesterday),
-                      }, fill(t('viewYesterdayFor'), { date: shortDate(yesterday) }))
-                    : h('button', {
-                        key: 'yd', type: 'button', className: 'dsh-dr-ghost', disabled: busy !== '',
-                        onClick: () => { void build(yesterday) },
-                      }, fill(t('buildYesterdayFor'), { date: shortDate(yesterday) })))
-                : null,
-            ]),
-          ]))
-        : null
-
+      // L-02: the empty block moved into the overview card (emptyInner), so
+      // there is no separate empty card any more — one card, one hairline.
       const footerLines = hasReport && (scheduleLine.length > 0 || pushLine.length > 0)
         ? h('footer', { key: 'footer', className: 'dsh-dr-footer' }, [
             scheduleLine.length > 0 ? h('div', { key: 'sch' }, scheduleLine) : null,
@@ -5722,12 +6182,15 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
           ])
         : null
 
+      // L-03: with no detail card the grid is single-column; when a report is
+      // folded the detail card is a thin fold head only, so the grid also goes
+      // single-column and the overview takes the full width instead of leaving
+      // a ~400px×700px blank second column. Expanding restores 340px+1fr.
       const readView = h('div', { key: 'read', className: 'dsh-dr-read' }, [
         heatCard,
-        h('div', { key: 'grid', className: 'dsh-dr-readgrid' + (hasReport ? '' : ' is-single') }, [overviewCard, detailCard].filter(Boolean)),
+        h('div', { key: 'grid', className: 'dsh-dr-readgrid' + (!detailCard ? ' is-single' : (detailIsFolded ? ' is-folded' : '')) }, [overviewCard, detailCard].filter(Boolean)),
         loadingCard,
         reportErrorCard,
-        emptyCard,
         footerLines,
       ])
 
@@ -5748,6 +6211,9 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         }
         if (last.code === 'not-logged-in') return { tone: 'bad', text: t('tmeetNotLoggedIn') }
         if (last.code === 'not-installed') return { tone: 'bad', text: t('tmeetNotInstalled') }
+        // For a known failure code show a friendly sentence; only a truly unknown
+        // error falls back to the raw server string.
+        if (last.code === 'auth-expired') return { tone: 'bad', text: fill(t('tmeetFailed'), { error: t('tmeetAuthExpired') }) }
         const reason = typeof last.error === 'string' && last.error.trim().length > 0
           ? last.error.trim()
           : (typeof last.code === 'string' && last.code.length > 0 ? last.code : t('tmeetUnknownError'))
@@ -5759,11 +6225,12 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         { key: 'repos', label: t('repos'), count: repos.length },
         { key: 'categories', label: t('categoriesTab'), count: categories.length },
         { key: 'targets', label: t('targets'), count: targets.length },
-        { key: 'tmeet', label: t('tabTmeet'), count: tmeet === undefined ? '' : tmeetEnabled ? t('tmeetOnShort') : t('tmeetOffShort') },
-        {
-          key: 'schedule', label: t('tabSchedule'),
-          count: settings === undefined ? '' : settings.scheduleEnabled === false ? t('scheduleOffShort') : (settings.scheduleTime ?? ''),
-        },
+        // The tab badge is only an item count. Status (on/off) and the scheduled
+        // time already have a dedicated status line inside each pane, so the
+        // meeting/schedule/export tabs carry no badge at all.
+        { key: 'tmeet', label: t('tabTmeet'), count: '' },
+        { key: 'schedule', label: t('tabSchedule'), count: '' },
+        { key: 'storage', label: t('tabStorage'), count: '' },
       ]
       const activePane = managePanes.find((item) => item.key === pane) ?? managePanes[0]
 
@@ -5774,6 +6241,145 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         ]),
         h('div', { key: 'actions', className: 'dsh-dr-paneactions' }, actions),
       ])
+
+      // The storage pane: read-only database metadata (path, size, row counts)
+      // plus the export folder setting. All values come from GET storage /
+      // config; no table contents or secrets are requested or shown.
+      const formatBytes = (value) => {
+        const n = typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null
+        if (n === null) return '—'
+        if (n < 1024) return `${n} B`
+        if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
+        return `${(n / (1024 * 1024)).toFixed(1)} MB`
+      }
+      const countOf = (counts, key) => {
+        const n = counts !== null && typeof counts === 'object' ? counts[key] : undefined
+        return typeof n === 'number' && Number.isFinite(n) && n >= 0 ? String(n) : '—'
+      }
+      const storagePane = (() => {
+        const info = storage !== undefined && storage !== null && typeof storage === 'object' ? storage : null
+        const dbPath = info !== null && typeof info.dbPath === 'string' ? info.dbPath : ''
+        const dbExists = info !== null && info.exists === true
+        const counts = info !== null && info.counts !== null && typeof info.counts === 'object' ? info.counts : null
+        const exportDir = info !== null && typeof info.exportDir === 'string'
+          ? info.exportDir
+          : (settings !== undefined && typeof settings.exportDir === 'string' ? settings.exportDir : '')
+        const exportIsDefault = info !== null && info.exportDirIsDefault === true
+        const canEditExportDir = settings !== undefined
+        const countRows = [
+          ['reports', t('dbCountReports')],
+          ['entries', t('dbCountEntries')],
+          ['repos', t('dbCountRepos')],
+          ['targets', t('dbCountTargets')],
+          ['schedule', t('dbCountSchedule')],
+          ['tmeet', t('dbCountTmeet')],
+          ['preferences', t('dbCountPreferences')],
+        ]
+        return h('section', {
+          key: 'storage', id: `${uid}-mp-storage`, role: 'tabpanel', 'aria-labelledby': `${uid}-mt-storage`,
+          className: 'dsh-dr-card dsh-dr-pane dsh-dr-schedpane',
+        }, [
+          paneHead(t('storageTitle'), t('storageHint'), null),
+          h('div', { key: 'body', className: 'dsh-dr-storage' }, [
+            h('div', { key: 'db', className: 'dsh-dr-storageblock' }, [
+              h('h4', { key: 'title', className: 'dsh-dr-storageblocktitle' }, t('dbBlockTitle')),
+              info === null && storageLoading ? h('p', { key: 'loading', className: 'dsh-dr-storagefoot' }, t('dbLoading')) : null,
+              storageError !== '' ? h('p', { key: 'error', className: 'dsh-dr-storageerror', role: 'alert' }, storageError) : null,
+              dbPath !== '' ? h('div', { key: 'pathrow', className: 'dsh-dr-storagefield' }, [
+                h('span', { key: 'l', className: 'dsh-dr-storagelabel' }, t('dbPathLabel')),
+                h('p', { key: 'v', className: 'dsh-dr-storagevalue' }, dbPath),
+              ]) : null,
+              info !== null && info.exists === false ? h('p', { key: 'missing', className: 'dsh-dr-storagefoot' }, t('dbPathMissing')) : null,
+              dbExists ? h('div', { key: 'sizerow', className: 'dsh-dr-storagefield' }, [
+                h('span', { key: 'l', className: 'dsh-dr-storagelabel' }, t('dbSizeLabel')),
+                h('p', { key: 'v', className: 'dsh-dr-storagevalue' }, formatBytes(info.sizeBytes)),
+              ]) : null,
+              dbExists ? h('ul', { key: 'counts', className: 'dsh-dr-storagechips', 'aria-label': t('dbRowsLabel') }, countRows.map(([key, label]) => h('li', { key, className: 'dsh-dr-storagechip' }, [
+                h('span', { key: 'l' }, label),
+                h('b', { key: 'v' }, countOf(counts, key)),
+              ]))) : null,
+              h('div', { key: 'actions', className: 'dsh-dr-storageactions' }, [
+                h('button', {
+                  key: 'refresh', type: 'button', className: 'dsh-dr-ghost', disabled: storageLoading,
+                  onClick: () => { setStorageNotice(''); void loadStorage() },
+                }, storageLoading ? t('dbLoading') : t('dbRefresh')),
+                dbPath !== '' ? h('button', {
+                  key: 'copy', type: 'button', className: 'dsh-dr-ghost',
+                  onClick: () => { void copyStoragePath(dbPath) },
+                }, t('dbCopyPath')) : null,
+                dbExists ? h('button', {
+                  key: 'reveal', type: 'button', className: 'dsh-dr-linkbtn',
+                  onClick: () => { void revealStorage('db') },
+                }, t('dbOpenFinder')) : null,
+              ]),
+              storageNotice !== '' ? h('p', { key: 'notice', className: 'dsh-dr-storagenotice', role: 'status' }, storageNotice) : null,
+              h('p', { key: 'hint', className: 'dsh-dr-storagefoot' }, t('dbHint')),
+            ]),
+            h('div', { key: 'exportdir', className: 'dsh-dr-storageblock' }, [
+              h('h4', { key: 'title', className: 'dsh-dr-storageblocktitle' }, t('dbExportDirLabel')),
+              // Main view: the current destination as one friendly line plus
+              // "Open folder". The text input only appears when the reader opts
+              // into a custom path (default state hides it entirely).
+              !exportDirEditing ? h('p', { key: 'current', className: 'dsh-dr-storagefoot' }, [
+                exportIsDefault ? t('dbExportDirDefault') : t('dbExportDirCurrent'),
+                h('span', { key: 'v', className: 'dsh-dr-storagevalue' }, exportDir.length > 0 ? exportDir : '—'),
+              ]) : null,
+              !exportDirEditing ? h('div', { key: 'actions', className: 'dsh-dr-storageactions' }, [
+                h('button', {
+                  key: 'reveal', type: 'button', className: 'dsh-dr-ghost', disabled: !canEditExportDir,
+                  onClick: () => { void revealStorage('exportDir') },
+                }, t('dbRevealDir')),
+                canEditExportDir ? h('button', {
+                  key: 'customize', type: 'button', className: 'dsh-dr-linkbtn',
+                  onClick: () => {
+                    setExportDirDraft(exportIsDefault ? '' : exportDir)
+                    setExportDirError('')
+                    setExportDirNotice('')
+                    setExportDirEditing(true)
+                  },
+                }, exportIsDefault ? t('dbExportDirCustomize') : t('dbExportDirEditLink')) : null,
+                !exportIsDefault && canEditExportDir ? h('button', {
+                  key: 'reset', type: 'button', className: 'dsh-dr-linkbtn', disabled: exportDirBusy,
+                  onClick: () => { void resetExportDir() },
+                }, t('dbExportDirResetLink')) : null,
+              ]) : null,
+              exportDirEditing ? h('div', { key: 'field', className: 'dsh-dr-storagefield' }, [
+                h('label', { key: 'l', htmlFor: `${uid}-export-dir`, className: 'dsh-dr-storagelabel' }, t('dbExportDirLabel')),
+                h('input', {
+                  key: 'i', id: `${uid}-export-dir`, type: 'text', className: 'dsh-dr-input', value: exportDirDraft,
+                  placeholder: t('dbExportDirPlaceholder'), disabled: exportDirBusy || !canEditExportDir, spellCheck: false,
+                  'aria-label': t('dbExportDirLabel'),
+                  onChange: (event) => {
+                    setExportDirDraft(String(event.target.value ?? ''))
+                    setExportDirError('')
+                    setExportDirNotice('')
+                  },
+                }),
+                h('div', { key: 'btns', className: 'dsh-dr-storageactions' }, [
+                  h('button', {
+                    key: 'save', type: 'button', className: 'dsh-dr-primary', disabled: exportDirBusy || !canEditExportDir,
+                    onClick: () => { void saveExportDir() },
+                  }, exportDirBusy ? t('dbExportDirSaving') : (exportDirDraft.trim().length === 0 ? t('dbExportDirSaveDefault') : t('dbExportDirSave'))),
+                  canEditExportDir ? h('button', {
+                    key: 'cancel', type: 'button', className: 'dsh-dr-ghost', disabled: exportDirBusy,
+                    onClick: () => {
+                      setExportDirDraft(exportIsDefault ? '' : exportDir)
+                      setExportDirError('')
+                      setExportDirNotice('')
+                      setExportDirEditing(false)
+                    },
+                  }, t('cancel')) : null,
+                ]),
+              ]) : null,
+              h('p', { key: 'hint', className: 'dsh-dr-storagefoot' }, t('dbExportDirHint')),
+              !canEditExportDir ? h('p', { key: 'readonly', className: 'dsh-dr-storagefoot' }, t('dbExportDirReadOnly')) : null,
+              exportDirWarn !== '' ? h('p', { key: 'warn', className: 'dsh-dr-storagewarn', role: 'status' }, exportDirWarn) : null,
+              exportDirError !== '' ? h('p', { key: 'error', className: 'dsh-dr-storageerror', role: 'alert' }, exportDirError) : null,
+              exportDirNotice !== '' ? h('p', { key: 'notice', className: 'dsh-dr-storagenotice', role: 'status' }, exportDirNotice) : null,
+            ]),
+          ]),
+        ])
+      })()
 
       const renderRemove = (key, onRemove, workingKey) => {
         if (confirm === key) {
@@ -5916,7 +6522,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
             }),
           ]),
           h('button', { key: 'cancel', type: 'button', className: 'dsh-dr-ghost', disabled: busy !== '', onClick: () => { setFormOpen(''); setNewPath('') } }, t('cancel')),
-          h('button', { key: 'send', type: 'submit', className: 'dsh-dr-primary', disabled: busy !== '' || newPath.trim().length === 0 }, busy === 'addRepo' ? t('workingSave') : t('add')),
+          h('button', { key: 'send', type: 'submit', className: 'dsh-dr-primary', disabled: busy !== '' || newPath.trim().length === 0 }, busy === 'addRepo' ? t('workingSave') : t('addRepoSubmit')),
         ]),
       ]) : null
 
@@ -5955,7 +6561,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
         ]),
         h('div', { key: 'actions', className: 'dsh-dr-formactions' }, [
           h('button', { key: 'cancel', type: 'button', className: 'dsh-dr-ghost', disabled: busy !== '', onClick: () => { setFormOpen(''); setNewUrl(''); setNewTargetCategories([]) } }, t('cancel')),
-          h('button', { key: 'send', type: 'submit', className: 'dsh-dr-primary', disabled: busy !== '' || newUrl.trim().length === 0 }, busy === 'addTarget' ? t('workingSave') : t('add')),
+          h('button', { key: 'send', type: 'submit', className: 'dsh-dr-primary', disabled: busy !== '' || newUrl.trim().length === 0 }, busy === 'addTarget' ? t('workingSave') : t('addTargetSubmit')),
         ]),
       ]) : null
 
@@ -5998,7 +6604,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
                   h(CategoryChips, { key: 'chips', t, categories, value: repo.categories, busy: busy !== '', onToggle: (key) => { void toggleRepoCategory(repo, key) } }),
                   probe ? h('div', { key: 'probe', className: 'dsh-dr-probe' }, h('span', {
                     className: 'dsh-dr-badge ' + (probe.ok ? 'is-ok' : 'is-bad'),
-                  }, probe.ok ? `${t('available')}${typeof probe.count === 'number' ? ` · ${probe.count}` : ''}` : `${t('badLabel')} · ${probe.reason ?? ''}`)) : null,
+                  }, probe.ok ? (typeof probe.count === 'number' ? fill(t('repoProbeOk'), { count: probe.count }) : t('available')) : `${t('badLabel')} · ${repoProbeFailureText(probe.reason, t)}`)) : null,
                 ]),
                 confirming ? null : h('div', { key: 's', className: 'dsh-dr-itemside' }, renderRemove(removeKey, () => removeRepo(repo.id), 'removeRepo')),
                 confirming ? h('div', { key: 'c', className: 'dsh-dr-confirmrow' }, renderRemove(removeKey, () => removeRepo(repo.id), 'removeRepo')) : null,
@@ -6021,7 +6627,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
               return h('div', { key: target.id, className: 'dsh-dr-item' }, [
                 h('div', { key: 'm', className: 'dsh-dr-itemmain' }, [
                   h('div', { key: 't', className: 'dsh-dr-itemtitle' }, target.label || target.kind),
-                  h('div', { key: 'p', className: 'dsh-dr-itemmeta', title: target.url }, `${t(target.kind === 'feishu' ? 'kindFeishu' : target.kind === 'wecom' ? 'kindWecom' : 'kindWebhook')} · ${target.url}`),
+                  h('div', { key: 'p', className: 'dsh-dr-itemmeta', title: target.url }, `${t(target.kind === 'feishu' ? 'kindFeishu' : target.kind === 'wecom' ? 'kindWecom' : 'kindWebhook')} · ${target.url.length > 40 ? target.url.slice(0, 40) + '…' : target.url}`),
                   h('div', { key: 'range', className: 'dsh-dr-range' }, rangeText),
                   h(CategoryChips, {
                     key: 'chips', t, categories, value: Array.isArray(target.categories) ? target.categories : [], busy: busy !== '',
@@ -6214,7 +6820,7 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
               }),
             ]),
             h('button', { key: 'cancel', type: 'button', className: 'dsh-dr-ghost', disabled: catBusy !== '', onClick: () => { setCatFormOpen(false); setNewCatLabel(''); setCategoryError('') } }, t('cancel')),
-            h('button', { key: 'send', type: 'submit', className: 'dsh-dr-primary', disabled: catBusy !== '' || newCatLabel.trim().length === 0 }, catBusy === 'add' ? t('workingSave') : t('add')),
+            h('button', { key: 'send', type: 'submit', className: 'dsh-dr-primary', disabled: catBusy !== '' || newCatLabel.trim().length === 0 }, catBusy === 'add' ? t('workingSave') : t('addCategorySubmit')),
           ]),
         ]) : null,
         categoryError.length > 0 ? h('div', { key: 'cerr', className: 'dsh-dr-inlineerror', role: 'alert', style: { marginTop: 8 } }, [
@@ -6281,10 +6887,12 @@ html.dark .dsh-dr-root, html.dark .dsh-dr-page,
             onKeyDown: (event) => handleTabKey(event, managePanes, index, `${uid}-mt-`, switchPane),
           }, [
             h('span', { key: 'l' }, item.label),
-            h('span', { key: 'c', className: 'dsh-dr-tabcount' }, String(item.count)),
+            item.count !== '' && item.count !== undefined && item.count !== null
+              ? h('span', { key: 'c', className: 'dsh-dr-tabcount' }, String(item.count))
+              : null,
           ])
         })),
-        activePane.key === 'entries' ? entriesPane : activePane.key === 'repos' ? reposPane : activePane.key === 'categories' ? categoriesPane : activePane.key === 'targets' ? targetsPane : activePane.key === 'tmeet' ? tmeetPane : schedulePane,
+        activePane.key === 'entries' ? entriesPane : activePane.key === 'repos' ? reposPane : activePane.key === 'categories' ? categoriesPane : activePane.key === 'targets' ? targetsPane : activePane.key === 'tmeet' ? tmeetPane : activePane.key === 'storage' ? storagePane : schedulePane,
       ])
 
       // ----------------------------------------------------------- sheet + root ---

@@ -15,10 +15,11 @@
 import z from '@deepseek-ai/schemastery'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { writeFile, mkdir, realpath } from 'node:fs/promises'
+import { existsSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 
-import { openStore } from './lib/domain.js'
+import { defaultSqlitePath, openStore } from './lib/domain.js'
 import { collect } from './lib/collector.js'
 import { collectMeetings } from './lib/meetings.js'
 import { createTmeetLogin } from './lib/tmeet-login.js'
@@ -34,7 +35,7 @@ import { descriptionOf, renderIcs, summaryOf } from './lib/ics.js'
 import { manualSections, scopedManualMarkdown } from './lib/manual.js'
 import { writeCalendarEvent } from './lib/calendar.js'
 import { catchUpDate, deliverDailyReport, startDailyRunner } from './lib/scheduler.js'
-import { dayWindow, localDateKey, shiftDate, windowOf } from './lib/dates.js'
+import { dayWindow, localClock, localDateKey, shiftDate, windowOf } from './lib/dates.js'
 import {
   CategoryError,
   addCategory,
@@ -56,7 +57,7 @@ export const inject = ['tools', 'sessionQuery', 'storageDomain']
  * Reports written by an older renderer are re-rendered from their snapshot
  * when the plugin loads, so a fix reaches reports that already exist.
  */
-const RENDER_VERSION = 10
+const RENDER_VERSION = 12
 
 /** Longest manual report body accepted by `report-edit`, in characters. */
 const MAX_REPORT_MARKDOWN = 200000
@@ -81,7 +82,7 @@ const meetingErrorText = (code) => MEETING_ERROR_TEXT[code] ?? MEETING_ERROR_TEX
 export const Config = z.object({
   scheduleEnabled: z.boolean().default(true),
   scheduleTime: z.string().default('09:00'),
-  exportDir: z.string().default('daily-reports'),
+  exportDir: z.string().default('Downloads'),
   maxSessions: z.number().default(40),
   excludeCwd: z.array(z.string()).default([]),
   pushEnabled: z.boolean().default(true),
@@ -117,10 +118,32 @@ const LEGACY_SCHEDULE_TITLE = 'DSH 日报'
  */
 const CATCH_UP_DELAY_MS = 20_000
 
-/** Resolve the export directory for one report. */
-function exportDirOf(config, override) {
-  const target = typeof override === 'string' && override.length > 0 ? override : config.exportDir
-  return isAbsolute(target) ? target : resolve(join(homedir(), target))
+/** A trimmed non-empty string, or null. */
+function nonEmptyString(value) {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  return trimmed.length > 0 ? trimmed : null
+}
+
+/** Expand a leading `~` (or `~/`) to the user's home directory. */
+function expandHome(target) {
+  if (target === '~') return homedir()
+  if (target.startsWith('~/') || target.startsWith('~\\')) return join(homedir(), target.slice(2))
+  return target
+}
+
+/**
+ * Resolve the export directory for one report.
+ *
+ * Precedence: an explicit per-call override, then the folder saved from
+ * Settings, then the static plugin config, then the default Downloads folder.
+ * A leading `~` is expanded so a saved `~/Documents/reports` is not treated as
+ * a relative path under the home directory literally named `~`.
+ */
+function exportDirOf(config, override, stored) {
+  const target = nonEmptyString(override) ?? nonEmptyString(stored) ?? nonEmptyString(config.exportDir) ?? 'Downloads'
+  const expanded = expandHome(target)
+  return isAbsolute(expanded) ? expanded : resolve(join(homedir(), expanded))
 }
 
 /** Read a request body as JSON, with a size cap. */
@@ -278,14 +301,23 @@ export async function apply(ctx, config) {
   // only to keep the startup catch-up from building the same day twice when
   // the app starts within the catch-up delay before the scheduled minute.
   let lastDailyRunDate = null
-  const publicConfig = () => ({
-    scheduleEnabled: scheduleState.enabled,
-    scheduleTime: scheduleState.time,
-    calendarEnabled: config.calendarEnabled,
-    calendarName: config.calendarName,
-    pushEnabled: config.pushEnabled,
-    exportDir: config.exportDir,
-  })
+  // The export folder lives in the preferences table when the panel saves one;
+  // an absent row keeps the static config as the default (Downloads).
+  const PREF_EXPORT_DIR = 'exportDir'
+  const storedExportDir = () => nonEmptyString(store.preferences.get(PREF_EXPORT_DIR)?.value)
+  const effectiveExportDir = (override) => exportDirOf(config, override, storedExportDir())
+  const publicConfig = () => {
+    const configured = nonEmptyString(config.exportDir) ?? 'Downloads'
+    return {
+      scheduleEnabled: scheduleState.enabled,
+      scheduleTime: scheduleState.time,
+      calendarEnabled: config.calendarEnabled,
+      calendarName: config.calendarName,
+      pushEnabled: config.pushEnabled,
+      exportDir: effectiveExportDir(),
+      exportDirIsDefault: storedExportDir() === null && configured === 'Downloads',
+    }
+  }
   const runDailyReport = async () => {
     // A scheduled fire writes the report of the day it fires on ("today"), not
     // yesterday: the 18:00 run on the 17th builds the 17th's snapshot.
@@ -634,19 +666,111 @@ export async function apply(ctx, config) {
   }
 
   /**
-   * One day's 历史日报 row: date, highlight summary, and the three section
-   * counts. Plain values, for the CSV export.
+   * One cell of the structured table exports: the words without Markdown
+   * decoration (backticks, `**`), whitespace folded to single spaces.
+   * @param {unknown} value - the raw value.
+   * @returns {string}
+   */
+  function plainCell(value) {
+    return String(value ?? '')
+      .replace(/`([^`]*)`/g, '$1')
+      .replace(/\*\*([^*]+)\*\*/g, '$1')
+      .replace(/\*\*/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+  }
+
+  /** `YYYY-MM-DD HH:MM` for a timestamp, or just the date when there is none. */
+  function tableClock(date, time) {
+    return Number.isFinite(time) ? `${date} ${localClock(time)}` : String(date ?? '')
+  }
+
+  /** The single table schema both CSV and the xlsx 日报 sheet use. */
+  const TABLE_COLUMNS = ['分类', '类型', '时间', '来源', '内容']
+
+  /**
+   * One day's report as structured rows: 分类 / 类型 / 时间 / 来源 / 内容.
+   *
+   * Built from the stored snapshot + live entries + current category rules, the
+   * same source the Markdown export renders from. Nothing is parsed back out of
+   * frozen Markdown, so counts are the real rows (no truncated list is counted
+   * as an item) and inline Markdown never reaches a spreadsheet cell.
+   * @param {object} record - a stored report.
+   * @returns {Array<Array<string>>} rows without the header.
+   */
+  function reportRowsOf(record) {
+    const date = record.date ?? ''
+    const snapshot = record.snapshot ?? {}
+    const entries = entriesOf(store.entries, date)
+    const rules = categoryRules()
+    const categories = currentCategories()
+    const groups = categoryGroups(snapshot, entries, rules, categories)
+    const rows = []
+    const push = (category, kind, time, source, content) => {
+      const text = plainCell(content)
+      if (text.length === 0) return
+      rows.push([category, kind, time, source, text])
+    }
+    // Day-wide sections come from the same fresh render the Markdown export
+    // uses, so the table and the prose agree on the day's 要点 and 风险点.
+    const sections = reportSectionsOf({ markdown: renderMarkdown(snapshot, { entries, repos: rules, categories }) })
+    for (const item of sections.highlights) push('全局', '今日要点', date, '自动', item)
+    for (const item of sections.risks) push('全局', '风险点', date, '自动', item)
+    for (const category of categories) {
+      const group = groups.get(category.key)
+      if (group === undefined) continue
+      const label = group.label
+      for (const entry of group.entriesDone) push(label, '完成', tableClock(date, entry.createdAt), '手写', entry.text)
+      for (const todo of group.todosDone) push(label, '完成', date, '待办', todo.content)
+      for (const commit of group.commits) {
+        push(label, '完成', tableClock(date, commit.time), '提交', `${commit.hash ?? ''} ${commit.subject ?? ''}`)
+      }
+      for (const entry of group.entriesDoing) push(label, '在做', tableClock(date, entry.createdAt), '手写', entry.text)
+      for (const todo of group.todosOpen) {
+        push(label, todo.status === 'in_progress' ? '在做' : '待办', date, '待办', todo.content)
+      }
+      for (const session of group.sessions) {
+        const name =
+          typeof session.title === 'string' && session.title.trim() !== ''
+            ? session.title.trim()
+            : String(session.id ?? '').slice(-8)
+        const excerpt = Array.isArray(session.excerpts) ? session.excerpts[0] : undefined
+        const text =
+          typeof excerpt === 'string' && excerpt.trim() !== ''
+            ? `${name} — ${excerpt}`
+            : `${name}（${Number.isFinite(session.turns) ? session.turns : 0} 轮对话）`
+        push(label, '在做', tableClock(date, session.firstActivity), '会话', text)
+      }
+      for (const meeting of group.meetings) {
+        const subject = meeting.subject ?? '线上会议'
+        const time = Number.isFinite(meeting.start)
+          ? `${date} ${localClock(meeting.start)}–${Number.isFinite(meeting.end) ? localClock(meeting.end) : '—'}`
+          : date
+        push(label, '会议', time, '腾讯会议', subject)
+        if (typeof meeting.summary === 'string' && plainCell(meeting.summary).length > 0) {
+          push(label, '会议纪要', time, '腾讯会议', meeting.summary)
+        }
+      }
+      for (const entry of group.entriesNote) push(label, '备注', tableClock(date, entry.createdAt), '手写', entry.text)
+    }
+    return rows
+  }
+
+  /**
+   * One day's 历史日报 row: date, highlight summary, and the counts of the
+   * 完成 / 在做 / 风险点 rows the structured table actually written carries.
    * @param {object} record - a stored report.
    * @returns {Array<unknown>} the row.
    */
   function historyRowOf(record) {
-    const sections = reportSectionsOf(record)
+    const rows = reportRowsOf(record)
+    const count = (kind) => rows.filter((row) => row[1] === kind).length
     return [
       record.date ?? '',
-      highlightSummaryOf(sections.highlights),
-      sections.progress.done.length,
-      sections.progress.doing.length,
-      sections.risks.length,
+      highlightSummaryOf(rows.filter((row) => row[1] === '今日要点').map((row) => row[4])),
+      count('完成'),
+      count('在做'),
+      count('风险点'),
     ]
   }
 
@@ -659,25 +783,17 @@ export async function apply(ctx, config) {
   }
 
   /**
-   * One stored report as a CSV document: the day's 要点/进展/风险 as rows, then
-   * the 历史日报 table. UTF-8 with a BOM, CRLF endings.
-   * @param {object} record - the day whose report leads the document.
-   * @param {Array<object>} [history] - the days for the 历史日报 table; defaults
-   *   to just the leading record.
+   * One or more stored reports as a single CSV table: one header row
+   * (分类/类型/时间/来源/内容), then the detail rows of every day. The date is
+   * part of the 时间 cell, so a range needs no extra column and no second
+   * table with a different width. UTF-8 with a BOM, CRLF endings.
+   * @param {Array<object>|object} records - the reports to write.
    * @returns {string} the CSV text.
    */
-  function reportToCsv(record, history) {
-    const sections = reportSectionsOf(record)
-    const rows = [['分段', '内容']]
-    for (const item of sections.highlights) rows.push(['今日要点', item])
-    for (const item of sections.progress.done) rows.push(['关键进展 · 完成', item])
-    for (const item of sections.progress.doing) rows.push(['关键进展 · 在做', item])
-    for (const item of sections.progress.todo) rows.push(['关键进展 · 待办', item])
-    for (const item of sections.risks) rows.push(['风险点', item])
-    rows.push([])
-    rows.push(historyHeader())
-    const days = Array.isArray(history) && history.length > 0 ? history : [record]
-    for (const day of days) rows.push(historyRowOf(day))
+  function reportToCsv(records) {
+    const list = Array.isArray(records) ? records : [records]
+    const rows = [TABLE_COLUMNS]
+    for (const record of list) rows.push(...reportRowsOf(record))
     return toCsv(rows)
   }
 
@@ -748,22 +864,17 @@ export async function apply(ctx, config) {
   }
 
   /**
-   * The 日报 sheet's rows: a header, then one row per section item with the
-   * section title in column A. Risk items carry the danger tint.
+   * The 日报 sheet's rows: the same structured five-column table as the CSV,
+   * one header row then one row per detail. Risk rows carry the danger tint.
    * @param {object} record - the leading day's report.
    * @returns {Array<Array<{ value: unknown, style?: string }>>} the rows.
    */
   function daySheetRowsOf(record) {
-    const sections = reportSectionsOf(record)
-    const rows = [[{ value: '分段', style: 'header' }, { value: '内容', style: 'header' }]]
-    const push = (title, items, style) => {
-      for (const item of items) rows.push([{ value: title, style: 'section' }, { value: item, style }])
+    const rows = [TABLE_COLUMNS.map((value) => ({ value, style: 'header' }))]
+    for (const cells of reportRowsOf(record)) {
+      const style = cells[1] === '风险点' ? 'risk' : undefined
+      rows.push(cells.map((value) => ({ value, style })))
     }
-    push('今日要点', sections.highlights, 'band')
-    push('关键进展 · 完成', sections.progress.done, 'band')
-    push('关键进展 · 在做', sections.progress.doing, 'band')
-    push('关键进展 · 待办', sections.progress.todo, 'band')
-    push('风险点', sections.risks, 'risk')
     return rows
   }
 
@@ -789,6 +900,26 @@ export async function apply(ctx, config) {
   }
 
   /**
+   * The body current Markdown export writes for one stored report: a manual
+   * edit when there is one, otherwise a fresh render of the stored snapshot
+   * with the live entries, repos and categories (never the frozen Markdown a
+   * report was generated with). `format` is forwarded to renderMarkdown so
+   * the docx body has no HTML containers.
+   * @param {object} record - a stored report.
+   * @param {'md'|'docx'} format - the output format.
+   * @returns {string}
+   */
+  function exportMarkdownOf(record, format) {
+    if (typeof record.manualMarkdown === 'string') return record.manualMarkdown
+    return renderMarkdown(record.snapshot ?? {}, {
+      entries: entriesOf(store.entries, record.date),
+      repos: categoryRules(),
+      categories: currentCategories(),
+      ...(format === 'docx' ? { format: 'docx' } : {}),
+    })
+  }
+
+  /**
    * Write one report to disk.
    * @param {string} date - the report's day.
    * @param {string} [dir] - destination directory override.
@@ -798,26 +929,27 @@ export async function apply(ctx, config) {
    * @returns {Promise<string>} the written path.
    */
   async function exportReport(date, dir, format, scope) {
-    const directory = exportDirOf(config, dir)
+    const directory = effectiveExportDir(dir)
     const extension = format === 'docx' ? 'docx' : format === 'csv' ? 'csv' : format === 'xlsx' ? 'xlsx' : 'md'
     // Markdown and Word stay single-day: they are the report's own prose, and a
     // range of them is just several files. The table formats carry a range.
     if (extension === 'md' || extension === 'docx') {
       const record = read(date)
       if (record === undefined) throw new Error(`no report for ${date}`)
-      const file = join(directory, `${date}.${extension}`)
+      const file = join(directory, `日报-${date}.${extension}`)
       await mkdir(dirname(file), { recursive: true })
-      if (extension === 'docx') await writeFile(file, renderDocx(record.markdown))
-      else await writeFile(file, record.markdown, 'utf8')
+      const markdown = exportMarkdownOf(record, extension)
+      if (extension === 'docx') await writeFile(file, renderDocx(markdown))
+      else await writeFile(file, markdown, 'utf8')
       return file
     }
     const { records, stem } = resolveExportScope(date, scope)
     const lead = records[0]
     const file = join(directory, `${stem}.${extension}`)
     await mkdir(dirname(file), { recursive: true })
-    if (extension === 'csv') await writeFile(file, reportToCsv(lead, records), 'utf8')
+    if (extension === 'csv') await writeFile(file, reportToCsv(records), 'utf8')
     else {
-      const sheets = [{ name: '日报', rows: daySheetRowsOf(lead), widths: [16, 72] }]
+      const sheets = [{ name: '日报', rows: daySheetRowsOf(lead), widths: [16, 12, 22, 14, 72] }]
       // A single-day export gets only the 日报 sheet; a range or the whole
       // history also gets the 历史日报 table.
       if (records.length > 1) sheets.push({ name: '历史日报', rows: historySheetRowsOf(records), widths: [12, 46, 8, 8, 8] })
@@ -1157,8 +1289,8 @@ export async function apply(ctx, config) {
   async function exportCalendar(date, dir) {
     const record = read(date)
     if (record === undefined) throw new Error(`no report for ${date}`)
-    const directory = exportDirOf(config, dir)
-    const file = join(directory, `${date}.ics`)
+    const directory = effectiveExportDir(dir)
+    const file = join(directory, `日报-${date}.ics`)
     await mkdir(dirname(file), { recursive: true })
     await writeFile(file, renderIcs(calendarRecord(record), { prefix: config.calendarName, calendarName: config.calendarName }), 'utf8')
     return file
@@ -1767,6 +1899,162 @@ export async function apply(ctx, config) {
                 })
                 return
               }
+              if (method === 'storage' && req.method === 'GET') {
+                // Read-only visibility into the local store: where the file is,
+                // how large it is and how many rows each table holds. Never
+                // sends record contents (targets can carry webhook tokens).
+                const dbPath = defaultSqlitePath()
+                let exists = false
+                let sizeBytes = 0
+                let walBytes = 0
+                try {
+                  const info = statSync(dbPath)
+                  exists = info.isFile()
+                  sizeBytes = exists ? info.size : 0
+                } catch {
+                  // The SQLite file is not created yet (legacy JSON store).
+                }
+                if (exists) {
+                  try { walBytes = statSync(`${dbPath}-wal`).size } catch { /* no WAL file */ }
+                }
+                sendJson(res, 200, {
+                  ok: true,
+                  storage: {
+                    dbPath,
+                    exists,
+                    sizeBytes,
+                    walBytes,
+                    exportDir: effectiveExportDir(),
+                    exportDirIsDefault: publicConfig().exportDirIsDefault,
+                    counts: {
+                      reports: store.table.size,
+                      entries: store.entries.size,
+                      repos: store.repos.size,
+                      targets: store.targets.size,
+                      schedule: store.schedule.size,
+                      tmeet: store.tmeet?.size ?? 0,
+                      preferences: store.preferences.size,
+                    },
+                  },
+                })
+                return
+              }
+              if (method === 'export-dir' && req.method === 'POST') {
+                if (!isJsonContentType(req)) {
+                  sendJson(res, 415, { ok: false, error: 'content-type must be application/json' })
+                  return
+                }
+                if (!sameOriginRequest(req)) {
+                  sendJson(res, 403, { ok: false, error: 'forbidden' })
+                  return
+                }
+                const body = await readJsonObject(req)
+                if (body === null || typeof body.dir !== 'string') {
+                  sendJson(res, 400, { ok: false, code: 'invalid-export-dir', error: 'dir must be a folder path string' })
+                  return
+                }
+                const dir = body.dir.trim()
+                if (dir.length > 1024 || dir.includes('\0')) {
+                  sendJson(res, 400, { ok: false, code: 'invalid-export-dir', error: 'dir must be a valid folder path' })
+                  return
+                }
+                // An empty path restores the default: remove the saved row so
+                // the static config (default Downloads) is used again.
+                if (dir.length === 0) await store.preferences.delete(PREF_EXPORT_DIR)
+                else {
+                  // A saved folder must already exist: exports write into it, so
+                  // a typo would make the exported file vanish with no warning.
+                  // The check resolves the path exactly like exportDirOf does
+                  // for exports (~ expansion, then relative-to-home), and a
+                  // path that exists but is not a directory is refused too.
+                  const target = exportDirOf(config, null, dir)
+                  let isDir = false
+                  try {
+                    isDir = statSync(target).isDirectory()
+                  } catch {
+                    // Missing, or unreadable metadata: either way the export
+                    // folder is not usable, so treat it as missing.
+                  }
+                  if (!isDir) {
+                    sendJson(res, 400, { ok: false, code: 'export-dir-missing', error: 'export dir folder does not exist' })
+                    return
+                  }
+                  await store.preferences.put(PREF_EXPORT_DIR, { value: dir })
+                }
+                sendJson(res, 200, { ok: true, config: publicConfig() })
+                return
+              }
+              if (method === 'reveal' && req.method === 'POST') {
+                if (!isJsonContentType(req)) {
+                  sendJson(res, 415, { ok: false, error: 'content-type must be application/json' })
+                  return
+                }
+                if (!sameOriginRequest(req)) {
+                  sendJson(res, 403, { ok: false, error: 'forbidden' })
+                  return
+                }
+                const body = await readJsonObject(req)
+                if (body === null) {
+                  sendJson(res, 400, { ok: false, code: 'bad-request', error: 'request body must be a JSON object' })
+                  return
+                }
+                // Only two server-computed locations; the client never supplies
+                // a path, so this cannot open an arbitrary file or folder.
+                const target = body.target
+                if (target !== 'db' && target !== 'exportDir') {
+                  sendJson(res, 400, { ok: false, code: 'invalid-reveal-target', error: 'target must be "db" or "exportDir"' })
+                  return
+                }
+                let location
+                if (target === 'db') {
+                  location = defaultSqlitePath()
+                  if (!existsSync(location)) {
+                    sendJson(res, 404, { ok: false, code: 'db-not-created', error: 'database file has not been created yet' })
+                    return
+                  }
+                } else {
+                  location = effectiveExportDir()
+                  try {
+                    await mkdir(location, { recursive: true })
+                  } catch {
+                    sendJson(res, 503, { ok: false, code: 'reveal-unavailable', error: 'could not prepare the export folder' })
+                    return
+                  }
+                }
+                const subprocess = ctx.get('subprocess') ?? undefined
+                if (subprocess === undefined || subprocess === null || typeof subprocess.spawn !== 'function') {
+                  sendJson(res, 503, { ok: false, code: 'reveal-unavailable', error: 'opening the folder is not available' })
+                  return
+                }
+                // argv arrays only: no shell, no interpolation of client input.
+                let argv
+                if (process.platform === 'darwin') {
+                  argv = target === 'db' ? ['/usr/bin/open', '-R', location] : ['/usr/bin/open', location]
+                } else if (process.platform === 'win32') {
+                  argv = target === 'db' ? ['explorer.exe', `/select,${location}`] : ['explorer.exe', location]
+                } else {
+                  argv = ['xdg-open', target === 'db' ? dirname(location) : location]
+                }
+                try {
+                  const handle = subprocess.spawn({
+                    argv,
+                    cwd: homedir(),
+                    stdio: { stdin: 'ignore', stdout: { maxBytes: 4096 }, stderr: { maxBytes: 4096 } },
+                    graceMs: 5000,
+                    signal: lifetime.signal,
+                  })
+                  const outcome = await Promise.resolve(handle?.done).catch(() => ({ exitCode: null }))
+                  if (outcome?.exitCode !== 0) {
+                    sendJson(res, 503, { ok: false, code: 'reveal-unavailable', error: 'could not open the folder' })
+                    return
+                  }
+                } catch {
+                  sendJson(res, 503, { ok: false, code: 'reveal-unavailable', error: 'could not open the folder' })
+                  return
+                }
+                sendJson(res, 200, { ok: true })
+                return
+              }
               if (method === 'schedule' && req.method === 'POST') {
                 const body = await readJsonObject(req)
                 if (body === null || typeof body.enabled !== 'boolean') {
@@ -1963,15 +2251,9 @@ export async function apply(ctx, config) {
               }
               if (method === 'export') {
                 const date = typeof body.date === 'string' ? body.date : defaultDateFor('export')
-                let dir = typeof body.dir === 'string' ? body.dir : undefined
-                if (dir === undefined && typeof body.sessionId === 'string' && body.sessionId.length > 0) {
-                  try {
-                    const { session } = await ctx.sessionQuery.readSession(body.sessionId)
-                    if (typeof session?.cwd === 'string') dir = join(session.cwd, 'reports')
-                  } catch {
-                    // Fall back to the configured directory.
-                  }
-                }
+                // `sessionId` is deliberately ignored: an export goes to the
+                // export folder (Downloads by default), not beside the session.
+                const dir = typeof body.dir === 'string' ? body.dir : undefined
                 const scope =
                   typeof body.range === 'string' && body.range.length > 0
                     ? { kind: body.range, from: body.from, to: body.to }
@@ -2026,15 +2308,7 @@ export async function apply(ctx, config) {
               }
               if (method === 'ics') {
                 const date = typeof body.date === 'string' ? body.date : defaultDateFor('ics')
-                let dir = typeof body.dir === 'string' ? body.dir : undefined
-                if (dir === undefined && typeof body.sessionId === 'string' && body.sessionId.length > 0) {
-                  try {
-                    const { session } = await ctx.sessionQuery.readSession(body.sessionId)
-                    if (typeof session?.cwd === 'string') dir = join(session.cwd, 'reports')
-                  } catch {
-                    // Fall back to the configured directory.
-                  }
-                }
+                const dir = typeof body.dir === 'string' ? body.dir : undefined
                 const { file, calendar } = await syncCalendar(date, dir)
                 sendJson(res, 200, { ok: calendar.ok, file, calendar })
                 return

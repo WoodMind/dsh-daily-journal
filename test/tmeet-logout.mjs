@@ -493,7 +493,7 @@ async function clientTests() {
     again: '重新登录',
     logout: '取消授权',
     working: '正在取消授权…',
-    hint: '会清除本机 tmeet 的登录凭证，不会撤销腾讯会议账号侧的授权。',
+    hint: '会清除本机保存的腾讯会议登录凭证（tmeet），不会撤销腾讯会议账号侧的授权。',
     logoutFailed: '取消授权没有成功，请稍后重试。',
     logoutDone: '已清除本机授权凭证。',
     signedOut: '未登录腾讯会议，请先登录。',
@@ -966,7 +966,7 @@ async function clientTests() {
     await app.openMeeting()
     // Flip the dictionary via the ctx-owned flag on the same instance would
     // require remount; instead assert the bundled English keys directly.
-    check('English copy: bundled client has logout button/hint/done and standard Remove authorization label', ['Remove authorization', 'Clears the local tmeet credentials', 'Cleared the local authorization credentials.'].every((needle) => source.includes(needle)), true)
+    check('English copy: bundled client has logout button/hint/done and standard Remove authorization label', ['Remove authorization', 'Clears the Tencent Meeting sign-in credentials saved on this computer (tmeet)', 'Cleared the local authorization credentials.'].every((needle) => source.includes(needle)), true)
     app.unmount()
   })
 

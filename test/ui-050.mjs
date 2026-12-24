@@ -744,7 +744,7 @@ async function categoriesReadAndScopeTests() {
   check('settings category tab count reflects host categories', tabCount(rows, '分类') === '4', tabCount(rows, '分类'))
   const workRow = byClass(rows, 'dsh-dr-catrow').find((n) => textOf(n).startsWith('工作'))
   const readingRow = byClass(rows, 'dsh-dr-catrow').find((n) => textOf(n).includes('阅读'))
-  check('built-in category is labelled and has no delete button', hasText(flatten(workRow), '不可删除') && buttonsOf(flatten(workRow)).every((b) => labelOf(b) !== '删除'))
+  check('built-in category is labelled and has no delete button', byClass(flatten(workRow), 'dsh-dr-catlock').some((n) => textOf(n) === '默认分类') && buttonsOf(flatten(workRow)).every((b) => labelOf(b) !== '删除'))
   check('custom category exposes rename and delete controls', buttonsOf(flatten(readingRow)).some((b) => labelOf(b) === '改名') && buttonsOf(flatten(readingRow)).some((b) => labelOf(b) === '删除'))
   const chipsInScope = () => byClass(rows, 'dsh-dr-chip')
   let scopeChips = chipsInScope()
@@ -778,7 +778,7 @@ async function categoriesMutationTests() {
   rows = await typeInto(addInput, '阅读')
   rows = await submit(byClass(rows, 'dsh-dr-addform')[0])
   const addPost = postBodies('categories').filter((b) => b?.op === 'add').pop()
-  check('adding a category posts the trimmed label and shows it as custom', addPost?.label === '阅读' && byClass(rows, 'dsh-dr-catrow').some((n) => textOf(n).includes('阅读') && textOf(n).includes('自定义')))
+  check('adding a category posts the trimmed label and shows it as custom', addPost?.label === '阅读' && byClass(rows, 'dsh-dr-catrow').some((n) => textOf(n).includes('阅读') && textOf(n).includes('我添加的')))
   check('category count increments after add', tabCount(rows, '分类') === '4', tabCount(rows, '分类'))
 
   const customRow = byClass(rows, 'dsh-dr-catrow').find((n) => textOf(n).includes('阅读'))

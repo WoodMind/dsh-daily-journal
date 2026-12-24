@@ -183,6 +183,8 @@ function markdownFor(date) {
 const routes = []
 /** Every POST the panel makes, so a test can say what was sent. */
 const posts = []
+/** Every POST reveal the panel makes, so a test can say which target it asked for. */
+const reveals = []
 /** Deferred sandbox timers: the panel schedules a 5s toast dismissal. */
 const timers = new Map()
 let timerSeq = 0
@@ -238,6 +240,19 @@ const server = {
   tmeetLoginFails: false,
   tmeetLoginPostFails: false,
   tmeetLoginLogoutFails: false,
+  // 0.6.x storage pane: fake metadata and failure switches.
+  storage: {
+    dbPath: '/Users/liyu/.dsh/storages/daily_report.db',
+    exists: true,
+    sizeBytes: 757760,
+    walBytes: 24752,
+    exportDir: '/Users/liyu/Downloads',
+    exportDirIsDefault: true,
+    counts: { reports: 25, entries: 10, repos: 8, targets: 0, schedule: 1, tmeet: 1, preferences: 0 },
+  },
+  storageFails: false,
+  exportDirFails: false,
+  revealFails: false,
 }
 
 function reportFor(row) {
@@ -425,6 +440,20 @@ const sandbox = {
         server.manualMarkdown = payload?.reset === true ? null : String(payload?.markdown ?? '')
         return reply(200, { ok: true, report: reportFor(row) })
       }
+      if (path === 'export-dir') {
+        if (server.exportDirFails) return reply(500, { ok: false, code: 'export-dir-failed', error: 'export dir boom' })
+        const dir = String(payload?.dir ?? '').trim()
+        const saved = dir.length === 0 ? '/Users/liyu/Downloads' : (dir.startsWith('~') ? '/Users/liyu' + dir.slice(1) : dir)
+        server.config = { ...server.config, exportDir: saved, exportDirIsDefault: dir.length === 0 }
+        server.storage = { ...server.storage, exportDir: saved, exportDirIsDefault: dir.length === 0 }
+        return reply(200, { ok: true, config: server.config })
+      }
+      if (path === 'reveal') {
+        reveals.push({ path, body: payload })
+        if (server.revealFails) return reply(503, { ok: false, code: 'reveal-unavailable', error: 'could not open the folder' })
+        if (payload?.target !== 'db' && payload?.target !== 'exportDir') return reply(400, { ok: false, code: 'invalid-reveal-target', error: 'bad target' })
+        return reply(200, { ok: true })
+      }
       if (path === 'schedule') {
         server.config = { ...server.config, scheduleEnabled: payload?.enabled !== false, scheduleTime: payload?.time ?? '09:00' }
         return reply(200, { ok: true, config: server.config })
@@ -469,6 +498,10 @@ const sandbox = {
     if (path === 'categories') {
       if (server.categoriesFails) return reply(500, { ok: false, error: 'categories boom' })
       return reply(200, { ok: true, categories: server.categories, calendarCategories: server.calendarCategories })
+    }
+    if (path === 'storage') {
+      if (server.storageFails) return reply(500, { ok: false, error: 'storage boom' })
+      return reply(200, { ok: true, storage: server.storage })
     }
     if (path === 'targets') return reply(200, { ok: true, targets: server.targets })
     if (path === 'repos') return reply(200, { ok: true, repos: server.repos })
@@ -595,7 +628,20 @@ function baseline(overrides = {}) {
   server.manualMarkdown = null
   server.reportEditFails = false
   server.pushes = [{ target: 'open.feishu.cn', ok: true, at: Date.now() }]
-  server.config = { scheduleEnabled: true, scheduleTime: '09:00', calendarEnabled: true, calendarName: 'DSH 日报' }
+  server.config = { scheduleEnabled: true, scheduleTime: '09:00', calendarEnabled: true, calendarName: 'DSH 日报', exportDir: '/Users/liyu/Downloads', exportDirIsDefault: true }
+  server.storage = {
+    dbPath: '/Users/liyu/.dsh/storages/daily_report.db',
+    exists: true,
+    sizeBytes: 757760,
+    walBytes: 24752,
+    exportDir: '/Users/liyu/Downloads',
+    exportDirIsDefault: true,
+    counts: { reports: 25, entries: 10, repos: 8, targets: 0, schedule: 1, tmeet: 1, preferences: 0 },
+  }
+  server.storageFails = false
+  server.exportDirFails = false
+  server.revealFails = false
+  reveals.length = 0
   server.failWith = ''
   server.listFails = false
   server.getFails = false
@@ -714,6 +760,12 @@ const heatCellsOfVariant = (rows, variant) => heatGridsOf(rows, variant).flatMap
 /** Simulate typing: call the controlled input's onChange and re-render. */
 const typeInto = async (node, value, ms = 10) => {
   node?.props?.onChange?.({ target: { value } })
+  await sleep(ms)
+  return rerender()
+}
+/** Simulate a button click: call onClick and re-render. */
+const clickButton = async (node, ms = 10) => {
+  node?.props?.onClick?.()
   await sleep(ms)
   return rerender()
 }
@@ -1006,10 +1058,13 @@ console.log('panel: a visible generate button is offered whether or not the day 
   baseline({ reports: [] })
   server.buildAddsReport = true
   rows = await renderTab()
-  const fresh = findButton(rows, '生成日报')
-  check('an empty day shows the same visible generate button', fresh !== undefined)
+  // L-02: an empty day has no action row at all — the empty block in the
+  // overview card carries the only generate button, named for the day.
+  const fresh = findButton(rows, `生成 ${shortDateOf(TODAY)}`)
+  check('an empty day shows the generate button in the empty block', fresh !== undefined)
   check('it names the shown day in its title', fresh?.props.title === `生成 ${shortDateOf(TODAY)} 的日报`, fresh?.props.title)
   check('it is enabled on an empty day', fresh?.props.disabled === false)
+  check('an empty day shows no stats and no action row', rowsByClass(rows, 'dsh-dr-stats').length === 0 && rowsByClass(rows, 'dsh-dr-actions').length === 0)
   fresh?.props?.onClick()
   await sleep(80); rows = await rerender({ passes: 3 })
   check('the visible button generates the shown day', posts.filter((p) => p.path === 'build').pop()?.body?.date === TODAY, JSON.stringify(posts.filter((p) => p.path === 'build').map((p) => p.body)))
@@ -1133,7 +1188,9 @@ console.log('panel: an empty day offers to build it and explains what is missing
   const buildBtn = findButton(rows, `生成 ${shortDateOf(TODAY)}`)
   check('the build button names the selected day', buildBtn !== undefined && buildBtn.props.title === `生成 ${shortDateOf(TODAY)} 的日报`)
   check('the build button is enabled', buildBtn !== undefined && buildBtn.props.disabled !== true)
-  check('actions that need a report are disabled', ['导出', '同步日历', '推送'].every((label) => findButton(rows, label)?.props?.disabled === true))
+  // L-02: an empty day has no action row at all, so 导出/同步日历/推送 do not
+  // exist — nothing can be enabled that has no report.
+  check('an empty day shows no report-action buttons at all', ['导出', '同步日历', '推送'].every((label) => findButton(rows, label) === undefined))
   check('no detail tabs are drawn for an empty day', !rows.some((n) => n.props?.role === 'tablist' && n.props?.['aria-label'] === '日报内容分类'))
   check('nothing was posted yet', posts.length === 0)
 
@@ -1461,22 +1518,41 @@ console.log('panel: export is a split button whose menu remembers the format')
   rows = await rerender()
   const again = rows.filter((n) => n.props?.role === 'menuitemradio')
   check('the menu remembers Word is now checked', again[1]?.props?.['aria-checked'] === true && again[0]?.props?.['aria-checked'] === false)
-  // CSV and Excel post their formats too.
+  // CSV and Excel arm their format but do not export on click: the menu stays
+  // open with the range picker and the 导出 confirm, so the user can choose a
+  // range before anything is exported.
   again[2]?.props?.onClick()
   await sleep(60)
   rows = await rerender()
+  const csvArmed = posts.filter((p) => p.path === 'export').pop()
+  check('choosing CSV posts no export of its own', csvArmed?.body?.format !== 'csv', JSON.stringify(csvArmed?.body ?? null))
+  check('the menu stays open after choosing CSV', rows.find((n) => n.props?.role === 'menu' && n.props?.['aria-label'] === '格式') !== undefined)
+  const afterCsv = rows.filter((n) => n.props?.role === 'menuitemradio')
+  check('the menu remembers CSV is now checked', afterCsv[2]?.props?.['aria-checked'] === true && afterCsv[1]?.props?.['aria-checked'] === false)
+  const csvConfirm = rowsByClass(rows, 'dsh-dr-menuexport')[0]
+  check('the armed CSV menu offers a 导出 confirm', csvConfirm !== undefined && labelOf(csvConfirm) === '导出')
+  csvConfirm?.props?.onClick()
+  await sleep(60)
+  rows = await rerender()
   const csvPost = posts.filter((p) => p.path === 'export').pop()
-  check('choosing CSV posts that format for the selected day', csvPost?.body?.format === 'csv' && csvPost?.body?.date === YESTERDAY && csvPost?.body?.sessionId === 'session-123', JSON.stringify(csvPost?.body ?? null))
+  check('confirming the armed CSV posts that format for the selected day', csvPost?.body?.format === 'csv' && csvPost?.body?.date === YESTERDAY && csvPost?.body?.sessionId === 'session-123', JSON.stringify(csvPost?.body ?? null))
+  check('confirming the export closes the menu', rows.find((n) => n.props?.role === 'menu') === undefined)
   caret()?.props?.onClick()
   await sleep(10)
   rows = await rerender()
-  const afterCsv = rows.filter((n) => n.props?.role === 'menuitemradio')
-  check('the menu remembers CSV is now checked', afterCsv[2]?.props?.['aria-checked'] === true && afterCsv[1]?.props?.['aria-checked'] === false)
-  afterCsv[3]?.props?.onClick()
+  const armedXlsx = rows.filter((n) => n.props?.role === 'menuitemradio').find((n) => labelOf(n) === 'Excel')
+  armedXlsx?.props?.onClick()
+  await sleep(60)
+  rows = await rerender()
+  const xlsxArmed = posts.filter((p) => p.path === 'export').pop()
+  check('choosing Excel posts no export of its own', xlsxArmed?.body?.format !== 'xlsx', JSON.stringify(xlsxArmed?.body ?? null))
+  check('the menu stays open after choosing Excel', rows.find((n) => n.props?.role === 'menu' && n.props?.['aria-label'] === '格式') !== undefined)
+  const xlsxConfirm = rowsByClass(rows, 'dsh-dr-menuexport')[0]
+  xlsxConfirm?.props?.onClick()
   await sleep(60)
   rows = await rerender()
   const xlsxPost = posts.filter((p) => p.path === 'export').pop()
-  check('choosing Excel posts that format for the selected day', xlsxPost?.body?.format === 'xlsx' && xlsxPost?.body?.date === YESTERDAY && xlsxPost?.body?.sessionId === 'session-123', JSON.stringify(xlsxPost?.body ?? null))
+  check('confirming the armed Excel posts that format for the selected day', xlsxPost?.body?.format === 'xlsx' && xlsxPost?.body?.date === YESTERDAY && xlsxPost?.body?.sessionId === 'session-123', JSON.stringify(xlsxPost?.body ?? null))
   // Escape closes an open menu.
   caret()?.props?.onClick()
   await sleep(10)
@@ -1492,7 +1568,8 @@ console.log('panel: the table formats carry a today/all/custom range picker')
 {
   baseline()
   let rows = await renderTab()
-  // Open the menu with CSV selected so the range picker is visible.
+  // Open the menu and choose CSV. CSV arms the format and keeps the menu open
+  // so the range picker is visible right away — no second caret click needed.
   const caret = () => buttonsOf(rows).find((n) => n.props?.['aria-label'] === '格式')
   caret()?.props?.onClick()
   await sleep(10)
@@ -1501,23 +1578,20 @@ console.log('panel: the table formats carry a today/all/custom range picker')
   csvItem?.props?.onClick()
   await sleep(60)
   rows = await rerender()
-  caret()?.props?.onClick()
-  await sleep(10)
-  rows = await rerender()
-  // With CSV chosen, the menu shows the range row: 当天 / 全部 / 自定义范围.
+  // With CSV armed, the menu still shows the range row: 当天 / 全部 / 自定义范围.
   const rangeLabels = rows.filter((n) => n.props?.role === 'menuitemradio').map(labelOf)
-  check('the CSV menu offers a today/all/custom range picker', rangeLabels.includes('当天') && rangeLabels.includes('全部') && rangeLabels.includes('自定义范围'), rangeLabels.join(' / '))
+  check('the armed CSV menu offers a today/all/custom range picker', rangeLabels.includes('当天') && rangeLabels.includes('全部') && rangeLabels.includes('自定义范围'), rangeLabels.join(' / '))
   // Choosing 全部 sets the range but keeps the menu open (it is a radio, not a
-  // close-on-pick). The next CSV click then posts range:'all'.
+  // close-on-pick). The 导出 confirm then posts range:'all'.
   const allItem = rows.filter((n) => n.props?.role === 'menuitemradio').find((n) => labelOf(n) === '全部')
   allItem?.props?.onClick()
   await sleep(10)
   rows = await rerender()
   const allChecked = rows.filter((n) => n.props?.role === 'menuitemradio').find((n) => labelOf(n) === '全部')
   check('choosing 全部 marks it checked', allChecked?.props?.['aria-checked'] === true)
-  // The menu is still open; click CSV to export with the 全部 range.
-  const csvAgain = rows.filter((n) => n.props?.role === 'menuitemradio').find((n) => labelOf(n) === 'CSV')
-  csvAgain?.props?.onClick()
+  // The menu is still open; the 导出 confirm exports with the 全部 range.
+  const confirmAll = rowsByClass(rows, 'dsh-dr-menuexport')[0]
+  confirmAll?.props?.onClick()
   await sleep(60)
   rows = await rerender()
   const allPost = posts.filter((p) => p.path === 'export').pop()
@@ -1534,6 +1608,27 @@ console.log('panel: the table formats carry a today/all/custom range picker')
   rows = await rerender()
   const mdPost = posts.filter((p) => p.path === 'export').pop()
   check('Markdown export never carries a range', mdPost?.body?.format === 'md' && mdPost?.body?.range === undefined, JSON.stringify(mdPost?.body ?? null))
+  // 0.6.2 P1-2: the range group is labelled 「范围」, not 「格式」 (which names
+  // the format menu itself), and the custom-range date inputs carry the
+  // rangeFrom/rangeTo accessible names.
+  baseline()
+  rows = await renderTab()
+  caret()?.props?.onClick()
+  await sleep(10)
+  rows = await rerender()
+  const csvForLabel = rows.filter((n) => n.props?.role === 'menuitemradio').find((n) => labelOf(n) === 'CSV')
+  csvForLabel?.props?.onClick()
+  await sleep(60)
+  rows = await rerender()
+  const rangeGroup = rowsByClass(rows, 'dsh-dr-menu-range')[0]
+  check('the range group is labelled 范围, not 格式', rangeGroup !== undefined && textOf(rangeGroup).includes('范围') && !textOf(rangeGroup).includes('格式'), textOf(rangeGroup ?? { props: {} }).slice(0, 60))
+  const customItem = rows.filter((n) => n.props?.role === 'menuitemradio').find((n) => labelOf(n) === '自定义范围')
+  customItem?.props?.onClick()
+  await sleep(10)
+  rows = await rerender()
+  const dateInputs = rows.filter((n) => n.type === 'input' && n.props?.type === 'date')
+  check('the custom range shows two date inputs labelled 起 and 止', dateInputs.length === 2 && dateInputs.map((n) => n.props?.['aria-label']).join(',') === '起,止', dateInputs.map((n) => n.props?.['aria-label']).join(','))
+  check('the date inputs sit in the styled range-inputs row', dateInputs.length > 0 && rowsByClass(rows, 'dsh-dr-menu-range-inputs').length === 1)
 }
 
 console.log('panel: calendar sync reports success and failure')
@@ -1650,13 +1745,16 @@ console.log('panel: the action row carries only the permanent actions on every d
   rows = await renderTab()
   check('an empty day opens on today', selectNamed(rows, '选择日期')?.props.value === TODAY)
   check('an empty today has no more button or moreMenu', noMore(rows) && iconButton(rows, '更多操作') === undefined, rowShape(rows))
-  const buildBtn = actionButtons(rows).find((n) => labelOf(n) === '生成日报')
-  check('the permanent action row offers 生成日报 on an empty today', buildBtn !== undefined && ['导出', '同步日历', '推送'].every((label) => actionLabels(rows).includes(label)), rowShape(rows))
-  check('the permanent 生成日报 on an empty today is enabled and names today in its title', buildBtn?.props?.disabled === false && buildBtn?.props?.title === `生成 ${shortDateOf(TODAY)} 的日报`, `${buildBtn?.props?.title} / ${buildBtn?.props?.disabled}`)
+  // L-02: an empty today draws no action row — the empty block carries the
+  // single primary generate button, enabled and named for today.
+  const buildBtn = findButton(rows, `生成 ${shortDateOf(TODAY)}`)
+  check('the empty block offers the generate button on an empty today', buildBtn !== undefined && classesOf(buildBtn).includes('dsh-dr-primary'))
+  check('the empty-block generate button is enabled and names today in its title', buildBtn?.props?.disabled === false && buildBtn?.props?.title === `生成 ${shortDateOf(TODAY)} 的日报`, `${buildBtn?.props?.title} / ${buildBtn?.props?.disabled}`)
+  check('an empty today shows no action row', rowsByClass(rows, 'dsh-dr-actions').length === 0)
   iconButton(rows, '前一天')?.props?.onClick()
   await sleep(30); rows = await rerender({ passes: 3 })
   check('a non-today empty day has no more button or moreMenu', selectNamed(rows, '选择日期')?.props?.value === YESTERDAY && noMore(rows) && iconButton(rows, '更多操作') === undefined, rowShape(rows))
-  check('the non-today empty action row still offers 生成日报', actionLabels(rows).includes('生成日报') && !yesterdayShortcutInRow(rows), rowShape(rows))
+  check('the non-today empty block still offers its generate button', findButton(rows, `生成 ${shortDateOf(YESTERDAY)}`) !== undefined && !yesterdayShortcutInRow(rows), rowShape(rows))
 }
 
 console.log('panel: the no-enabled-target note is its own block below the action row')
@@ -1734,11 +1832,14 @@ console.log('panel: the no-enabled-target note is its own block below the action
   server.targets = noTargets
   server.reports = []
   rows = await renderTab()
-  check('an empty today keeps the four children with 生成日报 and the note below them', selectNamed(rows, '选择日期')?.props.value === TODAY && actionLabels(rows).join(' / ') === '生成日报 / 导出 / 同步日历 / 推送' && rowsByClass(rows, 'dsh-dr-actionnote').length === 1 && !flatten(actionsRow(rows)).includes(rowsByClass(rows, 'dsh-dr-actionnote')[0]), actionLabels(rows).join(' / '))
-  check('an empty today keeps generate enabled and disables export, calendar and push', buttonOf(rows, '生成日报')?.props?.disabled === false && byClass(rows, 'dsh-dr-exportbtn')?.props?.disabled === true && iconButton(rows, '格式')?.props?.disabled === true && buttonOf(rows, '同步日历')?.props?.disabled === true && buttonOf(rows, '推送')?.props?.disabled === true)
+  // L-02: an empty today draws no action row and no push note at all — the
+  // empty block's generate button is the only control, and there is no push
+  // button left to explain.
+  check('an empty today shows no action row and no push note', selectNamed(rows, '选择日期')?.props.value === TODAY && rowsByClass(rows, 'dsh-dr-actions').length === 0 && rowsByClass(rows, 'dsh-dr-actionnote').length === 0)
+  check('an empty today keeps only the empty-block generate button enabled', findButton(rows, `生成 ${shortDateOf(TODAY)}`)?.props?.disabled === false && byClass(rows, 'dsh-dr-exportbtn') === undefined && buttonOf(rows, '同步日历') === undefined && buttonOf(rows, '推送') === undefined)
   server.targets = []
   rows = await renderTab()
-  check('an empty target list also shows the note outside the action row', rowsByClass(rows, 'dsh-dr-actionnote').length === 1 && actionLabels(rows).length === 4 && !flatten(actionsRow(rows)).includes(rowsByClass(rows, 'dsh-dr-actionnote')[0]), actionLabels(rows).join(' / '))
+  check('an empty target list also shows no note on an empty day', rowsByClass(rows, 'dsh-dr-actionnote').length === 0 && rowsByClass(rows, 'dsh-dr-actions').length === 0, actionLabels(rows).join(' / '))
 }
 
 console.log('panel: a slow action disables the controls and labels its progress')
@@ -1794,9 +1895,9 @@ console.log('panel: the settings view puts each concern in its own pane')
   await settle(24)
   rows = await rerender()
   check('the settings tab is now selected', tabOf(rows, '设置')?.props?.['aria-selected'] === true)
-  check('the settings heading and subtitle are shown', textsOf(rows).includes('设置') && hasText(rows, '管理每日定时、手动录入、读取的 Git 目录、推送地址和腾讯会议。'), textsOf(rows).filter((x) => x.includes('管理')).join(' / '))
+  check('the settings heading and subtitle are shown', textsOf(rows).includes('设置') && hasText(rows, '调整日报的生成时间、内容来源和推送方式。'), textsOf(rows).filter((x) => x.includes('调整')).join(' / '))
   check('the three panes are counted', ['手动录入', 'Git 目录', '推送地址'].map((name) => `${name}=${tabCount(rows, name)}`).join(' '), tabCount(rows, '手动录入') === '2' && tabCount(rows, 'Git 目录') === '1' && tabCount(rows, '推送地址') === '2')
-  check('the settings panes form their own tablist', rows.some((n) => n.props?.role === 'tablist' && n.props?.['aria-label'] === '设置分区'))
+  check('the settings panes form their own tablist', rows.some((n) => n.props?.role === 'tablist' && n.props?.['aria-label'] === '设置页签'))
   check('the first pane is the manual-entry pane', tabOf(rows, '手动录入')?.props?.['aria-selected'] === true && tabCount(rows, '手动录入') === '2')
   {
     const entTab = tabOf(rows, '手动录入')
@@ -1812,12 +1913,12 @@ console.log('panel: the settings view puts each concern in its own pane')
   await settle(24)
   rows = await rerender()
   check('the repo pane opens on its tab', tabOf(rows, 'Git 目录')?.props?.['aria-selected'] === true && tabCount(rows, 'Git 目录') === '1')
-  check('the repo pane shows its own hint and add capsule', hasText(rows, '填一个仓库目录') && findButton(rows, '＋ 添加目录') !== undefined && findButton(rows, '检查') !== undefined)
+  check('the repo pane shows its own hint and add capsule', hasText(rows, '添加你日常写代码的项目文件夹') && findButton(rows, '＋ 添加目录') !== undefined && findButton(rows, '检查') !== undefined)
   tabOf(rows, '推送地址')?.props?.onClick?.()
   await settle(24)
   rows = await rerender()
   check('the target pane opens on its tab', tabOf(rows, '推送地址')?.props?.['aria-selected'] === true && tabCount(rows, '推送地址') === '2')
-  check('the target pane shows its own hint and add capsule', hasText(rows, '填一个 webhook 地址') && findButton(rows, '＋ 添加地址') !== undefined)
+  check('the target pane shows its own hint and add capsule', hasText(rows, '把每天生成的日报自动发到企业微信群或飞书群') && findButton(rows, '＋ 添加地址') !== undefined)
   tabOf(rows, '看日报')?.props?.onClick?.()
   await settle(24)
   rows = await rerender()
@@ -1846,7 +1947,7 @@ console.log('panel: the manual-entry pane follows the day the reader picks')
 {
   baseline()
   let rows = await openManagePane('手动录入')
-  check('the entry pane shows the picked day', hasText(rows, '录入到') && hasText(rows, longDateOf(YESTERDAY)) && hasText(rows, weekdayOf(YESTERDAY)))
+  check('the entry pane shows the picked day', hasText(rows, '记到哪一天') && hasText(rows, longDateOf(YESTERDAY)) && hasText(rows, weekdayOf(YESTERDAY)))
   check('the entry pane lists the picked day’s entries', hasText(rows, '把面板重写了一遍'))
   iconButton(rows, '后一天')?.props?.onClick?.()
   await settle(24)
@@ -1945,6 +2046,8 @@ console.log('panel: the sheet moves focus in, closes on Escape, scrim or cancel,
   const dialog = dialogOf(rows)
   const titleId = String(dialog?.props?.['aria-labelledby'] ?? '')
   const textId = String(rows.find((n) => n.type === 'textarea')?.props?.id ?? '')
+  // 0.6.2: the sheet was opened from the tabs-bar button (old-format report),
+  // so focus must return to `${uid}-add-read` — the id that actually exists.
   const triggerId = titleId.replace(/-sheet-title$/, '') + '-add-read'
   focused.length = 0
   focusables.set(textId, { focus: () => focused.push('text') })
@@ -1975,6 +2078,123 @@ console.log('panel: the sheet moves focus in, closes on Escape, scrim or cancel,
   await sleep(10)
   rows = await rerender()
   check('reopening starts from an empty text box', rows.find((n) => n.type === 'textarea')?.props?.value === '')
+}
+
+// 0.6.2 P1-1: the sheet's focus-return target must be a button that actually
+// exists in the current render. New reports keep ＋ 记一条 in the fold head
+// (`-fold-add`); old reports keep it in the tabs bar (`-add-read`); the manage
+// pane uses `-add-manage`. Before the fix the target was always `-add-${from}`,
+// which pointed at a missing `-add-read` for new reports and dropped focus.
+console.log('panel: the sheet returns focus to a button that exists (new vs old report, manage pane)')
+{
+  const buttonIds = (rows) => buttonsOf(rows).map((n) => String(n.props?.id ?? ''))
+  const openFromFoldHead = async () => {
+    let list = await renderTab()
+    const foldAdd = buttonsOf(list).find((n) => String(n.props?.id ?? '').endsWith('-fold-add'))
+    foldAdd?.props?.onClick?.()
+    await sleep(10)
+    list = await rerender()
+    const textId = String(list.find((n) => n.type === 'textarea')?.props?.id ?? '')
+    const uid = textId.replace(/-sheet-text$/, '')
+    focused.length = 0
+    focusables.set(textId, { focus: () => focused.push('text') })
+    focusables.set(`${uid}-fold-add`, { focus: () => focused.push('fold-add') })
+    focusables.set(`${uid}-add-read`, { focus: () => focused.push('add-read') })
+    flushFrames()
+    return { uid, list }
+  }
+
+  // A 0.6.0-format report (今日要点 … 明细 with <details>) is what makes the
+  // panel render the fold head. The default baseline() markdown is the old
+  // 0.5.x shape, so it never triggers the fold head on its own.
+  const mdNew = [
+    '# 日报 · ' + YESTERDAY, '', '> 4 个会话 · 5 轮', '',
+    '## 今日要点', '', '- 完成提交：修好了明细折叠', '',
+    '## 关键进展', '', '### 完成', '', '- 完成 1 次提交', '',
+    '### 在做', '', '- 整理界面方案', '',
+    '## 风险点', '', '- 会话里有报错', '',
+    '## 明细', '', '<details>', '<summary>完整记录（1 个会话 · 1 次提交）</summary>', '',
+    '### 分类概览', '', '- **工作**：1 个会话 · 1 轮 重点：明细折叠', '',
+    '## 工作', '', '### 完成', '', '- 修好了明细折叠', '', '</details>', '',
+  ].join('\n')
+  baseline({ markdown: mdNew })
+  let rows = await renderTab()
+  const newIds = buttonIds(rows)
+  check('new report: the fold-head add button exists and the tabs-bar one does not', newIds.some((id) => id.endsWith('-fold-add')) && !newIds.some((id) => id.endsWith('-add-read')), newIds.filter((id) => id.includes('add')).join(','))
+  {
+    const { uid, list } = await openFromFoldHead()
+    rows = list
+    rows.find((n) => classesOf(n).includes('dsh-dr-root'))?.props?.onKeyDown?.({ key: 'Escape', preventDefault() {}, stopPropagation() {} })
+    await sleep(10)
+    rows = await rerender()
+    flushFrames()
+    check('new report: Escape returns focus to the fold-head button, not a missing tabs-bar id', focused[focused.length - 1] === 'fold-add' && !focused.includes('add-read'), focused.join(','))
+    // Reopen from the fold head and save: the post-save focus must also land
+    // on the fold-head button (the sheet save button is 记下来, not 保存).
+    await openFromFoldHead()
+    rows = await rerender()
+    const dialog = dialogOf(rows)
+    check('new report: the sheet opened from the fold head', dialog !== undefined)
+    rows = await typeInto(rows.find((n) => n.type === 'textarea'), '焦点回退验证')
+    findButton(rows, '记下来')?.props?.onClick?.()
+    await sleep(40)
+    rows = await settle(80)
+    flushFrames()
+    check('new report: saving returns focus to the fold-head button', focused[focused.length - 1] === 'fold-add', focused.join(','))
+    void uid; void list
+  }
+
+  // Old report (markdownFor): no fold head; the tabs bar is the only entry.
+  baseline()
+  rows = await renderTab()
+  const oldIds = buttonIds(rows)
+  check('old report: the tabs-bar add button exists and the fold-head one does not', oldIds.some((id) => id.endsWith('-add-read')) && !oldIds.some((id) => id.endsWith('-fold-add')), oldIds.filter((id) => id.includes('add')).join(','))
+  {
+    // Re-render fresh so the sheet state from the new-report run above is gone,
+    // then open from the tabs-bar button (`-add-read`), the old report's only
+    // add-entry entry point.
+    let list = await renderTab()
+    const addRead = buttonsOf(list).find((n) => String(n.props?.id ?? '').endsWith('-add-read'))
+    check('old report: the tabs-bar add button is clickable', addRead !== undefined)
+    addRead?.props?.onClick?.()
+    await sleep(10)
+    list = await rerender()
+    const textId = String(list.find((n) => n.type === 'textarea')?.props?.id ?? '')
+    const uid = textId.replace(/-sheet-text$/, '')
+    check('old report: the sheet opened from the tabs bar', dialogOf(list) !== undefined && textId.length > 0, `dialog=${dialogOf(list) !== undefined} textId=${textId}`)
+    focused.length = 0
+    focusables.set(textId, { focus: () => focused.push('text') })
+    focusables.set(`${uid}-add-read`, { focus: () => focused.push('add-read') })
+    focusables.set(`${uid}-fold-add`, { focus: () => focused.push('fold-add') })
+    flushFrames()
+    list.find((n) => classesOf(n).includes('dsh-dr-root'))?.props?.onKeyDown?.({ key: 'Escape', preventDefault() {}, stopPropagation() {} })
+    await sleep(10)
+    list = await rerender()
+    flushFrames()
+    check('old report: Escape still returns focus to the tabs-bar button (unchanged)', focused[focused.length - 1] === 'add-read' && !focused.includes('fold-add'), focused.join(','))
+  }
+
+  // Manage pane: the entry pane's add button is `-add-manage`.
+  {
+    let list = await openManagePane('手动录入')
+    const manageAdd = buttonsOf(list).find((n) => String(n.props?.id ?? '').endsWith('-add-manage'))
+    check('manage pane: the add button is `-add-manage`', manageAdd !== undefined)
+    manageAdd?.props?.onClick?.()
+    await sleep(10)
+    list = await rerender()
+    const textId = String(list.find((n) => n.type === 'textarea')?.props?.id ?? '')
+    const uid = textId.replace(/-sheet-text$/, '')
+    focused.length = 0
+    focusables.set(textId, { focus: () => focused.push('text') })
+    focusables.set(`${uid}-add-manage`, { focus: () => focused.push('add-manage') })
+    flushFrames()
+    rows = list
+    rows.find((n) => classesOf(n).includes('dsh-dr-root'))?.props?.onKeyDown?.({ key: 'Escape', preventDefault() {}, stopPropagation() {} })
+    await sleep(10)
+    rows = await rerender()
+    flushFrames()
+    check('manage pane: Escape returns focus to `-add-manage`', focused[focused.length - 1] === 'add-manage', focused.join(','))
+  }
 }
 
 console.log('panel: the settings add button reuses the same sheet on the picked day')
@@ -2063,14 +2283,14 @@ console.log('panel: repositories can be added, checked and removed in the settin
   await renderTab()
   let rows = await openManagePane('Git 目录')
   const repoChips = () => buttonsOf(rows).filter((n) => classesOf(n).includes('dsh-dr-chip'))
-  check('the repository pane starts with one usable directory', tabCount(rows, 'Git 目录') === '1' && hasText(rows, '填一个仓库目录') && hasText(rows, '插件'))
+  check('the repository pane starts with one usable directory', tabCount(rows, 'Git 目录') === '1' && hasText(rows, '添加你日常写代码的项目文件夹') && hasText(rows, '插件'))
   check('each repo carries the three category chips with its saved picks', repoChips().map(labelOf).join('/') === '工作/学习/个人研究' && repoChips().find((n) => labelOf(n) === '个人研究')?.props?.['aria-pressed'] === true && repoChips().find((n) => labelOf(n) === '工作')?.props?.['aria-pressed'] === false)
   findButton(rows, '＋ 添加目录')?.props?.onClick?.()
   await sleep(10)
   rows = await rerender()
-  check('the add button opens an inline form', addForm(rows) !== undefined && rows.some((n) => n.type === 'input' && n.props?.placeholder === '/Users/you/code/project'))
-  check('the add form offers cancel and a disabled save', findButton(rows, '取消') !== undefined && findButton(rows, '添加')?.props?.disabled === true)
-  rows = await typeInto(rows.find((n) => n.type === 'input' && n.props?.placeholder === '/Users/you/code/project'), '/tmp/new-repo')
+  check('the add button opens an inline form', addForm(rows) !== undefined && rows.some((n) => n.type === 'input' && n.props?.placeholder === '项目文件夹路径，例如 /Users/你/code/项目'))
+  check('the add form offers cancel and a disabled save', findButton(rows, '取消') !== undefined && findButton(rows, '添加目录')?.props?.disabled === true)
+  rows = await typeInto(rows.find((n) => n.type === 'input' && n.props?.placeholder === '项目文件夹路径，例如 /Users/你/code/项目'), '/tmp/new-repo')
   addForm(rows)?.props?.onSubmit?.({ preventDefault() {} })
   await settle(60)
   rows = await settle(40)
@@ -2085,12 +2305,12 @@ console.log('panel: repositories can be added, checked and removed in the settin
   findButton(rows, '检查')?.props?.onClick?.()
   rows = await settle(40)
   check('checking posts the check op', posts.filter((p) => p.path === 'repos' && p.body?.op === 'check').length === 1)
-  check('the healthy probe is summarised', hasText(rows, '2 个目录可用 · 最近 7 天读到 6 条提交'), textsOf(rows).filter((x) => x.includes('可用')).join(' / '))
-  check('each repo shows its own probe badge', probesOf(rows).length === 2 && probesOf(rows).every((n) => textOf(n) === '可用 · 3' && flatten(n).some((x) => classesOf(x).includes('is-ok'))), probesOf(rows).map(textOf).join(' / '))
-  server.probeStatus = [{ path: '/Users/liyu/Desktop/插件', ok: true, count: 3 }, { path: '/tmp/new-repo', ok: false, reason: '不是 git 仓库' }]
+  check('the healthy probe is summarised', hasText(rows, '2 个项目正常 · 最近 7 天读到 6 次代码提交'), textsOf(rows).filter((x) => x.includes('正常')).join(' / '))
+  check('each repo shows its own probe badge', probesOf(rows).length === 2 && probesOf(rows).every((n) => textOf(n) === '正常 · 近 7 天 3 次提交' && flatten(n).some((x) => classesOf(x).includes('is-ok'))), probesOf(rows).map(textOf).join(' / '))
+  server.probeStatus = [{ path: '/Users/liyu/Desktop/插件', ok: true, count: 3 }, { path: '/tmp/new-repo', ok: false, reason: 'not-a-work-tree' }]
   findButton(rows, '检查')?.props?.onClick?.()
   rows = await settle(40)
-  check('a failing probe says which one failed and why', hasText(rows, '1 个目录可用、1 个不可用 · 最近 7 天读到 3 条提交') && probesOf(rows).some((n) => textOf(n) === '不可用 · 不是 git 仓库' && flatten(n).some((x) => classesOf(x).includes('is-bad'))), probesOf(rows).map(textOf).join(' / '))
+  check('a failing probe says which one failed and why', hasText(rows, '1 个项目正常、1 个有问题 · 最近 7 天读到 3 次代码提交') && probesOf(rows).some((n) => textOf(n) === '有问题 · 这个文件夹不是 git 仓库（或不是仓库根目录）。' && flatten(n).some((x) => classesOf(x).includes('is-bad'))), probesOf(rows).map(textOf).join(' / '))
   const deleteRepo = buttonsOf(rows).filter((n) => labelOf(n) === '删除' && classesOf(n).includes('dsh-dr-danger') && !classesOf(n).includes('dsh-dr-danger-solid'))
   check('every repo has its own delete link', deleteRepo.length === 2)
   const repoItem = rows.find((n) => typeof n.type === 'string' && classesOf(n).includes('dsh-dr-item') && textOf(n).includes('new-repo'))
@@ -2140,11 +2360,11 @@ console.log('panel: push targets can be added and removed')
   findButton(rows, '＋ 添加地址')?.props?.onClick?.()
   await sleep(10)
   rows = await rerender()
-  check('the add button opens an inline form', addForm(rows) !== undefined && rows.some((n) => n.type === 'input' && n.props?.placeholder === 'https://…'), inputsOf(rows).map((n) => String(n.props?.placeholder)).join(','))
+  check('the add button opens an inline form', addForm(rows) !== undefined && rows.some((n) => n.type === 'input' && n.props?.placeholder === '粘贴机器人给的 https:// 网址'), inputsOf(rows).map((n) => String(n.props?.placeholder)).join(','))
   const kind = rows.find((n) => n.type === 'select' && optionTexts(n).includes('飞书'))
   check('the form picks a target kind', kind !== undefined && optionTexts(kind).join('/') === 'Webhook/企业微信/飞书', kind === undefined ? '' : optionTexts(kind).join('/'))
-  check('adding is disabled before a URL is typed', findButton(rows, '添加')?.props?.disabled === true)
-  rows = await typeInto(rows.find((n) => n.type === 'input' && n.props?.placeholder === 'https://…'), 'https://example.com/hook')
+  check('adding is disabled before a URL is typed', findButton(rows, '添加地址')?.props?.disabled === true)
+  rows = await typeInto(rows.find((n) => n.type === 'input' && n.props?.placeholder === '粘贴机器人给的 https:// 网址'), 'https://example.com/hook')
   rows.find((n) => n.type === 'select' && optionTexts(n).includes('飞书'))?.props?.onChange?.({ target: { value: 'feishu' } })
   await sleep(10)
   rows = await rerender()
@@ -2239,6 +2459,11 @@ console.log('panel: the stylesheet covers the states inline styles cannot expres
   check('the wide and narrow heatmaps swap with the container', css.includes('.dsh-dr-heat-narrow { display: none; }') && css.includes('.dsh-dr-heat-wide { display: block; }'))
   check('the skeleton has a pulse animation', css.includes('@keyframes dsh-dr-pulse'))
   check('the sheet can scroll inside a short viewport', /\.dsh-dr-sheet\s*\{[^}]*overflow-y:\s*auto/.test(css))
+  // 0.6.2 P1-2: the export menu's range group carries styled classes and a
+  // dedicated 「范围 / Range」 label (it used to reuse 「格式 / Format」).
+  check('the export menu range group is styled', ['.dsh-dr-menu-range', '.dsh-dr-menu-range-label', '.dsh-dr-menu-range-inputs', '.dsh-dr-menu-range-dash'].every((name) => css.includes(name)), ['.dsh-dr-menu-range', '.dsh-dr-menu-range-label', '.dsh-dr-menu-range-inputs', '.dsh-dr-menu-range-dash'].filter((name) => !css.includes(name)).join(','))
+  check('the range date inputs match the menu theme and never overflow', /\.dsh-dr-menu-range-inputs input\[type="date"\]\s*\{[^}]*flex:\s*1 1 0[^}]*min-width:\s*0/.test(css) && /\.dsh-dr-menu-range-inputs input\[type="date"\]\s*\{[^}]*background:\s*var\(--drj-card\)/.test(css))
+  check('the range label key exists in zh and en', code.includes("menuRangeLabel: '范围'") && code.includes("menuRangeLabel: 'Range'"))
   check('the reading view sits in a bounded content column', (await renderTab()).some((n) => classesOf(n).includes('dsh-dr-content')))
 
   // 0.3.3 Daylight: the action row keeps its buttons on one line and wraps to
@@ -2367,8 +2592,8 @@ console.log('panel: the daily schedule can be changed from Settings')
   rows = await openManagePane('定时')
   const switchBtn = () => rows.find((n) => n.props?.role === 'switch')
   const timeInput = () => inputsOf(rows).find((n) => n.props?.type === 'time')
-  const saveBtn = () => findButton(rows, '保存定时设置')
-  check('the schedule tab shows the saved time as its count', tabOf(rows, '定时') !== undefined && tabCount(rows, '定时') === '09:00')
+  const saveBtn = () => findButton(rows, '保存')
+  check('the schedule tab shows the saved time in its status line', tabOf(rows, '定时') !== undefined && tabCount(rows, '定时') === '' && hasText(rows, '每天 09:00 自动生成当天的日报'))
   check('the schedule switch shows the saved on state', switchBtn()?.props?.['aria-checked'] === true, JSON.stringify(switchBtn()?.props ?? null))
   check('the time field shows the saved 09:00', timeInput()?.props?.value === '09:00')
   check('saving is disabled until something changes', saveBtn()?.props?.disabled === true)
@@ -2379,7 +2604,7 @@ console.log('panel: the daily schedule can be changed from Settings')
   await sleep(30); rows = await rerender()
   const firstPost = posts.filter((p) => p.path === 'schedule').pop()
   check('saving posts the enabled flag and the new time', firstPost?.body?.enabled === true && firstPost?.body?.time === '07:30', JSON.stringify(firstPost?.body ?? null))
-  check('the new time becomes the tab count', tabCount(rows, '定时') === '07:30')
+  check('the new time becomes the status line', hasText(rows, '每天 07:30 自动生成当天的日报'))
   check('a toast confirms the schedule was saved', textOf(toastOf(rows)) === '定时设置已保存。', textOf(toastOf(rows)))
   check('saving is disabled again after the save', saveBtn()?.props?.disabled === true)
 
@@ -2389,7 +2614,7 @@ console.log('panel: the daily schedule can be changed from Settings')
   await sleep(30); rows = await rerender()
   const offPost = posts.filter((p) => p.path === 'schedule').pop()
   check('turning the switch off posts enabled=false with the same time', offPost?.body?.enabled === false && offPost?.body?.time === '07:30', JSON.stringify(offPost?.body ?? null))
-  check('the tab count says Off and the current status says automatic builds are off', tabCount(rows, '定时') === '关' && hasText(rows, '自动生成已关闭'), `${tabCount(rows, '定时')} / ${textsOf(rows).filter((x) => x.includes('自动生成')).join(' / ')}`)
+  check('the status line says automatic builds are off and the tab has no badge', tabCount(rows, '定时') === '' && hasText(rows, '自动生成已关闭'), `${tabCount(rows, '定时')} / ${textsOf(rows).filter((x) => x.includes('自动生成')).join(' / ')}`)
   check('the time field is disabled while the schedule is off', timeInput()?.props?.disabled === true)
 }
 
@@ -2403,11 +2628,11 @@ console.log('panel: Tencent Meeting can be enabled and its status is shown in Se
   const statusValue = () => childList(rowsByClass(rows, 'dsh-dr-tmeetstatus')[0])[1]
   const tmeetGets = () => routes.filter((r) => r === 'tmeet').length
   check('the settings bar has a Tencent Meeting tab', tabOf(rows, '会议') !== undefined && tabOf(rows, '会议')?.props?.['aria-selected'] === true)
-  check('a disabled meeting setting shows a short off state as its count', tabCount(rows, '会议') === '关', tabCount(rows, '会议'))
+  check('a disabled meeting setting shows no tab badge', tabCount(rows, '会议') === '', tabCount(rows, '会议'))
   check('the pane says what it reads and where the notes go', hasText(rows, '仅读取登录账号下已结束的会议') && hasText(rows, '写入工作部分的『腾讯会议』') && hasText(rows, '平时用微信小程序、客户端还是手机端开会均可，只要授权同一个腾讯会议账号'))
   check('the switch starts off and enabled', switchBtn()?.props?.['aria-checked'] === false && switchBtn()?.props?.disabled === false, JSON.stringify(switchBtn()?.props ?? null))
   check('a disabled meeting setting says meetings are not read', hasText(rows, '生成日报时不会读取腾讯会议'))
-  check('a never-synced setting shows the not-synced note', statusValue() !== undefined && textOf(statusValue()) === '尚未同步，下次生成日报时自动检测。', textOf(statusValue()))
+  check('a never-synced setting shows the not-synced note', statusValue() !== undefined && textOf(statusValue()) === '还没读取过。下次生成日报时会自动检查。', textOf(statusValue()))
   check('the meeting status is asked of the tmeet endpoint once', tmeetGets() === 1, routes.join(' '))
 
   // A save in flight disables the switch and does not flip it before the reply.
@@ -2423,7 +2648,7 @@ console.log('panel: Tencent Meeting can be enabled and its status is shown in Se
   await settle(60)
   rows = await rerender()
   check('after the save the switch reports on and is usable again', switchBtn()?.props?.['aria-checked'] === true && switchBtn()?.props?.disabled === false)
-  check('the meeting tab count says on', tabCount(rows, '会议') === '开', tabCount(rows, '会议'))
+  check('the meeting tab shows no badge once on', tabCount(rows, '会议') === '', tabCount(rows, '会议'))
   check('a toast confirms the meeting setting was saved', textOf(toastOf(rows)) === '腾讯会议设置已保存。', textOf(toastOf(rows)))
   check('the on hint explains meetings are read while building', hasText(rows, '生成日报时会自动读取已结束的会议') && hasText(rows, '未登录时可点下方按钮登录腾讯会议') && !hasText(rows, '需要本机已登录 tmeet'))
 
@@ -2486,16 +2711,16 @@ console.log('panel: Tencent Meeting can be enabled and its status is shown in Se
   check('not being signed in says so without terminal words and offers sign-in', textOf(statusValue()) === '未登录腾讯会议，请先登录。' && classesOf(statusValue()).includes('is-bad') && findButton(rows, '登录腾讯会议') !== undefined && !hasText(rows, '终端') && !hasText(rows, 'tmeet auth login'), textOf(statusValue()))
 
   rows = await withLast({ ok: false, code: 'not-installed', error: '', at: Date.now() })
-  check('a missing tmeet binary is explained and offers no doomed sign-in button', textOf(statusValue()) === '未找到 tmeet，请先安装或配置。' && classesOf(statusValue()).includes('is-bad') && findButton(rows, '登录腾讯会议') === undefined, textOf(statusValue()))
+  check('a missing tmeet binary is explained and offers no doomed sign-in button', textOf(statusValue()) === '电脑上还没装腾讯会议助手（tmeet），所以读不到会议。请先安装 tmeet 再回来。' && classesOf(statusValue()).includes('is-bad') && findButton(rows, '登录腾讯会议') === undefined, textOf(statusValue()))
 
   rows = await withLast({ ok: false, code: 'auth-expired', error: 'token expired', at: Date.now() })
-  check('any other failure shows its error text', textOf(statusValue()) === '同步失败：token expired' && classesOf(statusValue()).includes('is-bad'), textOf(statusValue()))
+  check('an expired sign-in shows a friendly sentence, not the raw token error', textOf(statusValue()) === '同步失败：登录已过期，请重新登录' && classesOf(statusValue()).includes('is-bad') && !hasText(rows, 'token expired'), textOf(statusValue()))
 
   rows = await withLast({ ok: false, code: '', error: '', at: Date.now() })
   check('a failure without a reason falls back to a generic word', textOf(statusValue()) === '同步失败：未知错误', textOf(statusValue()))
 
   rows = await withLast({ ok: true, code: 'ok', error: '', at: Date.now(), count: 0 }, false)
-  check('a turned-off meeting setting still shows the last sync result', textOf(statusValue()) === '上次同步成功 · 读取 0 场' && tabCount(rows, '会议') === '关', `${textOf(statusValue())} / ${tabCount(rows, '会议')}`)
+  check('a turned-off meeting setting still shows the last sync result', textOf(statusValue()) === '上次同步成功 · 读取 0 场' && tabCount(rows, '会议') === '', `${textOf(statusValue())} / ${tabCount(rows, '会议')}`)
   check('a turned-off pane explains meetings are not read', hasText(rows, '生成日报时不会读取腾讯会议'))
 }
 
@@ -2511,7 +2736,7 @@ console.log('panel: Tencent Meeting sign-in runs inside Settings with an inline 
   const OPEN_LINK = '打开腾讯会议授权页面'
   const LOGOUT = '取消授权'
   const LOGOUT_WORKING = '正在取消授权…'
-  const LOGOUT_HINT = '会清除本机 tmeet 的登录凭证，不会撤销腾讯会议账号侧的授权。'
+  const LOGOUT_HINT = '会清除本机保存的腾讯会议登录凭证（tmeet），不会撤销腾讯会议账号侧的授权。'
   const LOGOUT_DONE = '已清除本机授权凭证。'
   const LOGOUT_FAILED = '取消授权没有成功，请稍后重试。'
   const REFRESHED_URL = 'https://meeting.tencent.com/authorize?code=alt-ticket'
@@ -2747,7 +2972,7 @@ console.log('panel: Tencent Meeting sign-in runs inside Settings with an inline 
   check('a timed-out attempt says so in plain words and offers try again', hasText(rows, '登录等待超时，请重新登录。') && findButton(rows, '重新登录') !== undefined && pollTimers().length === 0 && !hasText(rows, 'timeout') && findButton(rows, LOGOUT) === undefined)
 
   const failureCases = [
-    ['not-installed', '未找到 tmeet，无法登录腾讯会议。请先安装后再试。'],
+    ['not-installed', '电脑上还没装腾讯会议助手（tmeet），无法登录。请先安装 tmeet。'],
     ['spawn-failed', '无法启动腾讯会议登录，请稍后重试。'],
     ['no-url', '没有获取到腾讯会议授权链接，请重新登录。'],
     ['disabled', '请先开启「读取腾讯会议」再登录。'],
@@ -2948,7 +3173,7 @@ console.log('panel: Tencent Meeting sign-in runs inside Settings with an inline 
   flushFrames()
   await sleep(20)
   rows = await rerender()
-  check('English done row offers sign-in-again, remove-authorization and its hint', findButton(rows, 'Sign in again') !== undefined && findButton(rows, 'Remove authorization') !== undefined && hasText(rows, 'Clears the local tmeet credentials. It does not revoke the authorization granted to your Tencent Meeting account.') && qrNode() === undefined, textsOf(rows).filter((x) => x.includes('authorization')).join(' / '))
+  check('English done row offers sign-in-again, remove-authorization and its hint', findButton(rows, 'Sign in again') !== undefined && findButton(rows, 'Remove authorization') !== undefined && hasText(rows, 'Clears the Tencent Meeting sign-in credentials saved on this computer (tmeet). It does not revoke the authorization granted to your Tencent Meeting account.') && qrNode() === undefined, textsOf(rows).filter((x) => x.includes('authorization')).join(' / '))
   server.holdPost = true
   findButton(rows, 'Remove authorization')?.props?.onClick?.()
   await sleep(10)
@@ -2978,12 +3203,12 @@ console.log('categories: built-ins, rename, add and the tabs/summary follow')
   let rows = await renderTab()
   rows = await openManagePane('分类')
   check('the settings tab bar gains a 分类 pane', tabOf(rows, '分类') !== undefined)
-  check('the category pane title and hint are shown', hasText(rows, '分类标签') && hasText(rows, '给工作、学习和个人研究换一个名字'))
+  check('the category pane title and hint are shown', hasText(rows, '分类') && hasText(rows, '给「工作、学习、个人研究」换个名字，或添加自己的分类。'))
   let catRows = rowsByClass(rows, 'dsh-dr-catrow')
   check('three built-in category rows are listed', catRows.length === 3, `rows=${catRows.length}`)
-  check('built-in rows are tagged 内置 with a 不可删除 lock and no delete link', catRows.every((row) => textOf(row).includes('内置') && textOf(row).includes('不可删除')) && !buttonsOf(rows).some((b) => textOf(b) === '删除'))
+  check('built-in rows are tagged 默认 with a 默认分类 lock and no delete link', catRows.every((row) => textOf(row).includes('默认') && rowsByClass(flatten(row), 'dsh-dr-catlock').some((lock) => textOf(lock) === '默认分类')) && !buttonsOf(rows).some((b) => textOf(b) === '删除'))
   check('every built-in row offers 改名', catRows.every((row) => buttonsOf(flatten(row)).some((b) => textOf(b) === '改名')))
-  check('the calendar scope block offers one chip per category and explains empty=all', rowsByClass(rows, 'dsh-dr-catblock').length === 1 && rowsByClass(rows, 'dsh-dr-catblock').flatMap((b) => rowsByClass(flatten(b), 'dsh-dr-chip')).length === 3 && hasText(rows, '不选则同步全部类别'))
+  check('the calendar scope block offers one chip per category and explains empty=all', rowsByClass(rows, 'dsh-dr-catblock').length === 1 && rowsByClass(rows, 'dsh-dr-catblock').flatMap((b) => rowsByClass(flatten(b), 'dsh-dr-chip')).length === 3 && hasText(rows, '不选＝全部同步；选了以后只把这些分类的条目写入日历。'))
 
   // rename work → 主业
   const work = catRows.find((row) => textOf(row).startsWith('工作'))
@@ -3009,9 +3234,9 @@ console.log('categories: built-ins, rename, add and the tabs/summary follow')
   findButton(rows, '＋ 添加分类')?.props?.onClick?.()
   rows = await settle(10)
   const addInput = inputsOf(rows).find((n) => n.props?.['aria-label'] === '分类名称')
-  check('＋ 添加分类 opens an inline form with its placeholder', addInput !== undefined && addInput.props?.placeholder === '例如：阅读' && findButton(rows, '添加')?.props?.disabled === true)
+  check('＋ 添加分类 opens an inline form with its placeholder', addInput !== undefined && addInput.props?.placeholder === '例如：阅读' && findButton(rows, '添加分类')?.props?.disabled === true)
   rows = await typeInto(addInput, '阅读')
-  check('typing enables 添加', findButton(rows, '添加')?.props?.disabled === false)
+  check('typing enables 添加分类', findButton(rows, '添加分类')?.props?.disabled === false)
   formsOf(rows).find((f) => classesOf(f).includes('dsh-dr-addform'))?.props?.onSubmit?.({ preventDefault() {} })
   rows = await settle(60)
   const addPost = posts.filter((p) => p.path === 'categories').pop()
@@ -3019,7 +3244,7 @@ console.log('categories: built-ins, rename, add and the tabs/summary follow')
   const custom = server.categories.find((c) => c.builtin === false)
   check('the custom category is stored after the add', custom?.label === '阅读', JSON.stringify(server.categories))
   catRows = rowsByClass(rows, 'dsh-dr-catrow')
-  check('a fourth row appears tagged 自定义 with a delete link', catRows.length === 4 && catRows.some((row) => textOf(row).includes('自定义') && buttonsOf(flatten(row)).some((b) => textOf(b) === '删除' && classesOf(b).includes('dsh-dr-danger'))), `rows=${catRows.length}`)
+  check('a fourth row appears tagged 我添加的 with a delete link', catRows.length === 4 && catRows.some((row) => textOf(row).includes('我添加的') && buttonsOf(flatten(row)).some((b) => textOf(b) === '删除' && classesOf(b).includes('dsh-dr-danger'))), `rows=${catRows.length}`)
 
   // the entry sheet picks the custom category and files a new entry under it
   rows = await openSheet()
@@ -3192,7 +3417,7 @@ console.log('push targets: receiving-category chips and per-row scope')
   // the add form carries the same chips and posts the picked keys
   findButton(rows, '＋ 添加地址')?.props?.onClick?.()
   rows = await settle(10)
-  rows = await typeInto(rows.find((n) => n.type === 'input' && n.props?.placeholder === 'https://…'), 'https://example.org/hook')
+  rows = await typeInto(rows.find((n) => n.type === 'input' && n.props?.placeholder === '粘贴机器人给的 https:// 网址'), 'https://example.org/hook')
   let form = addForm(rows)
   let formChips = buttonsOf(flatten(form)).filter((b) => classesOf(b).includes('dsh-dr-chip'))
   check('the add form offers receiving-category chips, none selected by default', formChips.length === 3 && formChips.every((b) => b.props?.['aria-pressed'] === false), formChips.map((c) => textOf(c)).join('/'))
@@ -3958,6 +4183,168 @@ console.log('panel: the 0.6.0 four-section report (client)')
   check('the manual report fold button reads 收起明细 and is expanded', foldBtnManual !== undefined && textOf(foldBtnManual) === '收起明细' && foldBtnManual.props?.['aria-expanded'] === true)
 }
 
+// ---- UI-060: the 要点 band is a summary — cap 5, overflow points at 明细 ----
+console.log('panel: the highlights band caps at five and links the rest to 明细 (UI-060)')
+{
+  const mdMore = [
+    '# 日报 · ' + YESTERDAY,
+    '',
+    '> 4 个会话 · 5 轮',
+    '',
+    '## 今日要点',
+    '',
+    '- 要点一：修好对账表',
+    '- 要点二：补上回滚说明',
+    '- 要点三：拆分超长页面',
+    '- 要点四：重写导出面板',
+    '- 要点五：整理界面方案',
+    '- 要点六：把定时生成挪进 Host',
+    '- 要点七：补一条回归测试',
+    '',
+    '## 关键进展',
+    '',
+    '### 完成',
+    '',
+    '- 完成待办：补上回滚说明',
+    '',
+    '## 明细',
+    '',
+    '<details>',
+    '<summary>完整记录（2 个会话 · 3 次提交）</summary>',
+    '',
+    '## 工作',
+    '',
+    '### 完成',
+    '',
+    '- 把定时生成挪进 Host',
+    '',
+    '</details>',
+    '',
+  ].join('\n')
+
+  baseline({ markdown: mdMore })
+  let rows = await renderTab()
+  const band = rowsByClass(rows, 'dsh-dr-hlband')[0]
+  const bandList = band === undefined ? undefined : rowsByClass(flatten(band), 'dsh-dr-hllist')[0]
+  const bandItems = bandList === undefined ? [] : rowsByClass(flatten(bandList), 'dsh-dr-hlli')
+  check('the band draws at most five rows even when the day has seven', bandItems.length === 5, `items=${bandItems.length}`)
+  const moreBtn = rowsByClass(rows, 'dsh-dr-hlmorebtn')[0]
+  check('the overflow renders a 「另有 2 条，见明细」 link button', moreBtn !== undefined && textOf(moreBtn) === '另有 2 条，见明细', textOf(moreBtn))
+  check('the button is a .dsh-dr-linkbtn', moreBtn !== undefined && classesOf(moreBtn).includes('dsh-dr-linkbtn'))
+  check('the detail card carries the scroll target id', rowsByClass(rows, 'dsh-dr-detail').some((n) => String(n.props?.id ?? '').endsWith('-detailcard')))
+  // The first five are the report's own five, in order — the band never
+  // reorders or drops mid-list, it only refuses to list the tail.
+  const bandTexts = bandItems.map((li) => textOf(li))
+  check('the first five highlights keep their order and text', bandTexts[0]?.includes('要点一') && bandTexts[4]?.includes('要点五'), bandTexts.join(' | ').slice(0, 120))
+
+  // Clicking the link opens the folded detail (the full text is reachable,
+  // not hidden): the fold button flips to 收起明细 and the tabpanel appears.
+  moreBtn?.props?.onClick?.()
+  await sleep(10)
+  rows = await rerender()
+  const foldBtnOpen = rowsByClass(rows, 'dsh-dr-detailhead')[0] === undefined
+    ? undefined
+    : flatten(rowsByClass(rows, 'dsh-dr-detailhead')[0]).find((n) => n.type === 'button' && classesOf(n).includes('dsh-dr-detailfold'))
+  check('the link button expands the 明细 fold', foldBtnOpen !== undefined && textOf(foldBtnOpen) === '收起明细' && foldBtnOpen.props?.['aria-expanded'] === true)
+  const panel = rows.find((n) => n.props?.role === 'tabpanel' && String(n.props?.id ?? '').includes('-dp-'))
+  check('the expanded panel shows the full detail content', panel !== undefined && hasText(flatten(panel), '把定时生成挪进 Host'))
+
+  // A day with exactly five (or fewer) highlights gets no link button at all.
+  baseline({ markdown: mdMore.replace('- 要点六：把定时生成挪进 Host\n', '').replace('- 要点七：补一条回归测试\n', '') })
+  rows = await renderTab()
+  check('five highlights show no overflow button', rowsByClass(rows, 'dsh-dr-hlmorebtn').length === 0)
+}
+
+// ---- L-01: an in-place edit inside the folded 明细 must not shift rows ----
+console.log('panel: inline edit inside <details> writes the right full-text line (L-01)')
+{
+  // A report with content ABOVE the <details> fold and a distinctive bullet
+  // inside it. Before the fix parseMarkdown re-numbered the fold body from 0,
+  // so saving an edit inside the fold rewrote a line in the overview instead.
+  const mdFold = [
+    '# 日报 · ' + YESTERDAY,
+    '',
+    '> 4 个会话 · 5 轮',
+    '',
+    '## 总结',
+    '',
+    '- **工作**：4 个会话 · 5 轮 · 12 个文件 重点：概览重点行',
+    '',
+    '## 明细',
+    '',
+    '<details>',
+    '<summary>完整记录（1 个会话）</summary>',
+    '',
+    '## 工作',
+    '',
+    '### 完成',
+    '',
+    '- 明细里第一条',
+    '',
+    '</details>',
+    '',
+  ].join('\n')
+  const foldLines = mdFold.split('\n')
+  const foldTargetIdx = foldLines.findIndex((line) => line === '- 明细里第一条')
+  check('the fixture has a distinctive bullet inside the fold', foldTargetIdx > 0 && foldTargetIdx !== 0)
+
+  const REPORT_EDIT_FOLD = () => posts.filter((p) => p.path === 'report-edit')
+  const itemHookF = (rows, value) => rows.filter((n) => n.props?.['data-report-edit-item'] === value)
+  const liOfF = (rows, needle) => {
+    const ordered = rowsByClass(rows, 'dsh-dr-olist').reduce((all, ol) => all.concat(flatten(ol).filter((n) => n.type === 'li')), [])
+    return rowsByClass(rows, 'dsh-dr-li').concat(ordered).filter((n) => textOf(n).includes(needle)).sort((a, b) => textOf(a).length - textOf(b).length)[0]
+  }
+  const pencilOfF = (rows, needle) => {
+    const li = liOfF(rows, needle)
+    return li === undefined ? undefined : flatten(li).find((n) => n.props?.['data-report-edit-item'] === 'edit')
+  }
+  const clickPencilF = async (rows, needle) => {
+    pencilOfF(rows, needle)?.props?.onClick?.()
+    await sleep(10)
+    return rerender()
+  }
+
+  baseline({ markdown: mdFold })
+  let rows = await renderTab()
+  // The new report folds by default; expand it so the detail items render.
+  const foldBtn = rowsByClass(rows, 'dsh-dr-detailhead')[0] === undefined
+    ? undefined
+    : flatten(rowsByClass(rows, 'dsh-dr-detailhead')[0]).find((n) => n.type === 'button' && classesOf(n).includes('dsh-dr-detailfold'))
+  check('the fold head button exists and is collapsed', foldBtn !== undefined && foldBtn.props?.['aria-expanded'] === false)
+  foldBtn?.props?.onClick?.()
+  await sleep(10)
+  rows = await rerender()
+
+  rows = await clickPencilF(rows, '明细里第一条')
+  const foldInput = itemHookF(rows, 'input')[0]
+  check('the folded bullet gets a pencil and its editor is pre-filled with its own text', foldInput !== undefined && foldInput.props?.value === '明细里第一条', String(foldInput?.props?.value ?? 'none'))
+  // L-01: exactly one editor, one 保存 and one 取消 on the whole page.
+  check('editing a folded item leaves exactly one editor with one 保存 and one 取消 on the page',
+    rowsByClass(rows, 'dsh-dr-inlineeditor').length === 1
+    && itemHookF(rows, 'save').length === 1
+    && itemHookF(rows, 'cancel').length === 1,
+    `editors=${rowsByClass(rows, 'dsh-dr-inlineeditor').length} save=${itemHookF(rows, 'save').length} cancel=${itemHookF(rows, 'cancel').length}`)
+
+  rows = await typeInto(foldInput, '明细里第一条（改）')
+  itemHookF(rows, 'save')[0]?.props?.onClick?.()
+  await sleep(40)
+  rows = await rerender()
+  const foldPost = REPORT_EDIT_FOLD().pop()
+  const foldExpected = mdFold.replace('- 明细里第一条\n', '- 明细里第一条（改）\n')
+  check('saving a folded bullet posts report-edit with only that full-text line rewritten (no row shift)',
+    foldPost?.body?.date === YESTERDAY && foldPost?.body?.markdown === foldExpected,
+    JSON.stringify(foldPost?.body ?? null).slice(0, 300))
+  check('the saved text renders at once from the returned report and the editor closes',
+    rowsByClass(rows, 'dsh-dr-inlineeditor').length === 0 && hasText(rows, '明细里第一条（改）'))
+  check('the overview highlight line above the fold is untouched',
+    String(foldPost?.body?.markdown ?? '').includes('- **工作**：4 个会话 · 5 轮 · 12 个文件 重点：概览重点行'))
+
+  // The saved report is now manual, so it renders unfolded; verify the fold
+  // still shows the edited text and no second editor appears.
+  check('the manual report after the fold edit still folds with one fold head',
+    rowsByClass(rows, 'dsh-dr-detailhead').length === 1 && hasText(rows, '明细里第一条（改）'))
+}
+
 console.log('panel: an old (0.5.x) report still renders through the old path')
 {
   // The pre-0.6.0 shape: no new sections at all. It must keep the old summary
@@ -3970,6 +4357,152 @@ console.log('panel: an old (0.5.x) report still renders through the old path')
   check('an old report never says 今天没有记录。', !hasText(rows, '今天没有记录。'))
   const workTab = tabOf(rows, '工作')
   check('an old report keeps its per-category tabs', workTab !== undefined && tabOf(rows, '学习') !== undefined)
+}
+
+// --- 0.6.x: the storage pane and the export folder ----------------------
+console.log('panel: the storage pane shows the local database and the export folder')
+{
+  baseline()
+  let rows = await renderTab()
+  check('nothing asks the storage endpoint before the pane is opened', !routes.includes('storage'), routes.join(' '))
+  rows = await openManagePane('导出')
+  check('the export pane is the seventh settings tab, after schedule', tabOf(rows, '定时') !== undefined && tabOf(rows, '导出') !== undefined)
+  const pane = rows.find((n) => n.props?.role === 'tabpanel' && n.props?.id === tabOf(rows, '导出')?.props?.['aria-controls'])
+  check('the export tab is selected and its pane is shown', tabOf(rows, '导出')?.props?.['aria-selected'] === true && pane !== undefined && tabCount(rows, '导出') === '')
+  check('opening the pane reads GET storage exactly once', routes.filter((r) => r === 'storage').length === 1, routes.join(' '))
+  check('the pane title and hint are shown', hasText(rows, '日报存在哪里、导出去哪') && hasText(rows, '这里能看到日报文件存在本机哪里、导出的文件放到哪个文件夹'))
+  check('the real database path is shown as selectable text', hasText(rows, '/Users/liyu/.dsh/storages/daily_report.db'), textsOf(rows).filter((x) => x.includes('.db')).join(' / '))
+  check('the file size is shown in human-readable form and the WAL size is not', hasText(rows, '740.0 KB') && !hasText(rows, '24.2 KB'), textsOf(rows).filter((x) => x.includes('KB')).join(' / '))
+  const chips = rowsByClass(rows, 'dsh-dr-storagechip')
+  check('every one of the seven tables has a row-count chip with its exact number', chips.length === 7 && textOf(chips[0]) === '日报25' && textOf(chips[1]) === '录入条目10' && textOf(chips[2]) === 'Git 目录8' && textOf(chips[3]) === '推送地址0' && textOf(chips[4]) === '定时设置1' && textOf(chips[5]) === '会议1' && textOf(chips[6]) === '偏好设置0', chips.map((c) => textOf(c)).join(' / '))
+  check('the row-count list is labelled for assistive tech', rows.some((n) => n.props?.['aria-label'] === '本机已保存'))
+  check('the hint says only metadata is shown, not report contents', hasText(rows, '这部分不用你管：日报内容不会离开这台电脑，这里只显示位置和条数。'))
+  // P0-2: default state is a main view — no visible input until the reader opts in.
+  const exportInput = () => inputsOf(rows).find((n) => String(n.props?.id ?? '').includes('-export-dir'))
+  check('the default export folder hides its input until customized', exportInput() === undefined)
+  check('the default export folder is called out as the default', hasText(rows, '导出到：下载文件夹（默认）'))
+  const storageActions = (list) => rowsByClass(list, 'dsh-dr-storageactions').flatMap((group) => buttonsOf(flatten(group)))
+  check('the database card offers refresh, copy and reveal', ['刷新', '复制路径', '在访达中显示'].every((label) => storageActions(rows).some((b) => textOf(b) === label)), storageActions(rows).map((b) => textOf(b)).join(' / '))
+  check('the export folder card offers open folder and a customize link', storageActions(rows).some((b) => textOf(b) === '打开文件夹') && storageActions(rows).some((b) => textOf(b) === '自定义路径…'))
+
+  // copy path: the async clipboard API is used when present
+  let copied = ''
+  sandbox.navigator = { clipboard: { writeText: async (text) => { copied = text } } }
+  storageActions(rows).find((b) => textOf(b) === '复制路径')?.props?.onClick?.()
+  await sleep(20); rows = await rerender()
+  check('copy path writes the database path to the clipboard', copied === '/Users/liyu/.dsh/storages/daily_report.db', copied)
+  check('copy path confirms with 已复制', hasText(rows, '已复制'))
+  delete sandbox.navigator
+  // without the clipboard API the legacy select+copy path runs; this sandbox document cannot, so the safe failure line shows
+  storageActions(rows).find((b) => textOf(b) === '复制路径')?.props?.onClick?.()
+  await sleep(20); rows = await rerender()
+  check('a failed copy asks the user to select and copy manually', hasText(rows, '复制失败，请手动选择路径。'))
+
+  // reveal: the client sends only the whitelisted target, never a path
+  storageActions(rows).find((b) => textOf(b) === '在访达中显示')?.props?.onClick?.()
+  await sleep(20); rows = await rerender()
+  check('reveal db posts only { target: db }', reveals.length === 1 && JSON.stringify(reveals[0].body) === JSON.stringify({ target: 'db' }), JSON.stringify(reveals))
+  check('a successful reveal shows no error', hasText(rows, '只显示位置和条数'))
+  server.revealFails = true
+  storageActions(rows).find((b) => textOf(b) === '在访达中显示')?.props?.onClick?.()
+  await sleep(20); rows = await rerender()
+  check('a failed reveal shows the safe manual line', hasText(rows, '无法打开所在文件夹，请手动前往上面的路径。'))
+  server.revealFails = false
+  // The export folder reveal now lives in the main view ("打开文件夹").
+  storageActions(rows).find((b) => textOf(b) === '打开文件夹')?.props?.onClick?.()
+  await sleep(20); rows = await rerender()
+  check('reveal export folder posts only { target: exportDir }', reveals.length === 3 && JSON.stringify(reveals[2].body) === JSON.stringify({ target: 'exportDir' }), JSON.stringify(reveals.map((r) => r.body)))
+
+  // refresh: a database that does not exist yet, then a read failure
+  server.storage = { ...server.storage, exists: false, sizeBytes: 0, walBytes: 0, counts: { reports: 0, entries: 0, repos: 0, targets: 0, schedule: 0, tmeet: 0, preferences: 0 } }
+  storageActions(rows).find((b) => textOf(b) === '刷新')?.props?.onClick?.()
+  await sleep(30); rows = await rerender()
+  check('a missing database explains it is created with the first report', hasText(rows, '你还没有生成过日报，所以暂时还没有保存的数据文件。生成第一份日报后这里会显示。'))
+  check('a missing database shows no size or row-count chips', rowsByClass(rows, 'dsh-dr-storagechip').length === 0 && !hasText(rows, '740.0 KB'))
+  check('a missing database does not offer reveal, but still offers copy and refresh', !storageActions(rows).some((b) => textOf(b) === '在访达中显示') && ['刷新', '复制路径'].every((label) => storageActions(rows).some((b) => textOf(b) === label)))
+  server.storageFails = true
+  storageActions(rows).find((b) => textOf(b) === '刷新')?.props?.onClick?.()
+  await sleep(30); rows = await rerender()
+  const storageAlert = rows.find((n) => n.props?.role === 'alert')
+  check('a failed storage read shows the fixed safe message, not a raw error', storageAlert !== undefined && textOf(storageAlert) === '读取存储信息失败，请稍后重试。', textOf(storageAlert ?? {}))
+  check('a failed refresh keeps what was already on screen', hasText(rows, '你还没有生成过日报，所以暂时还没有保存的数据文件。生成第一份日报后这里会显示。'))
+  server.storageFails = false
+}
+
+console.log('panel: the export folder can be changed, reset to default and validated')
+{
+  baseline()
+  let rows = await openManagePane('导出')
+  const input = () => inputsOf(rows).find((n) => String(n.props?.id ?? '').includes('-export-dir'))
+  const saveButton = () => paneButtons(rows).find((b) => textOf(b) === '保存文件夹')
+  const paneButtons = (list) => [...rowsByClass(list, 'dsh-dr-storageactions'), ...rowsByClass(list, 'dsh-dr-storagefield')].flatMap((group) => buttonsOf(flatten(group)))
+  const customize = () => paneButtons(rows).find((b) => textOf(b) === '自定义路径…')
+
+  // P0-2: the input is hidden in the default state; opting in reveals it.
+  check('the export folder input is hidden before customizing', input() === undefined)
+  rows = await clickButton(customize())
+  check('opting into a custom path reveals the input', input() !== undefined)
+  check('the revealed input starts empty for a default folder', input()?.props?.value === '', String(input()?.props?.value))
+
+  rows = await typeInto(input(), '~/Documents/日报')
+  check('typing a tilde path offers 保存文件夹', saveButton() !== undefined && textOf(saveButton()) === '保存文件夹', textOf(saveButton() ?? {}))
+  saveButton()?.props?.onClick?.()
+  await sleep(40); rows = await rerender()
+  let saved = posts.filter((p) => p.path === 'export-dir').pop()
+  check('saving posts { dir } exactly as typed', JSON.stringify(saved?.body) === JSON.stringify({ dir: '~/Documents/日报' }), JSON.stringify(saved?.body ?? null))
+  check('a saved export folder is confirmed in the pane', hasText(rows, '导出文件夹已保存。'))
+  check('after saving the main view shows the effective folder, not the default', hasText(rows, '导出到：') && hasText(rows, '/Users/liyu/Documents/日报') && input() === undefined)
+
+  // Back to default from the main view via the "改回默认" link.
+  const resetLink = () => paneButtons(rows).find((b) => textOf(b) === '改回默认')
+  check('a custom folder offers a back-to-default link', resetLink() !== undefined)
+  resetLink()?.props?.onClick?.()
+  await sleep(40); rows = await rerender()
+  saved = posts.filter((p) => p.path === 'export-dir').pop()
+  check('restoring default posts an empty dir', JSON.stringify(saved?.body) === JSON.stringify({ dir: '' }), JSON.stringify(saved?.body ?? null))
+  check('restoring default shows the default line again and the success message', hasText(rows, '导出到：下载文件夹（默认）') && hasText(rows, '已恢复默认的下载文件夹。'), textsOf(rows).filter((x) => x.includes('默认')).join(' | ').slice(0, 120))
+
+  // Re-open the editor for client-side validation cases.
+  rows = await clickButton(customize())
+  const before = posts.filter((p) => p.path === 'export-dir').length
+  rows = await typeInto(input(), 'x'.repeat(1025))
+  saveButton()?.props?.onClick?.()
+  await sleep(10); rows = await rerender()
+  check('a path longer than 1024 characters is rejected without posting', posts.filter((p) => p.path === 'export-dir').length === before && hasText(rows, '请输入有效的文件夹路径（最多 1024 个字符）。'))
+
+  // A path that does not look like a folder shows a nudge but still saves.
+  rows = await typeInto(input(), 'not-a-path')
+  saveButton()?.props?.onClick?.()
+  await sleep(40); rows = await rerender()
+  check('a non-folder path shows a warning nudge', hasText(rows, '提醒：路径看起来不太像文件夹位置。'), textsOf(rows).filter((x) => x.includes('提醒')).join(' | '))
+
+  // a rejected save keeps the previous effective value and shows the error
+  server.exportDirFails = true
+  // A custom folder is already in effect from the earlier saves, so the main
+  // view offers "修改路径" (edit) rather than the first-time "自定义路径…".
+  rows = await clickButton(paneButtons(rows).find((b) => textOf(b) === '修改路径'))
+  rows = await typeInto(input(), '/tmp/not-allowed')
+  saveButton()?.props?.onClick?.()
+  await sleep(40); rows = await rerender()
+  const exportAlert = rows.find((n) => n.props?.role === 'alert')
+  check('a failed save shows the server error line', exportAlert !== undefined && textOf(exportAlert).includes('export dir boom'), textOf(exportAlert ?? {}))
+  check('a failed save leaves the editor open with the typed value', input() !== undefined && input()?.props?.value === '/tmp/not-allowed')
+  server.exportDirFails = false
+}
+
+console.log('panel: the export pane speaks English and needs no new read before opening')
+{
+  baseline()
+  ctx.locale.active = 'en'
+  let rows = await renderTab()
+  tabOf(rows, 'Settings')?.props?.onClick?.()
+  await sleep(10); rows = await rerender()
+  check('the Export tab exists in English', tabOf(rows, 'Export') !== undefined)
+  tabOf(rows, 'Export')?.props?.onClick?.()
+  await sleep(20); rows = await rerender()
+  ctx.locale.active = 'zh'
+  check('the English pane shows its title and saved-content block', hasText(rows, 'Where reports live and where exports go') && hasText(rows, 'Saved content (read-only)'))
+  check('the English pane labels its export folder and actions', hasText(rows, 'Export folder') && findButton(rows, 'Copy path') !== undefined && findButton(rows, 'Refresh') !== undefined)
 }
 
 console.log('')

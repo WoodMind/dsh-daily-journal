@@ -1,11 +1,11 @@
 # 日报数据落库与备份方案
 
-状态：v0.3.1 已实现前两节所述落库；v0.3.5 已提供不依赖插件的离线取数命令（见 4-A0）；v0.4.0 新增腾讯会议开关表 `tmeet` 并纳入离线备份；v0.4.1 的面板登录会话只在当前 Host 进程内存，不写入任何表，也不纳入备份；v0.4.2 的「取消授权」也只清除本机 tmeet 凭证并更新内存状态，不改存储或备份；v0.4.3 的本地二维码与手动打开兜底只改客户端授权呈现，同样不写存储或备份；0.4.4 修复本机无凭证时取消授权误报失败，幂等成功同样只更新 Host 内存状态，不改存储或备份；0.4.5 的会议摘要是既有 `snapshot.meetings` 内的可选字段，不新增表或域版本，随 `reports` 一起备份。0.5.0 升到域版本 6，新增 `preferences` 表保存分类定义与日历分类范围；录入可编辑、推送与日历可按分类收窄；离线导出已包含 `preferences`。0.5.1 不新增表或域版本，手工编辑的日报正文作为既有 `reports` 记录内的可选 `manualMarkdown` 一起备份。0.5.2 只修复记录热力的展示与统计口径，不新增/修改表或域版本（仍为 6），不改备份格式与恢复逻辑，不清空或重写已有日报、录入、分类、目录、推送设置；旧备份仍按原规则恢复。0.5.3 把阅读页改成明细逐条原位编辑，改一条仍经现有 `report-edit` 写入同一 `manualMarkdown`（手动录入条目改原文仍走既有 `entries` 更新），不新增表、字段或域版本（仍为 6），备份格式与恢复逻辑不变；含手工正文的日报继续随 `reports` 一起备份。0.5.4 只修记录热力的窄栏显示/统计与每日定时、启动补偿的日期口径（生成并推送触发当日，启动补偿只补当天）；不新增/修改表、字段或域版本（仍为 6），不改 `schedule`/`tmeet` 的存储语义，也不改备份格式、恢复逻辑或导出内容。面板内的一键「导出 / 导入 / 自动快照」仍是待实装方案，按本文档排期。
+状态：v0.3.1 已实现前两节所述落库；v0.3.5 已提供不依赖插件的离线取数命令（见 4-A0）；v0.4.0 新增腾讯会议开关表 `tmeet` 并纳入离线备份；v0.4.1 的面板登录会话只在当前 Host 进程内存，不写入任何表，也不纳入备份；v0.4.2 的「取消授权」也只清除本机 tmeet 凭证并更新内存状态，不改存储或备份；v0.4.3 的本地二维码与手动打开兜底只改客户端授权呈现，同样不写存储或备份；0.4.4 修复本机无凭证时取消授权误报失败，幂等成功同样只更新 Host 内存状态，不改存储或备份；0.4.5 的会议摘要是既有 `snapshot.meetings` 内的可选字段，不新增表或域版本，随 `reports` 一起备份。0.5.0 升到域版本 6，新增 `preferences` 表保存分类定义与日历分类范围；录入可编辑、推送与日历可按分类收窄；离线导出已包含 `preferences`。0.5.1 不新增表或域版本，手工编辑的日报正文作为既有 `reports` 记录内的可选 `manualMarkdown` 一起备份。0.5.2 只修复记录热力的展示与统计口径，不新增/修改表或域版本（仍为 6），不改备份格式与恢复逻辑，不清空或重写已有日报、录入、分类、目录、推送设置；旧备份仍按原规则恢复。0.5.3 把阅读页改成明细逐条原位编辑，改一条仍经现有 `report-edit` 写入同一 `manualMarkdown`（手动录入条目改原文仍走既有 `entries` 更新），不新增表、字段或域版本（仍为 6），备份格式与恢复逻辑不变；含手工正文的日报继续随 `reports` 一起备份。0.5.4 只修记录热力的窄栏显示/统计与每日定时、启动补偿的日期口径（生成并推送触发当日，启动补偿只补当天）；不新增/修改表、字段或域版本（仍为 6），不改 `schedule`/`tmeet` 的存储语义，也不改备份格式、恢复逻辑或导出内容。0.6.0 起落盘文件换成 SQLite（`~/.dsh/storages/daily_report.db`，域版本与七张表不变，见第 1 节），备份格式与恢复逻辑不变。0.6.1 只改阅读页两栏的呈现与完成节的提交汇总，不新增/修改表或域版本（仍为 6），不改备份格式与恢复逻辑。0.6.2 新增「设置 → 存储」页签：只读展示数据库位置与各表行数，并可保存导出文件夹；导出目录作为既有 `preferences` 表的新行键 `exportDir` 落库，不新增表、字段或域版本（仍为 6），随 `preferences` 一起备份与恢复；没有该行时回退静态配置（默认 `Downloads`），旧备份仍按原规则恢复。面板内的一键「导出 / 导入 / 自动快照」仍是待实装方案，按本文档排期。
 
 ## 1. 现在已经落在哪里
 
 日报的数据从一开始就不是只放在对话日志或内存里。插件通过 `ctx.storageDomain` 的
-`daily_report` 域读写，DSH 把它存成 `~/.dsh/storages/daily_report.json`。当前（域版本 6）共七张表：
+`daily_report` 域读写。0.6.0 起落盘为 `~/.dsh/storages/daily_report.db`（Node 内置 `node:sqlite` 的 DatabaseSync，WAL 模式，同目录有 `-wal` / `-shm`；`DSH_DAILY_REPORT_DB` 可覆盖路径）；旧版 `daily_report.json` 在运行 `node tools/migrate-to-sqlite.mjs` 迁移后改名 `daily_report.json.bak` 旁置，不属于当前库。当前（域版本 6）共七张表：
 
 | 表 | 键 | 内容 | 什么时候写 |
 | --- | --- | --- | --- |
@@ -15,7 +15,7 @@
 | `targets` | 记录 id | 推送地址、类型、令牌、启用状态、接收分类列表（空 = 全部类别） | 设置 → 推送地址 |
 | `schedule` | `schedule` | 每日定时的开关、时间、更新时间 | 设置 → 定时（0.3.1 新增） |
 | `tmeet` | `tmeet` | 腾讯会议接入开关：`{ enabled, updatedAt }`，没有记录时按开启 | 设置 → 会议（0.4.0 新增；面板登录状态、0.4.2 的取消授权、0.4.3 的二维码与临时授权链接、0.4.4 的取消授权幂等结果都不进此表，只在当前进程内存） |
-| `preferences` | `categories` / `calendarCategories` | 0.5.0 新增。`categories` 为分类定义 `[{ key, label, builtin }]`；`calendarCategories` 为同步到日历的分类 key 数组（空 = 全部）。没有这一表时回退内置三类与全部日历 | 设置 → 分类（改名 / 新增 / 删除 / 日历范围） |
+| `preferences` | `categories` / `calendarCategories` / `exportDir` | 0.5.0 新增。`categories` 为分类定义 `[{ key, label, builtin }]`；`calendarCategories` 为同步到日历的分类 key 数组（空 = 全部）；`exportDir` 为 0.6.2 新增的导出文件夹（`{ value }`，留空保存即删除该行、恢复默认）。没有这一表时回退内置三类与全部日历；没有 `exportDir` 行时回退静态配置（默认 `Downloads`） | 设置 → 分类（改名 / 新增 / 删除 / 日历范围）；设置 → 存储（导出文件夹） |
 
 所以「记录要落库」这件事在数据层已经成立，面板重启、刷新、重载插件都不会丢掉手写条目和设置。
 手写条目与日报数字分开存：录入、编辑、删除只重新渲染报告文字，不重算会话、提交等数字；这些也随 `reports` 一起持久化。0.5.0 的分类定义也只存在 `preferences`，不在配置里放第二份；自定义分类 key 稳定，被旧录入、仓库、目标或日历范围引用时禁止删除；内置三类 key 固定、可改名不可删。分类改名或增删时服务端重渲染未手工编辑的已存日报；只改日历范围是偏好保存，不重渲染日报。重渲染不重采集、不回填旧会议摘要、不改采集数字。编辑录入原地更新同一 `id`，保留 `createdAt` 并写 `updatedAt`；空/超 500 字拒绝。0.5.1 的手工正文 `manualMarkdown` 是编辑后的权威正文，与 `reports` 记录一起备份、恢复，不会丢；旧报告没有这个字段时按自动生成处理。0.5.3 的逐条原位编辑与高级编辑都只经既有 `report-edit` 更新这份 `manualMarkdown`（单条手动录入改原文走 `entries` 更新，不自动生成 `manualMarkdown`）；手动保存一条明细不新增备份字段。
@@ -75,7 +75,7 @@ DSH 的 storage 已经是落盘存储；另起数据库需要同步两套数据�
 
 ## 4. 三条备份路径
 
-### A0. 离线取数命令（v0.3.5 已可用）
+### A0. 离线取数命令（v0.3.5 已可用；仅面向 0.6.0 之前的旧版 `daily_report.json`）
 
 仓库自带 `tools/export-report-data.mjs`，不导入插件、不联网、不修改源文件；它直接解析 DSH 已落盘的存储文件，所以禁用或卸载插件后仍可运行：
 
@@ -85,7 +85,7 @@ node tools/export-report-data.mjs --storage /path/to/daily_report.json --out <�
 node tools/export-report-data.mjs --out <目录> --include-secrets
 ```
 
-- 默认读 `$DSH_HOME/storages/daily_report.json`，没有设置 `DSH_HOME` 时读 `~/.dsh/storages/daily_report.json`。
+- 默认读 `$DSH_HOME/storages/daily_report.json`，没有设置 `DSH_HOME` 时读 `~/.dsh/storages/daily_report.json`。它不读 SQLite 库；当前库请直接用 `sqlite3 ~/.dsh/storages/daily_report.db` 查询，或用 SQLite 在线 backup（如 `.backup /path/daily_report-backup.db`）备份。
 - 产出 `reports/<日期>.md`（每天的原文，含已写入的会议块与 0.4.5 的会议摘要子项）、`entries.csv`（UTF-8 BOM；表头 `日期,类型,类别,内容,创建时间`，类别列用 `preferences.categories` 的当前显示名，已删除的自定义 key 回退显示 key）、`backup.json`（本文档的 v1 信封，0.5.0 起 `domainVersion` 为 6，`data` 带 `data.tmeet` 与 `data.preferences`，`counts` 带 `tmeet` 与 `preferences`）和中文 `README.txt`。这也是设置页「备份与恢复」将来要用的同一份格式。
 - 默认 `containsSecrets: false`，不写 `targets` 表；加 `--include-secrets` 才带上，属于敏感文件。
 - 写文件前不修改任何表；缺文件、非 JSON、缺少 `tables` 都给出中文错误并以非零退出。
@@ -153,5 +153,5 @@ node tools/export-report-data.mjs --out <目录> --include-secrets
 ## 7. 运维提醒
 
 - 主数据与备份都含隐私：日报有会话标题、路径、提交摘要与手写内容；不要提交进 git 或公开分享。
-- 只要 `~/.dsh/storages/daily_report.json` 还在，卸载 / 重装插件不会删数据；备份文件解决的是误删与换机。
+- 只要 `~/.dsh/storages/daily_report.db`（或迁移前的旧 `daily_report.json`）还在，卸载 / 重装插件不会删数据；备份文件解决的是误删与换机。SQLite 运行中不要只复制 `.db`，请用在线 backup 或停掉 DSH 后连同 `-wal` / `-shm` 一起备份。
 - 恢复前一定先保留当前数据；本方案在 Host 侧强制 pre-restore 快照，不依赖用户记得点。

@@ -1649,7 +1649,7 @@ async function clientTests() {
     const cases = [
       ['auth-failed', '腾讯会议登录没有完成，请重新登录。'],
       ['no-url', '没有获取到腾讯会议授权链接，请重新登录。'],
-      ['not-installed', '未找到 tmeet，无法登录腾讯会议。请先安装后再试。'],
+      ['not-installed', '电脑上还没装腾讯会议助手（tmeet），无法登录。请先安装 tmeet。'],
       ['spawn-failed', '无法启动腾讯会议登录，请稍后重试。'],
       ['disabled', '请先开启「读取腾讯会议」再登录。'],
       ['some-future-code', '登录没有完成，请重新登录。'],

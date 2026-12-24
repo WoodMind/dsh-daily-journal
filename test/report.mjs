@@ -167,23 +167,56 @@ ok('the overview names highlights', markdown.includes('重点：拆分超长页�
 // result sentence to offer.
 const highlightsBlock = markdown.split('## 今日要点')[1].split('\n## ')[0]
 const highlightLines = highlightsBlock.split('\n').filter((line) => line.trim().startsWith('- '))
-ok(highlightLines.length <= 5, 'the rule-based highlights are at most five lines')
+ok(highlightLines.length <= 5, 'the rule-based highlights are at most five lines (the band is a summary, not a checklist)')
 ok('a hand-written done line leads the highlights', highlightLines[0] === '- 手写一条学习笔记')
-ok('a completed todo becomes a highlight', highlightLines.includes('- 完成待办：读一章书'))
-ok('a lone commit becomes a result sentence', highlightLines.includes('- 完成提交：修好对账表'))
-ok('the highlights stop at five lines', highlightLines.length === 4)
+ok('a completed todo becomes a highlight', highlightLines.includes('- 待办「读一章书」做完了'))
+ok('a lone commit becomes a result sentence', highlightLines.includes('- 修好对账表'))
+ok('the highlights keep every candidate this day has (3 of them, cap 5 not reached)', highlightLines.length === 3)
+ok('a highlight carries no 完成提交 ledger prefix', !highlightLines.some((line) => line.includes('完成提交')))
 ok('a risk-free day has no 风险点 section', !markdown.includes('## 风险点'))
+
+// UI-060: the cap is five result sentences, and it holds even when the day
+// offers more. Six distinct candidates → exactly five lines, the last one
+// being the lowest-priority that still fits (P0 leads, P2 commits fill).
+const sixCandidateSnapshot = {
+  from: snapshot.from,
+  to: snapshot.to,
+  sessions: [],
+  commits: [
+    { repo: '/Users/liyu/work/web/healthy-finances', hash: 'c1', time: day + 1000, subject: '修好对账表' },
+    { repo: '/Users/liyu/work/web/healthy-finances', hash: 'c2', time: day + 2000, subject: '拆分超长页面' },
+    { repo: '/Users/liyu/work/web/healthy-finances', hash: 'c3', time: day + 3000, subject: '补上回滚说明' },
+  ],
+  todos: [
+    { content: '读一章书', status: 'completed', cwd: '/Users/liyu/study/rust-book' },
+    { content: '打磨图表', status: 'completed', cwd: '/Users/liyu/person/react19Vite8' },
+    { content: '补单测', status: 'completed', cwd: '/Users/liyu/work/web/healthy-finances' },
+  ],
+  stats: { sessions: 0, turns: 0, userMessages: 0, toolCalls: 0, filesChanged: 0, commits: 3, todosDone: 3, todosOpen: 0 },
+}
+const sixCandidateEntries = { done: [{ text: '手写一条学习笔记', category: 'study' }], doing: [], note: [] }
+const sixReport = renderMarkdown(sixCandidateSnapshot, { entries: sixCandidateEntries })
+const sixHighlightLines = sixReport.split('## 今日要点')[1].split('\n## ')[0].split('\n').filter((line) => line.trim().startsWith('- '))
+ok('six candidates cap at five highlight lines', sixHighlightLines.length === 5, `got ${sixHighlightLines.length}`)
+ok('the cap keeps the highest-priority sentences (hand-written line first)', sixHighlightLines[0] === '- 手写一条学习笔记')
+ok('the capped day still carries the remaining detail lines', sixReport.includes('### 完成') && sixReport.includes('补上回滚说明'))
+
+// The reader-facing contract of the band: options.highlights (the AI hook) is
+// capped the same way — a caller handing over ten sentences gets five.
+const tenReport = renderMarkdown(snapshot, { entries, highlights: ['句一', '句二', '句三', '句四', '句五', '句六', '句七', '句八', '句九', '句十'] })
+const tenHighlightLines = tenReport.split('## 今日要点')[1].split('\n## ')[0].split('\n').filter((line) => line.trim().startsWith('- '))
+ok('options.highlights is capped at five as well', tenHighlightLines.length === 5 && tenHighlightLines[0] === '- 句一' && tenHighlightLines[4] === '- 句五' && !tenReport.includes('- 句六'))
 
 const emptyDay = renderMarkdown(
   { from: snapshot.from, to: snapshot.to, sessions: [], commits: [], todos: [], stats: { sessions: 0, turns: 0, userMessages: 0, toolCalls: 0, filesChanged: 0, commits: 0, todosDone: 0, todosOpen: 0 } },
   { entries: {} },
 )
-ok('a truly empty day says so in 今日要点', emptyDay.includes('- 今日没有记录。'))
+ok('a truly empty day has no 今日要点 section', !emptyDay.includes('## 今日要点'))
 const noResultDay = renderMarkdown(
   { ...snapshot, commits: [], todos: [] },
   { entries: {} },
 )
-ok('a day with activity but no result sentence uses the neutral placeholder instead of inventing one', noResultDay.includes('- 今日暂无可提炼的结果句。'))
+ok('a day with activity but no result sentence has no 今日要点 section', !noResultDay.includes('## 今日要点'))
 
 // options.highlights is the reserved AI hook: a provided array replaces the
 // rule-based section wholesale.
@@ -226,6 +259,18 @@ const mixedDoingBlock = mixedTodos.split('### 进行中')[1]?.split('### ')[0] ?
 const mixedPendingBlock = mixedTodos.split('### 待开始')[1]?.split('### ')[0] ?? ''
 ok('a not-started todo is listed under its own 待开始 block', mixedPendingBlock.includes('- 还没开始的测试') && mixedPendingBlock.includes('- 另一条待开始'))
 ok('the 进行中 block only holds work actually underway', mixedDoingBlock.includes('- 正在改的页面') && !mixedDoingBlock.includes('还没开始的测试') && !mixedDoingBlock.includes('另一条待开始'))
+// 0.6.2: the detail fold's 进行中/待开始 sections and the summary band's 在做/待办
+// buckets must count the same todos — a not-started item is never work underway,
+// and the overview's 进行中 N 项 / 待开始 N 项 match the lines actually drawn.
+const bulletCount = (block) => (block.match(/^- /gm) ?? []).length
+const mixedProgress = mixedTodos.split('## 关键进展')[1]?.split('\n## ')[0] ?? ''
+const mixedBandDoing = mixedProgress.split('### 在做')[1]?.split('### ')[0] ?? ''
+const mixedBandTodo = mixedProgress.split('### 待办')[1]?.split('### ')[0] ?? ''
+ok('the summary 在做 bucket holds the one in-progress todo plus the session lines', bulletCount(mixedBandDoing) === 3 && mixedBandDoing.includes('- 正在改的页面') && mixedBandDoing.includes('- **healthy-finances**') && mixedBandDoing.includes('- **react19Vite8**'))
+ok('the summary 待办 bucket holds exactly the two not-started todos', bulletCount(mixedBandTodo) === 2 && mixedBandTodo.includes('- 还没开始的测试') && mixedBandTodo.includes('- 另一条待开始'))
+ok('the detail 进行中 section counts match the overview 进行中 count', bulletCount(mixedDoingBlock) === 1 && mixedTodos.includes('进行中 1 项'))
+ok('the detail 待开始 section counts match the overview 待开始 count', bulletCount(mixedPendingBlock) === 2 && mixedTodos.includes('待开始 2 项'))
+ok('the summary 待办 bucket counts match the detail 待开始 section', bulletCount(mixedBandTodo) === bulletCount(mixedPendingBlock))
 
 ok('the work section lists its commit under 完成', markdown.includes('- 提交 `aaa1111` 修好对账表'))
 ok('the work section lists its session under 在做', markdown.includes('- **healthy-finances** — 把对账表修好'))
@@ -248,10 +293,13 @@ const progressBlock = markdown.split('## 关键进展')[1].split('\n## 明细')[
 const progressDone = progressBlock.split('### 完成')[1]?.split('### ')[0] ?? ''
 const progressDoing = progressBlock.split('### 在做')[1]?.split('### ')[0] ?? ''
 ok('关键进展 has 完成 and 在做', progressBlock.includes('### 完成') && progressBlock.includes('### 在做'))
-// 0.6.1: the 关键进展/完成 band keeps summarising lines only — the per-commit
-// rows moved out of the band (they stay in the detail card's 完成 block).
-ok('完成 holds the hand-written line, the completed todo and a commit summary line', progressDone.includes('- 手写一条学习笔记') && progressDone.includes('- 完成待办：读一章书') && progressDone.includes('- 完成 2 次提交'))
+// 0.6.2: the 关键进展/完成 band keeps only hand-written and todo outcome lines.
+// The per-commit rows and the bare 「完成 N 次提交」 tally both moved out of the
+// band — the same count already appears in the detail fold's summary line, and
+// a bare commit tally reads as noise next to real outcomes.
+ok('完成 holds the hand-written line and the completed todo', progressDone.includes('- 手写一条学习笔记') && progressDone.includes('- 完成待办：读一章书'))
 ok('完成 no longer lists the commits one by one', !progressDone.includes('提交 `aaa1111`') && !progressDone.includes('提交 `bbb2222`'))
+ok('完成 no longer carries a 完成 N 次提交 tally', !/完成\s*\d+\s*次提交/.test(progressDone))
 ok('在做 holds the in-progress todo and both session narrations', progressDoing.includes('- 打磨图表') && progressDoing.includes('- **healthy-finances** — 把对账表修好') && progressDoing.includes('- **react19Vite8** — 总结项目'))
 ok('an empty 待办 subsection is omitted', !progressBlock.includes('### 待办'))
 
@@ -311,16 +359,18 @@ ok('an area with nothing in it is not a section', !sharedReport.includes('## 个
 ok('the summary counts the shared session twice', sharedReport.includes('- **工作**：2 个会话 · 2 次提交 · 进行中 1 项。'))
 ok('the other area says what it holds too', sharedReport.includes('- **学习**：1 个会话 · 1 次提交 · 完成 1 项 · 进行中 1 项。'))
 
-// Long categories get an overflow line instead of a silent cut.
-const many = Array.from({ length: 25 }, (_, index) => ({
+// Long categories get an overflow line instead of a silent cut. The detail
+// fold's per-category commit cap is 200 (0.6.2); a day that reaches it says so
+// and points at the database, keeping the fold's own count consistent.
+const many = Array.from({ length: 205 }, (_, index) => ({
   repo: '/Users/liyu/work/app',
   hash: `c${String(index).padStart(6, '0')}`,
   time: day + index,
   subject: `提交 ${index}`,
 }))
 const crowded = renderMarkdown({ ...snapshot, commits: many, sessions: [], todos: [] }, { entries: {} })
-ok('a crowded category says how many commits are left', crowded.includes('- …… 另有 5 次提交'))
-ok('it still lists the first twenty', crowded.includes('`c000019`') && !crowded.includes('`c000020`'))
+ok('a crowded category says how many commits are left', crowded.includes('- …… 另有 5 次提交（见数据库 reports 表）'))
+ok('it still lists the first two hundred', crowded.includes('`c000199`') && !crowded.includes('`c000200`'))
 
 // A todo written by an older version has no cwd. It must not disappear from
 // the report just because the category lookup has nothing to match.
@@ -533,7 +583,7 @@ ok('session errors are counted with their sessions named', riskBlock.includes('-
 ok('a pending backlog over threshold is a risk', riskBlock.includes('- 待开始待办积压 6 项（超过 5 项），注意排期'))
 ok('a failed meeting read is a risk', riskBlock.includes('- 腾讯会议信息读取失败，今天的会议可能有遗漏'))
 ok('unreadable meeting notes are a risk', riskBlock.includes('纪要读取失败：「设计评审」'))
-ok('the rule-based highlights still lead on a risky day', riskyReport.includes('## 今日要点') && riskyReport.split('## 今日要点')[1].split('\n## ')[0].includes('- 完成待办：读一章书'))
+ok('the rule-based highlights still lead on a risky day', riskyReport.includes('## 今日要点') && riskyReport.split('## 今日要点')[1].split('\n## ')[0].includes('- 待办「读一章书」做完了'))
 
 // A pending backlog at or below threshold is not a risk.
 const calmReport = renderMarkdown(

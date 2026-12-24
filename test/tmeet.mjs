@@ -476,10 +476,10 @@ async function main() {
   const built = await api(host, 'POST', 'build', { date: DAY_OK })
   const okEnd = Date.now()
 
-  check('POST build succeeds with a meeting response and stores a v10 report', {
+  check('POST build succeeds with a meeting response and stores a v12 report', {
     status: built.status, ok: built.json?.ok, date: built.json?.report?.date,
     reportStatus: built.json?.report?.status, renderVersion: built.json?.report?.renderVersion,
-  }, { status: 200, ok: true, date: DAY_OK, reportStatus: 'ready', renderVersion: 10 })
+  }, { status: 200, ok: true, date: DAY_OK, reportStatus: 'ready', renderVersion: 12 })
   check('snapshot.meetings holds the normalized, start-sorted meeting list', built.json?.report?.snapshot?.meetings, expectedMeetings)
 
   const okStatus = built.json?.report?.snapshot?.meetingStatus

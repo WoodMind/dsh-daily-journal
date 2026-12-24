@@ -11,6 +11,7 @@ import { mkdtempSync, cpSync, mkdirSync, symlinkSync, writeFileSync, rmSync, rea
 import { tmpdir, homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { inflateRawSync } from 'node:zlib'
 
 const PLUGIN_SRC = fileURLToPath(new URL('..', import.meta.url))
 const PROFILE = join(homedir(), '.dsh/profiles/desktop/node_modules')
@@ -569,7 +570,7 @@ hostCheck(
 const reportAfterRename = JSON.parse((await get(`get?date=${day}`)).body)?.report
 hostCheck(
   'rename reweaves the stored report',
-  reportAfterRename?.renderVersion === 10 &&
+  reportAfterRename?.renderVersion >= 10 &&
     reportAfterRename?.markdown?.includes('## 主业') &&
     reportAfterRename?.markdown?.includes('**主业**') === true &&
     reportAfterRename?.markdown?.includes('## 工作') === false,
@@ -1000,10 +1001,11 @@ hostCheck(
   String(mdWritten).slice(0, 80),
 )
 
-// CSV and Excel exports carry the report's own three sections (要点/进展/风险),
-// not stats counters. A day whose body uses the three-section shape exercises
-// the parser; CSV is BOM+CRLF with the 分段/内容 table then the 历史日报 table,
-// and xlsx is a zip of the SpreadsheetML parts with a 日报 sheet.
+// CSV and Excel exports are one structured five-column table built from the
+// stored snapshot + live entries + current categories: 分类/类型/时间/来源/内容.
+// Neither parses frozen Markdown, so cells never keep `**`/backticks and the
+// counts are real rows. CSV is a single table (BOM+CRLF); xlsx is a zip with
+// the same table in the 日报 sheet and an optional 历史日报 sheet.
 const tableDay = '2026-11-28'
 const tableText = [
   '# 日报 · 2026-11-28',
@@ -1035,12 +1037,79 @@ const tableText = [
 ].join('\n')
 await runTool({ action: 'build', date: tableDay })
 await post('report-edit', { date: tableDay, markdown: tableText })
+await runTool({ action: 'add-entry', date: tableDay, text: '完成 **加粗** 与 `代码`, 带逗号', entryKind: 'done', category: 'work' })
+await runTool({ action: 'add-entry', date: tableDay, text: '在做 `调研` 事项', entryKind: 'doing', category: 'study' })
+await runTool({ action: 'add-entry', date: tableDay, text: '备注 **一句**', entryKind: 'note' })
+
+/** Minimal RFC-4180 reader for the CRLF CSV the plugin writes. */
+function parseCsvRows(text) {
+  const rows = []
+  let row = []
+  let field = ''
+  let quoted = false
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i]
+    if (quoted) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          field += '"'
+          i += 1
+        } else quoted = false
+      } else field += ch
+    } else if (ch === '"') quoted = true
+    else if (ch === ',') {
+      row.push(field)
+      field = ''
+    } else if (ch === '\r' && text[i + 1] === '\n') {
+      row.push(field)
+      rows.push(row)
+      row = []
+      field = ''
+      i += 1
+    } else field += ch
+  }
+  if (field !== '' || row.length > 0) {
+    row.push(field)
+    rows.push(row)
+  }
+  return rows
+}
+
+/** Read the text parts of a zip written by the docx or xlsx renderer. */
+function zipTextParts(buffer) {
+  let eocd = -1
+  for (let i = buffer.length - 22; i >= 0; i -= 1) {
+    if (buffer.readUInt32LE(i) === 0x06054b50) {
+      eocd = i
+      break
+    }
+  }
+  if (eocd < 0) return new Map()
+  const count = buffer.readUInt16LE(eocd + 10)
+  let pointer = buffer.readUInt32LE(eocd + 16)
+  const parts = new Map()
+  for (let n = 0; n < count; n += 1) {
+    const method = buffer.readUInt16LE(pointer + 10)
+    const compressedSize = buffer.readUInt32LE(pointer + 20)
+    const nameLength = buffer.readUInt16LE(pointer + 28)
+    const extraLength = buffer.readUInt16LE(pointer + 30)
+    const commentLength = buffer.readUInt16LE(pointer + 32)
+    const localOffset = buffer.readUInt32LE(pointer + 42)
+    const name = buffer.subarray(pointer + 46, pointer + 46 + nameLength).toString('utf8')
+    const dataStart = localOffset + 30 + buffer.readUInt16LE(localOffset + 26) + buffer.readUInt16LE(localOffset + 28)
+    const body = buffer.subarray(dataStart, dataStart + compressedSize)
+    parts.set(name, method === 8 ? inflateRawSync(body).toString('utf8') : body.toString('utf8'))
+    pointer += 46 + nameLength + extraLength + commentLength
+  }
+  return parts
+}
 
 const csvExport = await runTool({ action: 'export', date: tableDay, dir: OUT, format: 'csv' })
 const csvText = readIcsFile(csvExport.file, 'utf8')
+const csvRows = parseCsvRows(csvText.replace(/^\ufeff/, ''))
 hostCheck(
-  'CSV export starts with a BOM and the 分段/内容 header',
-  csvExport.ok === true && csvText.startsWith('\ufeff') && csvText.slice(1).split('\r\n')[0] === '分段,内容',
+  'CSV export starts with a BOM and the five-column header',
+  csvExport.ok === true && csvText.startsWith('\ufeff') && csvRows[0]?.join(',') === '分类,类型,时间,来源,内容',
   csvText.slice(0, 60),
 )
 hostCheck(
@@ -1048,26 +1117,27 @@ hostCheck(
   csvExport.file.endsWith(`日报-${tableDay}.csv`),
   csvExport.file,
 )
-const csvLines = csvText.replace(/^\ufeff/, '').split('\r\n')
 hostCheck(
-  'CSV export carries every section row with its title in column A',
-  csvLines.includes('今日要点,要点一，含逗号') &&
-    csvLines.some((line) => line.startsWith('关键进展 · 完成,完成事项')) &&
-    csvLines.some((line) => line.startsWith('关键进展 · 在做,在做事项')) &&
-    csvLines.some((line) => line.startsWith('关键进展 · 待办,待办事项')) &&
-    csvLines.includes('风险点,阻塞：等待接口'),
-  csvLines.slice(0, 8).join(' | '),
+  'CSV export is one five-column table with a single header and no blank rows',
+  csvRows.length > 4 &&
+    csvRows.every((row) => row.length === 5) &&
+    csvRows.filter((row) => row[0] === '分类' && row[1] === '类型').length === 1 &&
+    !csvRows.some((row) => row.some((cell) => cell === '分段' || cell === '内容' ) && row.length === 2) &&
+    !csvRows.some((row) => row[0] === '日期' || row.every((cell) => cell === '')),
+  JSON.stringify(csvRows.slice(0, 5)),
 )
 hostCheck(
-  'CSV export quotes a cell whose text carries a comma or quote',
-  csvLines.some((line) => line === '今日要点,"要点二""含引号"""'),
-  csvLines.find((line) => line.includes('引号')) ?? '(none)',
+  'CSV export carries typed rows from live entries and quotes a cell with a comma',
+  csvRows.some((row) => row[0] === '主业' && row[1] === '完成' && row[3] === '手写' && row[4] === '完成 加粗 与 代码, 带逗号') &&
+    csvRows.some((row) => row[0] === '学习' && row[1] === '在做' && row[3] === '手写' && row[4] === '在做 调研 事项') &&
+    csvRows.some((row) => row[1] === '备注' && row[3] === '手写' && row[4] === '备注 一句') &&
+    csvText.includes('"完成 加粗 与 代码, 带逗号"'),
+  csvRows.filter((row) => row[3] === '手写').map((row) => row.join('|')).join(' / '),
 )
 hostCheck(
-  'CSV export ends with the 历史日报 table header and the day row',
-  csvLines.includes('日期,今日要点（摘要）,完成,在做,风险') &&
-    csvLines.some((line) => line.startsWith(`${tableDay},"要点一，含逗号；要点二""含引号""",2,1,1`)),
-  csvLines.slice(-2).join(' | '),
+  'CSV export has no ** or backtick markdown left in any cell',
+  !csvRows.some((row) => row.some((cell) => cell.includes('**') || cell.includes('`'))),
+  csvRows.filter((row) => row.some((cell) => cell.includes('**') || cell.includes('`'))).map((row) => row.join('|')).join(' / '),
 )
 const xlsxExport = await runTool({ action: 'export', date: tableDay, dir: OUT, format: 'xlsx' })
 const xlsxBytes = readIcsFile(xlsxExport.file)
@@ -1077,9 +1147,23 @@ hostCheck(
   `${xlsxBytes.length} bytes ${xlsxExport.file}`,
 )
 hostCheck('csv and xlsx exports land beside each other', csvExport.file.endsWith('.csv') && xlsxExport.file.endsWith('.xlsx'), `${csvExport.file} / ${xlsxExport.file}`)
+const xlsxParts = zipTextParts(xlsxBytes)
+const xlsxBook = xlsxParts.get('xl/workbook.xml') ?? ''
+const xlsxSheetNames = [...xlsxBook.matchAll(/<sheet[^>]*name="([^"]+)"/g)].map((match) => match[1])
+const xlsxDaySheet = xlsxParts.get('xl/worksheets/sheet1.xml') ?? ''
+hostCheck(
+  'single-day xlsx has one 日报 sheet with the five-column structured table',
+  xlsxSheetNames.length === 1 &&
+    xlsxSheetNames[0] === '日报' &&
+    ['分类', '类型', '时间', '来源', '内容'].every((label) => xlsxDaySheet.includes(label)) &&
+    xlsxDaySheet.includes('完成 加粗 与 代码, 带逗号') &&
+    !xlsxDaySheet.includes('**'),
+  `${xlsxSheetNames.join(',')} / ${xlsxDaySheet.slice(0, 200)}`,
+)
 
 // Range and all-history exports: a second day makes the 历史日报 sheet appear.
 const rangeDay = '2026-11-29'
+await runTool({ action: 'add-entry', date: rangeDay, text: '范围第二天句子', entryKind: 'done', category: 'study' })
 await runTool({ action: 'build', date: rangeDay })
 const allExport = await runTool({ action: 'export', date: tableDay, dir: OUT, format: 'xlsx', range: 'all' })
 const allBytes = readIcsFile(allExport.file)
@@ -1088,12 +1172,76 @@ hostCheck(
   allExport.ok === true && allExport.file.endsWith('日报-全部.xlsx') && allBytes[0] === 0x50 && allBytes[1] === 0x4b,
   allExport.file,
 )
+const allParts = zipTextParts(allBytes)
+const allBook = allParts.get('xl/workbook.xml') ?? ''
+const allSheetNames = [...allBook.matchAll(/<sheet[^>]*name="([^"]+)"/g)].map((match) => match[1])
+hostCheck(
+  'all-history xlsx keeps both sheets: 日报 and 历史日报',
+  allSheetNames.includes('日报') && allSheetNames.includes('历史日报'),
+  allSheetNames.join(','),
+)
 const rangeCsv = await runTool({ action: 'export', date: tableDay, dir: OUT, format: 'csv', from: '2026-11-28', to: '2026-11-29' })
 const rangeCsvText = readIcsFile(rangeCsv.file, 'utf8')
 hostCheck(
   'custom-range CSV export names the file 日报-<from>至<to> and carries both days',
-  rangeCsv.ok === true && rangeCsv.file.endsWith('日报-2026-11-28至2026-11-29.csv') && rangeCsvText.includes('2026-11-29'),
+  rangeCsv.ok === true &&
+    rangeCsv.file.endsWith('日报-2026-11-28至2026-11-29.csv') &&
+    rangeCsvText.includes('2026-11-29') &&
+    rangeCsvText.includes('范围第二天句子'),
   rangeCsv.file,
+)
+hostCheck(
+  'range CSV export is still a single five-column table with one header',
+  rangeCsvText.replace(/^\ufeff/, '').split('\r\n').filter((line) => line.startsWith('分类,类型,时间,来源,内容')).length === 1 &&
+    !rangeCsvText.includes('历史日报') &&
+    parseCsvRows(rangeCsvText.replace(/^\ufeff/, '')).every((row) => row.length === 5),
+  rangeCsvText.slice(0, 160),
+)
+
+// md/docx re-render from the stored snapshot with live entries on export; the
+// docx render drops HTML containers entirely and every format shares the
+// 日报-<date>.<ext> filename.
+const autoDay = '2026-12-18'
+await runTool({ action: 'add-entry', date: autoDay, text: '自动重渲句子-甲', entryKind: 'done', category: 'work' })
+await runTool({ action: 'build', date: autoDay })
+await runTool({ action: 'add-entry', date: autoDay, text: '导出时新加句子-乙', entryKind: 'done', category: 'study' })
+const autoMdReply = await post('export', { date: autoDay, dir: OUT, format: 'md' })
+const autoMdFile = JSON.parse(autoMdReply.body).file
+const autoMdText = readIcsFile(autoMdFile, 'utf8')
+hostCheck(
+  'markdown export re-renders the stored snapshot with live entries',
+  autoMdReply.status === 200 &&
+    autoMdFile.endsWith(`日报-${autoDay}.md`) &&
+    autoMdText.includes('自动重渲句子-甲') &&
+    autoMdText.includes('导出时新加句子-乙'),
+  `${autoMdFile} / ${autoMdText.slice(0, 120)}`,
+)
+const autoDocxReply = await post('export', { date: autoDay, dir: OUT, format: 'docx' })
+const autoDocxFile = JSON.parse(autoDocxReply.body).file
+const autoDocxParts = zipTextParts(readIcsFile(autoDocxFile))
+const autoDocXml = autoDocxParts.get('word/document.xml') ?? ''
+hostCheck(
+  'docx export re-renders with format docx and contains no details/summary or HTML tags',
+  autoDocxReply.status === 200 &&
+    autoDocxFile.endsWith(`日报-${autoDay}.docx`) &&
+    autoDocXml.includes('自动重渲句子-甲') &&
+    autoDocXml.includes('导出时新加句子-乙') &&
+    !autoDocXml.includes('<details') &&
+    !autoDocXml.includes('</details') &&
+    !autoDocXml.includes('<summary') &&
+    !autoDocXml.includes('</summary'),
+  `${autoDocxFile} / ${autoDocXml.slice(0, 160)}`,
+)
+const autoCsvReply = await post('export', { date: autoDay, dir: OUT, format: 'csv' })
+const autoXlsxReply = await post('export', { date: autoDay, dir: OUT, format: 'xlsx' })
+const autoIcsReply = await runTool({ action: 'export-ics', date: autoDay, dir: OUT })
+const autoCsvFile = JSON.parse(autoCsvReply.body).file
+const autoXlsxFile = JSON.parse(autoXlsxReply.body).file
+const autoIcsFile = autoIcsReply.file
+hostCheck(
+  'md/docx/csv/xlsx/ics exports all share the 日报-<date>.<ext> filename',
+  [autoCsvFile, autoXlsxFile, autoIcsFile].every((file) => file.startsWith(join(OUT, `日报-${autoDay}.`))),
+  `${autoMdFile} / ${autoDocxFile} / ${autoCsvFile} / ${autoXlsxFile} / ${autoIcsFile}`,
 )
 
 // Push: full targets get the manual body verbatim with stats; a scoped target
@@ -1224,3 +1372,232 @@ hostCheck(
 const finalTargets = JSON.parse((await get('targets')).body).targets
 hostCheck('only the original wecom target remains after the manual push checks', finalTargets?.length === 1, JSON.stringify(finalTargets?.map((t) => t.label)))
 console.log('0.5.1 report-edit integration finished')
+
+// --------------------------------------- 0.6.x storage / export-dir / reveal ---
+console.log('--- 0.6.x storage pane backend ---')
+const postJson = async (method, body, headers = {}) =>
+  postRaw(method, JSON.stringify(body), { 'content-type': 'application/json', ...headers })
+const storageNow = async () => JSON.parse((await get('storage')).body)
+const configNow = async () => JSON.parse((await get('config')).body).config
+
+const storageFirst = await storageNow()
+const storageBlock = storageFirst.storage
+hostCheck(
+  'GET storage answers 200 with the real sqlite path, existence, sizes and counts',
+  storageFirst.ok === true &&
+    storageFirst.storage.dbPath === STORE_DB &&
+    storageFirst.storage.exists === true &&
+    storageFirst.storage.exportDirIsDefault === true &&
+    Number.isFinite(storageFirst.storage.sizeBytes) && storageFirst.storage.sizeBytes >= 0 &&
+    Number.isFinite(storageFirst.storage.walBytes) && storageFirst.storage.walBytes >= 0 &&
+    Object.keys(storageFirst.storage.counts).join(',') === 'reports,entries,repos,targets,schedule,tmeet,preferences' &&
+    Object.values(storageFirst.storage.counts).every((n) => Number.isInteger(n) && n >= 0),
+  JSON.stringify(storageFirst.storage),
+)
+const reportListNow = JSON.parse((await get('list')).body).reports
+const targetListNow = JSON.parse((await get('targets')).body).targets
+hostCheck(
+  'storage counts agree with the real tables',
+  storageBlock.counts.reports === reportListNow.length && storageBlock.counts.targets === targetListNow.length,
+  `${storageBlock.counts.reports}/${reportListNow.length} reports, ${storageBlock.counts.targets}/${targetListNow.length} targets`,
+)
+hostCheck(
+  'GET storage does not leak record bodies or push secrets',
+  !JSON.stringify(storageFirst).includes('qyapi.weixin.qq.com') && !JSON.stringify(storageFirst).includes('manualMarkdown'),
+)
+const configFirst = await configNow()
+hostCheck(
+  'config exposes an absolute exportDir and whether it is the default',
+  configFirst.exportDir === join(homedir(), 'Downloads') && configFirst.exportDirIsDefault === true,
+  `${configFirst.exportDir} / ${configFirst.exportDirIsDefault}`,
+)
+
+// export-dir validation and same-origin / JSON content-type checks
+const prefsBeforeDir = storageBlock.counts.preferences
+const EXISTING_DIR = join(OUT, 'existing-063')
+mkdirSync(EXISTING_DIR, { recursive: true })
+const badExportType = await postJson('export-dir', { dir: 42 })
+hostCheck('export-dir requires dir to be a string', badExportType.status === 400 && JSON.parse(badExportType.body).code === 'invalid-export-dir', badExportType.body)
+const badExportLong = await postJson('export-dir', { dir: 'x'.repeat(1025) })
+hostCheck('export-dir refuses more than 1024 characters', badExportLong.status === 400 && JSON.parse(badExportLong.body).code === 'invalid-export-dir', badExportLong.body)
+const badExportNul = await postJson('export-dir', { dir: 'bad\0path' })
+hostCheck('export-dir refuses a NUL byte', badExportNul.status === 400 && JSON.parse(badExportNul.body).code === 'invalid-export-dir', badExportNul.body)
+const exportNoJson = await postRaw('export-dir', JSON.stringify({ dir: EXISTING_DIR }), {})
+hostCheck('export-dir without application/json is 415', exportNoJson.status === 415, `${exportNoJson.status} ${exportNoJson.body}`)
+const exportCross = await postJson('export-dir', { dir: EXISTING_DIR }, { origin: 'https://evil.example', 'sec-fetch-site': 'cross-site' })
+hostCheck('export-dir cross-site is 403', exportCross.status === 403 && JSON.parse(exportCross.body).error === 'forbidden', `${exportCross.status} ${exportCross.body}`)
+const exportNoOrigin = await postJson('export-dir', { dir: EXISTING_DIR }, { 'sec-fetch-site': 'same-origin' })
+hostCheck('export-dir same-origin without Origin is accepted', exportNoOrigin.status === 200, exportNoOrigin.body)
+hostCheck('nothing was written by refused export-dir requests', (await storageNow()).storage.counts.preferences === prefsBeforeDir + 1)
+// The accepted same-origin save leaves the row behind; restore the default so
+// the following checks start from the documented baseline.
+await postJson('export-dir', { dir: '' })
+hostCheck('the same-origin save is restored to the default before the next checks', (await storageNow()).storage.counts.preferences === prefsBeforeDir)
+const prefsAfterSameOrigin = (await storageNow()).storage.counts.preferences
+
+// B2: a saved folder must already exist — the endpoint refuses a missing path
+// with export-dir-missing and never writes the preference row.
+const MISSING_EXPORT_DIR = join(SCRATCH, 'does-not-exist-063-xyz')
+const exportMissing = await postJson('export-dir', { dir: MISSING_EXPORT_DIR })
+const exportMissingJson = JSON.parse(exportMissing.body)
+hostCheck(
+  'export-dir refuses a path whose folder does not exist',
+  exportMissing.status === 400 && exportMissingJson.ok === false &&
+    exportMissingJson.code === 'export-dir-missing' &&
+    exportMissingJson.error === 'export dir folder does not exist',
+  exportMissing.body,
+)
+hostCheck('a refused missing export folder writes no preference row', (await storageNow()).storage.counts.preferences === prefsAfterSameOrigin)
+// A path that exists but is not a directory is refused the same way.
+const NOT_A_DIR = join(OUT, 'not-a-dir-063.txt')
+writeFileSync(NOT_A_DIR, 'x')
+const exportNotDir = await postJson('export-dir', { dir: NOT_A_DIR })
+hostCheck(
+  'export-dir refuses a path that is a file, not a folder',
+  exportNotDir.status === 400 && JSON.parse(exportNotDir.body).code === 'export-dir-missing',
+  exportNotDir.body,
+)
+hostCheck('a refused file path writes no preference row', (await storageNow()).storage.counts.preferences === prefsAfterSameOrigin)
+rmSync(NOT_A_DIR, { force: true })
+// An existing folder (mkdtemp under the scratch dir) is accepted and restored
+// to the default again right after.
+const REAL_EXPORT_DIR = mkdtempSync(join(SCRATCH, 'realdir-063-'))
+const exportReal = await postJson('export-dir', { dir: REAL_EXPORT_DIR })
+const exportRealJson = JSON.parse(exportReal.body)
+hostCheck(
+  'export-dir accepts an existing folder',
+  exportReal.status === 200 && exportRealJson.ok === true && exportRealJson.config.exportDir === REAL_EXPORT_DIR,
+  exportReal.body,
+)
+hostCheck('saving an existing folder writes exactly one preference row', (await storageNow()).storage.counts.preferences === prefsAfterSameOrigin + 1)
+const exportRealClear = await postJson('export-dir', { dir: '' })
+hostCheck(
+  'an empty dir still restores the default after a real folder was saved',
+  exportRealClear.status === 200 && JSON.parse(exportRealClear.body).config.exportDirIsDefault === true,
+  exportRealClear.body,
+)
+hostCheck('restoring the default removes the preference row again', (await storageNow()).storage.counts.preferences === prefsAfterSameOrigin)
+
+// save a ~ path: stored trimmed, resolved absolute in the returned config.
+// The folder must exist first (B2: the endpoint refuses a missing folder), so
+// create it under the real HOME and remove it again at the end of the block.
+const DOCS061 = join(homedir(), 'Docs061')
+mkdirSync(DOCS061, { recursive: true })
+const exportSaved = await postJson('export-dir', { dir: '  ~/Docs061  ' })
+const exportSavedJson = JSON.parse(exportSaved.body)
+hostCheck(
+  'saving a tilde path returns the resolved absolute folder',
+  exportSaved.status === 200 && exportSavedJson.ok === true &&
+    exportSavedJson.config.exportDir === join(homedir(), 'Docs061') &&
+    exportSavedJson.config.exportDirIsDefault === false,
+  exportSaved.body,
+)
+hostCheck(
+  'GET storage follows the saved export folder and reports it is no longer the default',
+  (await storageNow()).storage.exportDir === join(homedir(), 'Docs061') &&
+    (await storageNow()).storage.exportDirIsDefault === false,
+)
+hostCheck('GET config reads the saved preference back', (await configNow()).exportDir === join(homedir(), 'Docs061'))
+
+// an empty string restores the default and removes the stored row
+const exportCleared = await postJson('export-dir', { dir: '' })
+const exportClearedJson = JSON.parse(exportCleared.body)
+hostCheck(
+  'an empty dir restores the default Downloads folder',
+  exportCleared.status === 200 &&
+    exportClearedJson.config.exportDir === join(homedir(), 'Downloads') &&
+    exportClearedJson.config.exportDirIsDefault === true,
+  exportCleared.body,
+)
+hostCheck('restoring default removes the preference row', (await storageNow()).storage.counts.preferences === prefsBeforeDir)
+rmSync(DOCS061, { recursive: true, force: true })
+
+// default export goes to <home>/Downloads; fake HOME keeps the real Downloads untouched
+const FAKE_HOME = join(SCRATCH, 'home-061')
+mkdirSync(join(FAKE_HOME, 'Downloads'), { recursive: true })
+const realHome = process.env.HOME
+let homeConfig
+let homeExport
+try {
+  process.env.HOME = FAKE_HOME
+  homeConfig = await configNow()
+  const homeReply = await postJson('export', { date: day, format: 'md' })
+  homeExport = JSON.parse(homeReply.body)
+  const firstLine = readFileSync(homeExport.file, 'utf8').split('\n', 1)[0]
+  hostCheck('the default export lands in <home>/Downloads and the file really exists', homeExport.ok === true && homeExport.file.startsWith(join(FAKE_HOME, 'Downloads')) && firstLine.length > 0, `${homeExport.file} / ${firstLine}`)
+} catch (error) {
+  hostCheck('the default export call did not throw', false, String(error?.message ?? error))
+} finally {
+  process.env.HOME = realHome
+}
+hostCheck('the config reports <home>/Downloads as a default when only the config is read', homeConfig.exportDir === join(FAKE_HOME, 'Downloads') && homeConfig.exportDirIsDefault === true, JSON.stringify(homeConfig))
+
+// saved folder drives exports; a stale sessionId must not redirect the file.
+// The folder must exist before it can be saved (B2), so create it first.
+const EXPORTS_DIR = join(OUT, 'exports-061')
+mkdirSync(EXPORTS_DIR, { recursive: true })
+await postJson('export-dir', { dir: EXPORTS_DIR })
+const exportWithSession = JSON.parse((await postJson('export', { date: day, format: 'md', sessionId: '/tmp/should-be-ignored-061' })).body)
+hostCheck('export ignores sessionId and writes into the saved export folder', exportWithSession.ok === true && exportWithSession.file.startsWith(EXPORTS_DIR) && exportWithSession.file.endsWith('.md'), String(exportWithSession.file))
+const EXPLICIT_DIR = join(OUT, 'explicit-061')
+const exportExplicit = JSON.parse((await postJson('export', { date: day, format: 'md', dir: EXPLICIT_DIR })).body)
+hostCheck('an explicit dir still overrides the saved export folder', exportExplicit.ok === true && exportExplicit.file.startsWith(EXPLICIT_DIR) && exportExplicit.file.endsWith('.md'), String(exportExplicit.file))
+
+// reveal: only two server-computed targets, argv arrays, no arbitrary path
+const savedSpawn = calendarSubprocess.spawn
+let spawnRequests
+calendarSubprocess.spawn = function (request) {
+  spawnRequests = request
+  return savedSpawn.call(calendarSubprocess, request)
+}
+const dbArgv = process.platform === 'darwin'
+  ? ['/usr/bin/open', '-R', STORE_DB]
+  : process.platform === 'win32'
+    ? ['explorer.exe', `/select,${STORE_DB}`]
+    : ['xdg-open', STORE_DB.slice(0, STORE_DB.lastIndexOf('/'))]
+const revealDb = await postJson('reveal', { target: 'db' })
+hostCheck('reveal db answers 200 and spawns open with only the database path', revealDb.status === 200 && JSON.parse(revealDb.body).ok === true && JSON.stringify(spawnRequests?.argv) === JSON.stringify(dbArgv), JSON.stringify(spawnRequests?.argv))
+hostCheck('reveal spawn is argv-only, quiet stdio, bounded and cancellable', spawnRequests?.cwd === homedir() && spawnRequests?.stdio?.stdin === 'ignore' && spawnRequests?.graceMs === 5000 && spawnRequests?.signal !== undefined, JSON.stringify({ cwd: spawnRequests?.cwd, stdio: spawnRequests?.stdio, graceMs: spawnRequests?.graceMs }))
+const revealDir = await postJson('reveal', { target: 'exportDir' })
+const dirArgv = process.platform === 'darwin'
+  ? ['/usr/bin/open', EXPORTS_DIR]
+  : process.platform === 'win32'
+    ? ['explorer.exe', EXPORTS_DIR]
+    : ['xdg-open', EXPORTS_DIR]
+hostCheck('reveal exportDir opens the saved folder itself', revealDir.status === 200 && JSON.stringify(spawnRequests?.argv) === JSON.stringify(dirArgv), JSON.stringify(spawnRequests?.argv))
+const spawnsBeforeBadTarget = spawnRequests
+const badTarget = await postJson('reveal', { target: '/etc/passwd' })
+hostCheck('reveal refuses any target other than db/exportDir', badTarget.status === 400 && JSON.parse(badTarget.body).code === 'invalid-reveal-target' && spawnRequests === spawnsBeforeBadTarget, badTarget.body)
+const revealNoJson = await postRaw('reveal', JSON.stringify({ target: 'db' }), {})
+hostCheck('reveal without application/json is 415', revealNoJson.status === 415, `${revealNoJson.status} ${revealNoJson.body}`)
+const revealCross = await postJson('reveal', { target: 'db' }, { origin: 'https://evil.example', 'sec-fetch-site': 'cross-site' })
+hostCheck('reveal cross-site is 403', revealCross.status === 403, `${revealCross.status} ${revealCross.body}`)
+const revealBadJson = await postRaw('reveal', 'not-json', { 'content-type': 'application/json' })
+hostCheck('reveal with a non-JSON body is 400 bad-request', revealBadJson.status === 400 && JSON.parse(revealBadJson.body).code === 'bad-request', revealBadJson.body)
+
+// a failing or missing opener is a safe 503
+calendarSubprocess.spawn = () => ({ done: Promise.resolve({ exitCode: 3, signal: null }) })
+const revealExit = await postJson('reveal', { target: 'db' })
+hostCheck('a non-zero opener exit is 503 reveal-unavailable', revealExit.status === 503 && JSON.parse(revealExit.body).code === 'reveal-unavailable', revealExit.body)
+calendarSubprocess.spawn = () => { throw new Error('spawn exploded') }
+const revealThrow = await postJson('reveal', { target: 'db' })
+hostCheck('a throwing spawn is 503 reveal-unavailable with no raw error', revealThrow.status === 503 && JSON.parse(revealThrow.body).code === 'reveal-unavailable', revealThrow.body)
+calendarSubprocess.spawn = savedSpawn
+subprocessCapability = undefined
+const revealNoCapability = await postJson('reveal', { target: 'db' })
+hostCheck('reveal without the subprocess capability is 503', revealNoCapability.status === 503 && JSON.parse(revealNoCapability.body).code === 'reveal-unavailable', revealNoCapability.body)
+subprocessCapability = calendarSubprocess
+
+// a missing database: storage says so and reveal db refuses
+const savedDbNow = process.env.DSH_DAILY_REPORT_DB
+process.env.DSH_DAILY_REPORT_DB = join(SCRATCH, 'never-created-061.db')
+const storageMissing = await storageNow()
+const revealMissing = await postJson('reveal', { target: 'db' })
+process.env.DSH_DAILY_REPORT_DB = savedDbNow
+hostCheck('a store that does not exist yet reports exists=false and zero sizes', storageMissing.storage.exists === false && storageMissing.storage.sizeBytes === 0 && storageMissing.storage.walBytes === 0, JSON.stringify(storageMissing.storage))
+hostCheck('reveal db on a missing database is 404 db-not-created', revealMissing.status === 404 && JSON.parse(revealMissing.body).code === 'db-not-created', revealMissing.body)
+
+// clean up the saved folder so later scripts start from the default
+await postJson('export-dir', { dir: '' })
+hostCheck('the export preference is back to the default at the end', (await configNow()).exportDirIsDefault === true)
+console.log('0.6.x storage integration finished')
