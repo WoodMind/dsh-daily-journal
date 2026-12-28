@@ -24,35 +24,7 @@
       "versions": [
         {
           "version": "0.6.3",
-          "publishTimestamp": 1798100418,
-          "source": {
-            "type": "npm"
-          }
-        },
-        {
-          "version": "0.6.2",
-          "publishTimestamp": 1798082400,
-          "source": {
-            "type": "npm"
-          }
-        },
-        {
-          "version": "0.6.1",
-          "publishTimestamp": 1798078150,
-          "source": {
-            "type": "npm"
-          }
-        },
-        {
-          "version": "0.6.0",
-          "publishTimestamp": 1798026150,
-          "source": {
-            "type": "npm"
-          }
-        },
-        {
-          "version": "0.5.4",
-          "publishTimestamp": 1797506729,
+          "publishTimestamp": 1798428898,
           "source": {
             "type": "npm"
           }
