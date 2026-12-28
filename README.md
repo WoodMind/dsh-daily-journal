@@ -67,7 +67,7 @@ plugin_manager install_bundle target="dsh-daily-journal"
 ## 数据与备份
 
 - 所有数据都在本地 SQLite 数据库 `daily_report.db`，同目录还有 `-wal`、`-shm` 附属文件。默认目录是用户主目录下的 `.dsh/storages`：macOS / Linux 为 `~/.dsh/storages/daily_report.db`，Windows 通常为 `C:\Users\<用户名>\.dsh\storages\daily_report.db`（默认在 C 盘，实际以用户主目录所在盘为准）。
-- 可在「设置 → 导出」页把数据目录改到其他位置：保存时会把现有数据迁移到新目录，迁移验证通过后，旧目录里的 `daily_report.db` 及其 `-wal`、`-shm` 在下次插件启动时清理（旧目录里的其他文件不动）。目标目录已有 `daily_report.db` 时不会覆盖。`DSH_DAILY_REPORT_DB` 设置后优先级最高：路径以它为准，界面里的数据目录只读并说明原因；配置无法保存或读取时界面也显示只读并给出原因。
+- 可在「设置 → 导出」页把数据目录改到其他位置（例如 Windows 的 `D:\test`）：保存时先检查目标目录，已有 `daily_report.db` 或残留 `-wal` / `-shm` / `-journal` 时拒绝覆盖并停止迁移。迁移先把现有数据写入并校验新库，再打开新库复核完整性与逐行数据；全部通过后才保存配置并切换。失败时保留旧目录、旧库和旧配置，界面显示失败阶段与系统错误。成功验证后，旧目录里的 `daily_report.db` 及其 `-wal`、`-shm` 在下次插件启动时清理（旧目录里的其他文件不动）。重命名、临时文件清理与失败回滚只对短暂文件锁做有限次重试；若仍被占用，界面会列出残留文件或提示回滚未完成。此时先关闭占用该目录的程序（如杀毒扫描、备份或 SQLite 浏览器），按提示只把本次迁移的临时文件或目标目录残留备份/移走后再重试，不要删除旧库。`DSH_DAILY_REPORT_DB` 设置后优先级最高：路径以它为准，界面里的数据目录只读并说明原因；配置无法保存或读取时界面也显示只读并给出原因。
 - **不要只拷贝 `.db` 文件**：最新写入可能还在 `-wal` 中。请用 SQLite 在线备份，或先退出 DSH 再一并复制（下例为 macOS / Linux 默认路径，其他位置换成实际路径）：`sqlite3 ~/.dsh/storages/daily_report.db ".backup /path/daily_report-backup.db"`。
 - 卸载或禁用插件不会删除数据库，重新安装后继续使用。旧版本的 `daily_report.json` 可用 `node tools/migrate-to-sqlite.mjs` 一次性迁入（成功后旧文件改名为 `daily_report.json.bak`）。
 - 仓库自带**不导入插件、不联网、不改源文件**的离线取数命令，但只面向旧版 `daily_report.json`（0.6.0 起的 SQLite 库不在其范围内）：
@@ -113,7 +113,7 @@ sh test/preview/shoot.sh [输出目录]   # 离线预览截图，默认写到 te
 | [CONTRIBUTING.md](CONTRIBUTING.md) | 贡献指南 |
 | [RELEASING.md](RELEASING.md) | 发布流程 |
 
-当前版本见 [package.json](package.json)（`0.7.1`）。
+当前版本见 [package.json](package.json)（`0.7.2`）。
 
 ## 第三方许可
 
