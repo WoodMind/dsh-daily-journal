@@ -1154,6 +1154,187 @@ async function scenarioOpenedTargetChanged() {
   await unmount(h)
 }
 
+// ======= T: transient EBUSY on temp cleanup is retried; same target retries ======
+async function scenarioTempCleanupTransientBusy() {
+  console.log('--- T. temp cleanup retries one EBUSY and the same target can be retried ---')
+  const { defaultDb } = setHome('temp-cleanup-transient')
+  await seedDb(defaultDb)
+  const editor = createEditor()
+  const h = await mount({ editor })
+  const sourceBefore = dumpDb(defaultDb)
+  const targetDir = join(SCRATCH, 'temp-cleanup-transient-data', 'target')
+  const targetDb = join(targetDir, 'daily_report.db')
+  let tempUnlinkAttempts = 0
+  let res
+  await withFsFaults({
+    renameSync(path, destination) {
+      if (isMigrationTemp(path) && String(destination) === targetDb) {
+        return fsFaultError('EBUSY', 'rename lock (injected)', 'rename', String(path), String(destination))
+      }
+      return undefined
+    },
+    unlinkSync(path) {
+      if (isMigrationTemp(path)) {
+        tempUnlinkAttempts += 1
+        if (tempUnlinkAttempts === 1) {
+          return fsFaultError('EBUSY', 'temp file busy once (injected)', 'unlink', String(path))
+        }
+      }
+      return undefined
+    },
+  }, async () => {
+    res = await postDir(h, { dir: targetDir })
+  })
+  check('[temp cleanup] the rename failure still responds 500', res.status === 500, `status ${res.status}`)
+  same('[temp cleanup] error code stays data-dir-migration-failed', res.json?.code, 'data-dir-migration-failed')
+  same('[temp cleanup] stage remains rename', res.json?.stage, 'rename')
+  check('[temp cleanup] error keeps the original rename EBUSY', String(res.json?.error ?? '').includes('rename lock (injected)') && String(res.json?.error ?? '').includes('EBUSY'), JSON.stringify(res.json))
+  check('[temp cleanup] transient unlink failure was retried', tempUnlinkAttempts >= 2, `attempts=${tempUnlinkAttempts}`)
+  check('[temp cleanup] detail does not report residual cleanup', !String(res.json?.detail ?? '').includes('cleanup could not remove'), JSON.stringify(res.json))
+  same('[temp cleanup] no temp files remain after the retry', migrationLeftovers(targetDir), [])
+  check('[temp cleanup] the target DB was not created', !existsSync(targetDb))
+  same('[temp cleanup] config.dataDir is unchanged', editor.config.dataDir, '')
+  same('[temp cleanup] source DB is untouched', dumpDb(defaultDb), sourceBefore)
+  const retry = await postDir(h, { dir: targetDir })
+  check('[temp cleanup] the same target migrates after the lock is gone', retry.status === 200 && retry.json?.ok === true && retry.json?.migrated === true, `status ${retry.status} body ${retry.text.slice(0, 300)}`)
+  same('[temp cleanup] retried target holds the full snapshot', dumpDb(targetDb), sourceBefore)
+  same('[temp cleanup] config now points at the retried target', editor.config.dataDir, targetDir)
+  await unmount(h)
+}
+
+// ==== U: persistent EBUSY temp cleanup is diagnostic, does not lose data =====
+async function scenarioTempCleanupPersistentBusy() {
+  console.log('--- U. persistent temp-cleanup EBUSY is reported without losing data ---')
+  const { defaultDb } = setHome('temp-cleanup-persistent')
+  await seedDb(defaultDb)
+  const editor = createEditor()
+  const h = await mount({ editor })
+  const sourceBefore = dumpDb(defaultDb)
+  const targetDir = join(SCRATCH, 'temp-cleanup-persistent-data', 'target')
+  const targetDb = join(targetDir, 'daily_report.db')
+  let res
+  await withFsFaults({
+    renameSync(path, destination) {
+      if (isMigrationTemp(path) && String(destination) === targetDb) {
+        return fsFaultError('EBUSY', 'rename lock (injected)', 'rename', String(path), String(destination))
+      }
+      return undefined
+    },
+    unlinkSync(path) {
+      if (isMigrationTemp(path)) {
+        return fsFaultError('EBUSY', 'temp file permanently busy (injected)', 'unlink', String(path))
+      }
+      return undefined
+    },
+  }, async () => {
+    res = await postDir(h, { dir: targetDir })
+  })
+  check('[temp cleanup persistent] responds 500', res.status === 500, `status ${res.status}`)
+  same('[temp cleanup persistent] error code stays data-dir-migration-failed', res.json?.code, 'data-dir-migration-failed')
+  same('[temp cleanup persistent] stage remains rename', res.json?.stage, 'rename')
+  check('[temp cleanup persistent] error names the residual temp file and cleanup failure', String(res.json?.error ?? '').includes('cleanup could not remove') && String(res.json?.error ?? '').includes('EBUSY') && String(res.json?.error ?? '').includes('.daily_report.db.migrate-'), JSON.stringify(res.json))
+  check('[temp cleanup persistent] detail still carries the original rename failure and the residual name', String(res.json?.detail ?? '').includes('rename lock (injected)') && String(res.json?.detail ?? '').includes('cleanup could not remove'), JSON.stringify(res.json))
+  check('[temp cleanup persistent] the locked temp file really remains', migrationLeftovers(targetDir).length >= 1, JSON.stringify(migrationLeftovers(targetDir)))
+  check('[temp cleanup persistent] the target DB was not created', !existsSync(targetDb))
+  same('[temp cleanup persistent] config.dataDir is unchanged', editor.config.dataDir, '')
+  same('[temp cleanup persistent] source DB is untouched', dumpDb(defaultDb), sourceBefore)
+  await h.service.saveEntry({ date: '2026-12-21', kind: 'done', text: '临时库残留不阻塞使用' })
+  const afterWrite = dumpDb(defaultDb)
+  check('[temp cleanup persistent] the old store still accepts writes', afterWrite.entries.some(([key, value]) => key.startsWith('2026-12-21#') && value.text === '临时库残留不阻塞使用'))
+  const retry = await postDir(h, { dir: targetDir })
+  check('[temp cleanup persistent] the same target still migrates once the lock is gone', retry.status === 200 && retry.json?.ok === true, `status ${retry.status} body ${retry.text.slice(0, 300)}`)
+  same('[temp cleanup persistent] retry target holds all rows including the new entry', dumpDb(targetDb), afterWrite)
+  await unmount(h)
+}
+
+// ======= V: rollback target DB retries one EBUSY; same target retries ======
+async function scenarioRollbackTransientBusy() {
+  console.log('--- V. config-save rollback retries one EBUSY on the target DB and can reuse the target ---')
+  const { defaultDb } = setHome('rollback-transient')
+  await seedDb(defaultDb)
+  const editor = createEditor()
+  editor.fail = 'EACCES: config file is read-only (injected by test)'
+  const h = await mount({ editor })
+  const sourceBefore = dumpDb(defaultDb)
+  const targetDir = join(SCRATCH, 'rollback-transient-data', 'target')
+  const targetDb = join(targetDir, 'daily_report.db')
+  const marker = join(targetDir, '.daily-report-cleanup.json')
+  let targetUnlinkAttempts = 0
+  let res
+  await withFsFaults({
+    unlinkSync(path) {
+      if (String(path) === targetDb) {
+        targetUnlinkAttempts += 1
+        if (targetUnlinkAttempts === 1) {
+          return fsFaultError('EBUSY', 'target busy once (injected)', 'unlink', String(path))
+        }
+      }
+      return undefined
+    },
+  }, async () => {
+    res = await postDir(h, { dir: targetDir })
+  })
+  check('[rollback transient] config save failure still responds 409', res.status === 409, `status ${res.status}`)
+  same('[rollback transient] code stays data-dir-save-failed', res.json?.code, 'data-dir-save-failed')
+  same('[rollback transient] stage is config-save', res.json?.stage, 'config-save')
+  check('[rollback transient] detail keeps the original config error', String(res.json?.detail ?? '').includes('read-only'), JSON.stringify(res.json))
+  check('[rollback transient] the target DB unlink was retried', targetUnlinkAttempts >= 2, `attempts=${targetUnlinkAttempts}`)
+  check('[rollback transient] no rollback leftover is reported', res.json?.cleanup === '' && !String(res.json?.detail ?? '').includes('rollback incomplete'), JSON.stringify(res.json))
+  check('[rollback transient] the rolled-back target DB is gone', !existsSync(targetDb))
+  check('[rollback transient] the cleanup marker is gone', !existsSync(marker))
+  same('[rollback transient] target dir is empty after rollback', existsSync(targetDir) ? readdirSync(targetDir) : [], [])
+  same('[rollback transient] config.dataDir is unchanged', editor.config.dataDir, '')
+  same('[rollback transient] source DB is untouched', dumpDb(defaultDb), sourceBefore)
+  let { storage } = await getStorage(h)
+  same('[rollback transient] storage stays on the default DB', storage.dbPath, defaultDb)
+  editor.fail = null
+  const retry = await postDir(h, { dir: targetDir })
+  check('[rollback transient] the same target migrates successfully on the immediate retry', retry.status === 200 && retry.json?.ok === true && retry.json?.migrated === true, `status ${retry.status} body ${retry.text.slice(0, 300)}`)
+  same('[rollback transient] retried target holds the full snapshot', dumpDb(targetDb), sourceBefore)
+  same('[rollback transient] config points at the retried target', editor.config.dataDir, targetDir)
+  ;({ storage } = await getStorage(h))
+  same('[rollback transient] storage switched to the retried target', storage.dbPath, targetDb)
+  await unmount(h)
+}
+
+// ======= W: persistent EBUSY rollback is diagnostic and keeps old store ======
+async function scenarioRollbackPersistentBusy() {
+  console.log('--- W. persistent rollback EBUSY is reported and leaves the old store usable ---')
+  const { defaultDb } = setHome('rollback-persistent')
+  await seedDb(defaultDb)
+  const editor = createEditor()
+  editor.fail = 'EACCES: config file is read-only (injected by test)'
+  const h = await mount({ editor })
+  const sourceBefore = dumpDb(defaultDb)
+  const targetDir = join(SCRATCH, 'rollback-persistent-data', 'target')
+  const targetDb = join(targetDir, 'daily_report.db')
+  let res
+  await withFsFaults({
+    unlinkSync(path) {
+      if (String(path) === targetDb) {
+        return fsFaultError('EBUSY', 'target permanently busy (injected)', 'unlink', String(path))
+      }
+      return undefined
+    },
+  }, async () => {
+    res = await postDir(h, { dir: targetDir })
+  })
+  check('[rollback persistent] config save failure responds 409', res.status === 409, `status ${res.status}`)
+  same('[rollback persistent] code stays data-dir-save-failed', res.json?.code, 'data-dir-save-failed')
+  same('[rollback persistent] stage stays config-save', res.json?.stage, 'config-save')
+  check('[rollback persistent] error keeps the original config failure and reports incomplete rollback', String(res.json?.error ?? '').includes('read-only') && String(res.json?.error ?? '').includes('rollback incomplete after stage config-save'), JSON.stringify(res.json))
+  check('[rollback persistent] detail names the lingering DB and EBUSY', String(res.json?.detail ?? '').includes('daily_report.db') && String(res.json?.detail ?? '').includes('EBUSY'), JSON.stringify(res.json))
+  check('[rollback persistent] cleanup field names the lingering DB and EBUSY', String(res.json?.cleanup ?? '').includes('daily_report.db') && String(res.json?.cleanup ?? '').includes('EBUSY'), JSON.stringify(res.json))
+  check('[rollback persistent] the target DB really remains after bounded retries', existsSync(targetDb))
+  same('[rollback persistent] config.dataDir is unchanged', editor.config.dataDir, '')
+  same('[rollback persistent] source DB is untouched', dumpDb(defaultDb), sourceBefore)
+  const { storage } = await getStorage(h)
+  same('[rollback persistent] storage stays on the default DB', storage.dbPath, defaultDb)
+  await h.service.saveEntry({ date: '2026-12-22', kind: 'done', text: '回滚残留时旧库仍可写' })
+  check('[rollback persistent] the old store still accepts writes', dumpDb(defaultDb).entries.some(([key, value]) => key.startsWith('2026-12-22#') && value.text === '回滚残留时旧库仍可写'))
+  await unmount(h)
+}
+
 // ============ S: Windows path semantics are deterministic on macOS ============
 function scenarioWindowsPathSemantics() {
   console.log('--- S. Windows drive paths and case-insensitive same-directory checks ---')
@@ -1186,6 +1367,10 @@ try {
   await scenarioSchemaFailureContext()
   await scenarioLegacyNullPushError()
   await scenarioOpenedTargetChanged()
+  await scenarioTempCleanupTransientBusy()
+  await scenarioTempCleanupPersistentBusy()
+  await scenarioRollbackTransientBusy()
+  await scenarioRollbackPersistentBusy()
   scenarioWindowsPathSemantics()
 } catch (error) {
   failures += 1

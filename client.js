@@ -33,6 +33,7 @@ window.__ModuleLoader__.load({
       marker: 'dbDataDirStageMarker',
       'open-new': 'dbDataDirStageOpenNew',
       'verify-new': 'dbDataDirStageVerifyNew',
+      'config-save': 'dbDataDirStageConfigSave',
     })
 
     const zh = {
@@ -264,6 +265,7 @@ window.__ModuleLoader__.load({
       dbDataDirStageMarker: '写入清理标记',
       dbDataDirStageOpenNew: '打开新数据库',
       dbDataDirStageVerifyNew: '校验打开后的新数据库',
+      dbDataDirStageConfigSave: '保存新数据目录配置',
       dbDataDirStageUnknown: '未知阶段',
       dbDataDirDetailUnknown: '未提供系统错误',
       dbDataDirSaveFailed: '新的数据目录设置没能保存。请检查配置后重试。',
@@ -653,6 +655,7 @@ window.__ModuleLoader__.load({
       dbDataDirStageMarker: 'write the cleanup marker',
       dbDataDirStageOpenNew: 'open the new database',
       dbDataDirStageVerifyNew: 'verify the reopened target database',
+      dbDataDirStageConfigSave: 'save the new data folder configuration',
       dbDataDirStageUnknown: 'unknown stage',
       dbDataDirDetailUnknown: 'no system error reported',
       dbDataDirSaveFailed: 'The new data folder setting could not be saved. Check the configuration and try again.',
@@ -1040,7 +1043,14 @@ window.__ModuleLoader__.load({
         const detailText = detail.length === 0 ? t('dbDataDirDetailUnknown') : detail
         return `${base} ${fill(t('dbDataDirMigrationDetail'), { stage: stageLabel, detail: detailText })}`
       }
-      if (cause?.code === 'data-dir-save-failed') return t('dbDataDirSaveFailed')
+      if (cause?.code === 'data-dir-save-failed') {
+        const base = t('dbDataDirSaveFailed')
+        const detail = typeof cause?.detail === 'string' ? cause.detail.trim() : ''
+        if (detail.length === 0) return base
+        const stage = typeof cause?.stage === 'string' && cause.stage.length > 0 ? cause.stage : 'config-save'
+        const stageLabel = Object.prototype.hasOwnProperty.call(DATA_DIR_STAGE_KEYS, stage) ? t(DATA_DIR_STAGE_KEYS[stage]) : stage
+        return `${base} ${fill(t('dbDataDirMigrationDetail'), { stage: stageLabel, detail })}`
+      }
       // tmeet sync failures carry a stable `code`; map it instead of leaking the
       // raw server string, mirroring tmeetLoginFailureText.
       if (cause?.code === 'not-logged-in') return t('tmeetNotLoggedIn')

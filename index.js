@@ -23,11 +23,11 @@ import { dailyReportDomain, openStore } from './lib/domain.js'
 import {
   DB_FILENAME,
   cleanupOldDataDir,
+  databaseFileIdentity,
   dataDirState,
   expandDataDir,
   migrateStoreTo,
-  removeCleanupMarker,
-  removeDatabaseFiles,
+  rollbackTargetArtifacts,
   sameDirectory,
   targetDatabaseFiles,
   validateDataDirInput,
@@ -59,6 +59,21 @@ import {
   removeCategory,
   renameCategory,
 } from './lib/categories.js'
+
+/**
+ * Undo target artifacts created by a migration step that failed before the
+ * config was committed. Deletion is bounded/retried for Windows file locks;
+ * a persistent failure is appended to the response and logged without
+ * replacing the primary error or its stage.
+ */
+function rollbackMigrationTarget(targetDir, targetDb, targetIdentity, logger, stage) {
+  const failures = rollbackTargetArtifacts(targetDir, targetDb, targetIdentity)
+  if (failures.length === 0) return ''
+  const summary = failures.map(({ file, code, error }) => `${file} [${code}: ${error}]`).join('; ')
+  const note = `rollback incomplete after stage ${stage}: could not remove ${summary}`
+  logger.warn?.(`daily-report: ${note}`)
+  return note
+}
 
 /** Cordis plugin name. */
 export const name = 'daily-report'
@@ -2218,6 +2233,9 @@ export async function apply(ctx, config) {
                   })
                   return
                 }
+                // Identify the file this request created; later rollback must
+                // not delete a target that another process replaced meanwhile.
+                const targetIdentity = databaseFileIdentity(targetDb)
                 // The marker is written before the config changes so the new
                 // plugin instance (started by the config edit) always sees it.
                 try {
@@ -2225,15 +2243,16 @@ export async function apply(ctx, config) {
                 } catch (error) {
                   const detail = error instanceof Error ? error.message : String(error)
                   const stage = 'marker'
-                  removeCleanupMarker(targetDir)
-                  removeDatabaseFiles(targetDb)
-                  logger.warn?.(`daily-report: data directory migration failed at stage ${stage}: ${detail}`)
+                  const cleanup = rollbackMigrationTarget(targetDir, targetDb, targetIdentity, logger, stage)
+                  const fullDetail = cleanup.length === 0 ? detail : `${detail}; ${cleanup}`
+                  logger.warn?.(`daily-report: data directory migration failed at stage ${stage}: ${fullDetail}`)
                   sendJson(res, 500, {
                     ok: false,
                     code: 'data-dir-migration-failed',
                     stage,
-                    detail,
-                    error: `the cleanup marker could not be written at stage ${stage}: ${detail}`,
+                    detail: fullDetail,
+                    cleanup,
+                    error: `the cleanup marker could not be written at stage ${stage}: ${fullDetail}`,
                   })
                   return
                 }
@@ -2245,15 +2264,16 @@ export async function apply(ctx, config) {
                 } catch (error) {
                   const detail = error instanceof Error ? error.message : String(error)
                   const stage = 'open-new'
-                  removeCleanupMarker(targetDir)
-                  removeDatabaseFiles(targetDb)
-                  logger.warn?.(`daily-report: data directory migration failed at stage ${stage}: ${detail}`)
+                  const cleanup = rollbackMigrationTarget(targetDir, targetDb, targetIdentity, logger, stage)
+                  const fullDetail = cleanup.length === 0 ? detail : `${detail}; ${cleanup}`
+                  logger.warn?.(`daily-report: data directory migration failed at stage ${stage}: ${fullDetail}`)
                   sendJson(res, 500, {
                     ok: false,
                     code: 'data-dir-migration-failed',
                     stage,
-                    detail,
-                    error: `the new database could not be opened at stage ${stage}: ${detail}`,
+                    detail: fullDetail,
+                    cleanup,
+                    error: `the new database could not be opened at stage ${stage}: ${fullDetail}`,
                   })
                   return
                 }
@@ -2267,15 +2287,16 @@ export async function apply(ctx, config) {
                   const detail = error instanceof Error ? error.message : String(error)
                   const stage = typeof error?.stage === 'string' && error.stage.length > 0 ? error.stage : 'verify-new'
                   try { await fresh.close() } catch { /* best effort */ }
-                  removeCleanupMarker(targetDir)
-                  removeDatabaseFiles(targetDb)
-                  logger.warn?.(`daily-report: data directory migration failed at stage ${stage}: ${detail}`)
+                  const cleanup = rollbackMigrationTarget(targetDir, targetDb, targetIdentity, logger, stage)
+                  const fullDetail = cleanup.length === 0 ? detail : `${detail}; ${cleanup}`
+                  logger.warn?.(`daily-report: data directory migration failed at stage ${stage}: ${fullDetail}`)
                   sendJson(res, 500, {
                     ok: false,
                     code: 'data-dir-migration-failed',
                     stage,
-                    detail,
-                    error: `the new database failed verification at stage ${stage}: ${detail}`,
+                    detail: fullDetail,
+                    cleanup,
+                    error: `the new database failed verification at stage ${stage}: ${fullDetail}`,
                   })
                   return
                 }
@@ -2285,12 +2306,18 @@ export async function apply(ctx, config) {
                   // The config still points at the old folder, so the new
                   // files are unreferenced: remove them and the marker.
                   try { await fresh.close() } catch { /* best effort */ }
-                  removeCleanupMarker(targetDir)
-                  removeDatabaseFiles(targetDb)
+                  const detail = error instanceof Error ? error.message : String(error)
+                  const stage = 'config-save'
+                  const cleanup = rollbackMigrationTarget(targetDir, targetDb, targetIdentity, logger, stage)
+                  const fullDetail = cleanup.length === 0 ? detail : `${detail}; ${cleanup}`
+                  logger.warn?.(`daily-report: data directory migration failed at stage ${stage}: ${fullDetail}`)
                   sendJson(res, 409, {
                     ok: false,
                     code: 'data-dir-save-failed',
-                    error: `configuration was not saved: ${error instanceof Error ? error.message : String(error)}`,
+                    stage,
+                    detail: fullDetail,
+                    cleanup,
+                    error: `configuration was not saved at stage ${stage}: ${fullDetail}`,
                   })
                   return
                 }
