@@ -28,7 +28,10 @@ import {
   migrateStoreTo,
   removeCleanupMarker,
   removeDatabaseFiles,
+  sameDirectory,
+  targetDatabaseFiles,
   validateDataDirInput,
+  verifyOpenedStore,
   writeCleanupMarker,
 } from './lib/data-dir.js'
 import { collect } from './lib/collector.js'
@@ -2133,7 +2136,7 @@ export async function apply(ctx, config) {
                 const from = before.dataDir
                 // Same effective folder: nothing to copy and nothing to save,
                 // even when the request spells the path differently.
-                if (targetDir === from) {
+                if (sameDirectory(targetDir, from)) {
                   sendJson(res, 200, {
                     ok: true,
                     migrated: false,
@@ -2145,12 +2148,23 @@ export async function apply(ctx, config) {
                   return
                 }
                 // An existing database in the target folder is someone else's
-                // data (or a previous install's): never overwrite it.
-                if (existsSync(targetDb)) {
+                // data (or a previous install's): never overwrite it. A bare
+                // `-wal`/`-shm`/`-journal` is just as dangerous: opening a
+                // fresh DB there would replay that old journal over the copy.
+                const existingTargetFiles = targetDatabaseFiles(targetDb).filter((file) => existsSync(file))
+                if (existingTargetFiles.includes(targetDb)) {
                   sendJson(res, 409, {
                     ok: false,
                     code: 'data-dir-target-exists',
                     error: 'the target data directory already contains daily_report.db',
+                  })
+                  return
+                }
+                if (existingTargetFiles.length > 0) {
+                  sendJson(res, 409, {
+                    ok: false,
+                    code: 'data-dir-target-sidecars',
+                    error: `the target data directory already contains SQLite sidecar file(s): ${existingTargetFiles.join(', ')}`,
                   })
                   return
                 }
@@ -2176,22 +2190,31 @@ export async function apply(ctx, config) {
                   })
                   return
                 }
+                const migrationSource = {
+                  reports: store.table,
+                  targets: store.targets,
+                  repos: store.repos,
+                  entries: store.entries,
+                  schedule: store.schedule,
+                  tmeet: store.tmeet,
+                  preferences: store.preferences,
+                }
                 try {
-                  migrateStoreTo({
-                    reports: store.table,
-                    targets: store.targets,
-                    repos: store.repos,
-                    entries: store.entries,
-                    schedule: store.schedule,
-                    tmeet: store.tmeet,
-                    preferences: store.preferences,
-                  }, targetDb, dailyReportDomain.tables)
+                  migrateStoreTo(migrationSource, targetDb, dailyReportDomain.tables)
                 } catch (error) {
-                  removeDatabaseFiles(targetDb)
+                  const detail = error instanceof Error ? error.message : String(error)
+                  const stage = typeof error?.stage === 'string' && error.stage.length > 0 ? error.stage : 'migrate'
+                  // migrateStoreTo only removes its own temporary files. Do
+                  // NOT call removeDatabaseFiles here: if the target acquired
+                  // a sidecar meanwhile, deleting it would destroy data this
+                  // request never owned.
+                  logger.warn?.(`daily-report: data directory migration failed at stage ${stage}: ${detail}`)
                   sendJson(res, 500, {
                     ok: false,
                     code: 'data-dir-migration-failed',
-                    error: `data could not be migrated: ${error instanceof Error ? error.message : String(error)}`,
+                    stage,
+                    detail,
+                    error: `data could not be migrated at stage ${stage}: ${detail}`,
                   })
                   return
                 }
@@ -2200,11 +2223,17 @@ export async function apply(ctx, config) {
                 try {
                   writeCleanupMarker(targetDir, from)
                 } catch (error) {
+                  const detail = error instanceof Error ? error.message : String(error)
+                  const stage = 'marker'
+                  removeCleanupMarker(targetDir)
                   removeDatabaseFiles(targetDb)
+                  logger.warn?.(`daily-report: data directory migration failed at stage ${stage}: ${detail}`)
                   sendJson(res, 500, {
                     ok: false,
                     code: 'data-dir-migration-failed',
-                    error: `the cleanup marker could not be written: ${error instanceof Error ? error.message : String(error)}`,
+                    stage,
+                    detail,
+                    error: `the cleanup marker could not be written at stage ${stage}: ${detail}`,
                   })
                   return
                 }
@@ -2214,12 +2243,39 @@ export async function apply(ctx, config) {
                 try {
                   fresh = await openStore(ctx, { backend: 'sqlite', sqlitePath: targetDb })
                 } catch (error) {
+                  const detail = error instanceof Error ? error.message : String(error)
+                  const stage = 'open-new'
                   removeCleanupMarker(targetDir)
                   removeDatabaseFiles(targetDb)
+                  logger.warn?.(`daily-report: data directory migration failed at stage ${stage}: ${detail}`)
                   sendJson(res, 500, {
                     ok: false,
                     code: 'data-dir-migration-failed',
-                    error: `the new database could not be opened: ${error instanceof Error ? error.message : String(error)}`,
+                    stage,
+                    detail,
+                    error: `the new database could not be opened at stage ${stage}: ${detail}`,
+                  })
+                  return
+                }
+                // The target is now open as the real WAL store. Re-check its
+                // integrity and every row before any config or live-store
+                // switch, so a target that changed (for example a replayed
+                // journal) can never silently replace the source data.
+                try {
+                  verifyOpenedStore(migrationSource, fresh)
+                } catch (error) {
+                  const detail = error instanceof Error ? error.message : String(error)
+                  const stage = typeof error?.stage === 'string' && error.stage.length > 0 ? error.stage : 'verify-new'
+                  try { await fresh.close() } catch { /* best effort */ }
+                  removeCleanupMarker(targetDir)
+                  removeDatabaseFiles(targetDb)
+                  logger.warn?.(`daily-report: data directory migration failed at stage ${stage}: ${detail}`)
+                  sendJson(res, 500, {
+                    ok: false,
+                    code: 'data-dir-migration-failed',
+                    stage,
+                    detail,
+                    error: `the new database failed verification at stage ${stage}: ${detail}`,
                   })
                   return
                 }

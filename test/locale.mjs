@@ -25,8 +25,9 @@ const enKeys = keysOf(enStart)
 const used = new Set([
   ...[...src.matchAll(/\bt\(\s*(['"])([A-Za-z0-9_]+)\1/g)].map((m) => m[2]),
   // Keys reached indirectly through a lookup table (e.g. the repo-probe reason
-  // map) are referenced by their string value, not by a literal t('key') call.
-  ...[...src.matchAll(/'(repoReason[A-Za-z0-9_]+)'/g)].map((m) => m[1]),
+  // or migration-stage maps) are referenced by their string value, not by a
+  // literal t('key') call.
+  ...[...src.matchAll(/'(repoReason[A-Za-z0-9_]+|dbDataDirStage[A-Za-z0-9_]+)'/g)].map((m) => m[1]),
 ])
 
 const missingZh = [...used].filter((k) => !zhKeys.has(k))

@@ -316,6 +316,19 @@ const sandbox = {
         server.tmeet = { ...(server.tmeet ?? { last: null }), enabled: payload?.enabled === true }
         return reply(200, { ok: true, tmeet: server.tmeet })
       }
+      if (path === 'data-dir') {
+        if (server.dataDirFailure) return reply(server.dataDirFailure.status ?? 500, server.dataDirFailure.body)
+        const fallback = String(server.storage?.defaultDataDir ?? '/Users/liyu/.dsh/storages')
+        const dir = typeof payload?.dir === 'string' && payload.dir.trim() !== '' ? payload.dir.trim() : fallback
+        server.storage = {
+          ...server.storage,
+          dataDir: dir,
+          dbPath: `${dir}/daily_report.db`,
+          dataDirIsDefault: dir === fallback,
+          dataDirCustom: dir !== fallback,
+        }
+        return reply(200, { ok: true, dataDir: dir, dbPath: `${dir}/daily_report.db`, migrated: true })
+      }
       if (path === 'tmeet-login') {
         if (server.tmeetLoginPostFails) return reply(500, { ok: false, error: 'tmeet login boom' })
         if (payload?.action === 'start') {
@@ -640,12 +653,19 @@ function baseline(overrides = {}) {
     walBytes: 24752,
     exportDir: '/Users/liyu/Downloads',
     exportDirIsDefault: true,
+    dataDir: '/Users/liyu/.dsh/storages',
+    defaultDataDir: '/Users/liyu/.dsh/storages',
+    dataDirIsDefault: true,
+    dataDirCustom: false,
+    dataDirEditable: true,
+    envOverride: false,
     counts: { reports: 25, entries: 10, repos: 8, targets: 0, schedule: 1, tmeet: 1, preferences: 0 },
   }
   server.storageFails = false
   server.exportDirFails = false
   server.exportDirMissing = false
   server.revealFails = false
+  server.dataDirFailure = null
   reveals.length = 0
   server.failWith = ''
   server.listFails = false
@@ -4543,6 +4563,68 @@ console.log('panel: the export pane speaks English and needs no new read before 
   check('a missing export folder is not reported as saved in English', !hasText(rows, 'Export folder saved.') && !hasText(rows, 'Restored the default Downloads folder.') && rowsByClass(rows, 'dsh-dr-storagenotice').length === 0)
   server.exportDirMissing = false
   ctx.locale.active = 'zh'
+}
+
+console.log('panel: a failed data-folder move shows the real stage and system error')
+{
+  baseline()
+  ctx.locale.active = 'zh'
+  await renderTab({ fresh: true })
+  let rows = await openManagePane('导出')
+  const paneButtons = (list) => [...rowsByClass(list, 'dsh-dr-storageactions'), ...rowsByClass(list, 'dsh-dr-storagefield'), ...rowsByClass(list, 'dsh-dr-confirm')].flatMap((group) => buttonsOf(flatten(group)))
+  const dataDirInput = () => inputsOf(rows).find((n) => String(n.props?.id ?? '').includes('-data-dir'))
+  const detail = 'migration stage "rename" failed [EPERM]: EPERM: operation not permitted, rename \'D:\\test\\.daily_report.db.migrate-x.tmp\' -> \'D:\\test\\daily_report.db\''
+  check('the default data folder is shown with its default tag and change action', hasText(rows, '数据保存在：') && hasText(rows, '/Users/liyu/.dsh/storages · 默认位置') && paneButtons(rows).some((b) => textOf(b) === '更改目录'), textsOf(rows).filter((x) => x.includes('数据') || x.includes('storages')).join(' | '))
+  rows = await clickButton(paneButtons(rows).find((b) => textOf(b) === '更改目录'))
+  rows = await typeInto(dataDirInput(), 'D:\\test')
+  rows = await clickButton(paneButtons(rows).find((b) => textOf(b) === '保存并迁移'))
+  check('saving asks for explicit confirmation before posting', posts.filter((p) => p.path === 'data-dir').length === 0 && hasText(rows, '确认迁移'), posts.map((p) => p.path).join(' '))
+  server.dataDirFailure = {
+    status: 500,
+    body: {
+      ok: false,
+      code: 'data-dir-migration-failed',
+      stage: 'rename',
+      detail,
+      error: `data could not be migrated at stage rename: ${detail}`,
+    },
+  }
+  rows = await clickButton(paneButtons(rows).find((b) => textOf(b) === '确认迁移'))
+  await sleep(40); rows = await rerender()
+  const alert = rows.find((n) => n.props?.role === 'alert')
+  const alertText = textOf(alert ?? {})
+  check('the failed move posts the typed Windows path', JSON.stringify(posts.filter((p) => p.path === 'data-dir').pop()?.body) === JSON.stringify({ dir: 'D:\\test' }), JSON.stringify(posts.filter((p) => p.path === 'data-dir').map((p) => p.body)))
+  check('the alert keeps the migration guidance and appends the localized stage', alertText.includes('迁移数据失败，当前仍使用原来的数据目录') && alertText.includes('失败阶段：重命名到目标数据库'), alertText)
+  check('the alert shows the system error instead of swallowing it', alertText.includes('EPERM') && alertText.includes('operation not permitted') && alertText.includes('migration stage "rename" failed'), alertText)
+  check('the fixed generic sentence alone is not shown', alertText.trim() !== '迁移数据失败，当前仍使用原来的数据目录。请检查目标目录的权限和剩余空间后重试。', alertText)
+  check('the editor stays open with the typed value after the failure', dataDirInput()?.props?.value === 'D:\\test', String(dataDirInput()?.props?.value))
+  check('a failed move does not claim the data was migrated', !hasText(rows, '数据已迁移到') && rowsByClass(rows, 'dsh-dr-storagenotice').length === 0)
+  // The same host failure in English: translated stage label, raw system error.
+  ctx.locale.active = 'en'
+  rows = await renderTab({ fresh: true })
+  tabOf(rows, 'Settings')?.props?.onClick?.()
+  await sleep(10); rows = await rerender()
+  tabOf(rows, 'Export')?.props?.onClick?.()
+  await sleep(10); rows = await rerender()
+  rows = await clickButton(paneButtons(rows).find((b) => textOf(b) === 'Change folder'))
+  rows = await typeInto(dataDirInput(), 'D:\\test')
+  rows = await clickButton(paneButtons(rows).find((b) => textOf(b) === 'Save and move'))
+  rows = await clickButton(paneButtons(rows).find((b) => textOf(b) === 'Confirm move'))
+  await sleep(40); rows = await rerender()
+  const enAlert = rows.find((n) => n.props?.role === 'alert')
+  const enText = textOf(enAlert ?? {})
+  check('English shows the translated stage name and system error', enText.includes('Failed stage: rename the database into the target folder') && enText.includes('EPERM') && enText.includes('operation not permitted'), enText)
+  ctx.locale.active = 'zh'
+  await renderTab({ fresh: true })
+  rows = await openManagePane('导出')
+  // Once the host succeeds, the pane shows the new location and the success notice.
+  server.dataDirFailure = null
+  rows = await clickButton(paneButtons(rows).find((b) => textOf(b) === '更改目录'))
+  rows = await typeInto(dataDirInput(), 'D:\\test')
+  rows = await clickButton(paneButtons(rows).find((b) => textOf(b) === '保存并迁移'))
+  rows = await clickButton(paneButtons(rows).find((b) => textOf(b) === '确认迁移'))
+  await sleep(40); rows = await rerender()
+  check('a later successful move shows the success notice and the new folder', hasText(rows, '数据已迁移到 D:\\test。') && hasText(rows, 'D:\\test · 自定义位置') && !hasText(rows, '迁移数据失败'), textsOf(rows).filter((x) => x.includes('迁移') || x.includes('D:\\test')).join(' | '))
 }
 
 console.log('')

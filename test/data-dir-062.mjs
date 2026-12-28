@@ -21,11 +21,19 @@
  *   - the cleanup marker on the next start removes only the migrated old
  *     daily_report.db / -wal / -shm, keeps unrelated files, and retries after
  *     a failed cleanup (read-only directory) without breaking startup.
+ *   - migration failures keep a stable stage + system error (temp open/write/
+ *     verify/close, rename retries, marker, open-new, post-open verify-new),
+ *     roll back only the files the request owns, and never silently replace
+ *     the live store; residual target WAL/SHM/journal files are refused;
+ *   - legacy push records with error:null still migrate, and Windows drive
+ *     path/case semantics are deterministic on every host.
  *
  * Every scenario uses a private fake HOME and scratch DBs; the real ~/.dsh
  * store and the real profile are never opened or written.
  */
+import fs from 'node:fs'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { createRequire, syncBuiltinESMExports } from 'node:module'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
@@ -85,6 +93,7 @@ const pluginDir = installPluginCopy(SCRATCH)
 const plugin = await importFromCopy(pluginDir, 'index.js')
 const { openSqliteStore } = await importFromCopy(pluginDir, 'lib/sqlite-store.js')
 const { dailyReportDomain } = await importFromCopy(pluginDir, 'lib/domain.js')
+const { expandDataDir, sameDirectory, validateDataDirInput } = await importFromCopy(pluginDir, 'lib/data-dir.js')
 
 const STORES = ['reports', 'targets', 'repos', 'entries', 'schedule', 'tmeet', 'preferences']
 function accessor(store, name) {
@@ -184,6 +193,51 @@ async function postDir(handle, body, options) {
 function validFailure(label, res) {
   check(`[${label}] responds with an error status`, res.status >= 400, `status ${res.status} body ${res.text.slice(0, 160)}`)
   check(`[${label}] body is ok:false with an error`, res.json?.ok === false && typeof res.json?.error === 'string' && res.json.error.length > 0, res.text.slice(0, 200))
+}
+
+/** An Error shaped like a Node fs error, for Windows-semantics fault injection. */
+function fsFaultError(code, text, syscall, path, destination) {
+  const error = new Error(`${code}: ${text}, ${syscall} '${path}'${destination === undefined ? '' : ` -> '${destination}'`}`)
+  error.code = code
+  error.errno = -1
+  error.syscall = syscall
+  error.path = path
+  if (destination !== undefined) error.dest = destination
+  return error
+}
+
+/**
+ * Temporarily replace fs functions for the duration of `fn`. Each fault handler
+ * gets the original arguments and returns an Error to throw (or undefined to
+ * call the real function). `syncBuiltinESMExports` updates the named
+ * `import { … } from 'node:fs'` bindings used inside the plugin modules.
+ */
+async function withFsFaults(faults, fn) {
+  const names = Object.keys(faults)
+  const originals = {}
+  for (const name of names) {
+    originals[name] = fs[name]
+    fs[name] = function (...args) {
+      const injected = faults[name](...args)
+      if (injected instanceof Error) throw injected
+      return originals[name].apply(fs, args)
+    }
+  }
+  syncBuiltinESMExports()
+  try {
+    return await fn()
+  } finally {
+    for (const name of names) fs[name] = originals[name]
+    syncBuiltinESMExports()
+  }
+}
+
+/** The temporary database file(s) a migration builds beside the target. */
+function isMigrationTemp(path) {
+  return String(path).includes('.daily_report.db.migrate-')
+}
+function migrationLeftovers(dir) {
+  return existsSync(dir) ? readdirSync(dir).filter((name) => name.includes('.daily_report.db.migrate-')) : []
 }
 
 // ============================================================ A: precedence ===
@@ -738,6 +792,381 @@ async function checkSurvivors(h, customDir, customDb, defaultDir, unrelated, oth
   check('service is running on the live DB after cleanup', h.instance.service !== undefined && storage.dataDir === customDir && storage.dbPath === customDb, JSON.stringify({ dataDir: storage.dataDir, dbPath: storage.dbPath }))
 }
 
+// ============================ J: single-file temp database (Windows locks) ===
+async function scenarioTempDatabaseIsSingleFile() {
+  console.log('--- J. migration temp database stays single-file (no WAL sidecars) ---')
+  const { defaultDb } = setHome('nowal')
+  await seedDb(defaultDb)
+  const editor = createEditor()
+  const h = await mount({ editor })
+  const sourceBefore = dumpDb(defaultDb)
+
+  const probeDir = join(SCRATCH, 'nowal-data', 'probe')
+  const probePath = join(probeDir, 'probe.db')
+  let deleteMode = ''
+  let openNames = []
+  let closeNames = []
+  try {
+    const probe = openSqliteStore({ path: probePath, specs: dailyReportDomain.tables, journalMode: 'DELETE' })
+    await probe.preferences.put('probe', { value: ['work'] })
+    deleteMode = String(probe.db.prepare('PRAGMA journal_mode').get().journal_mode)
+    openNames = readdirSync(probeDir).sort()
+    probe.close()
+    closeNames = readdirSync(probeDir).sort()
+  } catch (error) {
+    check('DELETE-mode store can be opened and written', false, String(error?.stack ?? error))
+  }
+  check('journalMode DELETE is honoured (reported: delete)', deleteMode === 'delete', `reported ${JSON.stringify(deleteMode)}`)
+  same('no -wal/-shm sidecars while the DELETE-mode store is open and written', openNames, ['probe.db'])
+  same('no -wal/-shm sidecars after the DELETE-mode store closes', closeNames, ['probe.db'])
+
+  const targetDir = join(SCRATCH, 'nowal-data', 'target')
+  const targetDb = join(targetDir, 'daily_report.db')
+  const sidecarUnlinks = []
+  let res
+  await withFsFaults({
+    unlinkSync(path) {
+      const name = String(path)
+      if (isMigrationTemp(name) && (name.endsWith('-wal') || name.endsWith('-shm'))) {
+        sidecarUnlinks.push(name)
+        return fsFaultError('EBUSY', 'resource busy or locked (injected Windows lock)', 'unlink', name)
+      }
+      return undefined
+    },
+  }, async () => {
+    res = await postDir(h, { dir: targetDir })
+  })
+  check('migration succeeds although unlinking a temp sidecar would be EBUSY on Windows', res.status === 200 && res.json?.ok === true, `status ${res.status} body ${res.text.slice(0, 300)}`)
+  same('migration never attempts to unlink temp -wal/-shm sidecars', sidecarUnlinks, [])
+  check('the migrated DB exists and is intact', existsSync(targetDb) && JSON.stringify(dumpDb(targetDb)) === JSON.stringify(sourceBefore))
+  same('no temp files are left in the target dir', migrationLeftovers(targetDir), [])
+  same('config now points at the migrated folder', editor.config.dataDir, targetDir)
+  const { storage } = await getStorage(h)
+  same('running service switched to the migrated DB', storage.dbPath, targetDb)
+  await unmount(h)
+}
+
+// ==================== K: transient sharing violation on rename is retried ===
+async function scenarioTransientRenameRetry() {
+  console.log('--- K. transient sharing violation on rename is retried ---')
+  const { defaultDb } = setHome('rename-transient')
+  await seedDb(defaultDb)
+  const editor = createEditor()
+  const h = await mount({ editor })
+  const sourceBefore = dumpDb(defaultDb)
+  const targetDir = join(SCRATCH, 'rename-transient-data', 'target')
+  const targetDb = join(targetDir, 'daily_report.db')
+  let attempts = 0
+  let res
+  await withFsFaults({
+    renameSync(path, destination) {
+      if (isMigrationTemp(path) && String(destination) === targetDb) {
+        attempts += 1
+        if (attempts <= 2) return fsFaultError('EBUSY', 'resource busy or locked (injected transient lock)', 'rename', String(path), String(destination))
+      }
+      return undefined
+    },
+  }, async () => {
+    res = await postDir(h, { dir: targetDir })
+  })
+  check('migration succeeds after transient EBUSY rename failures', res.status === 200 && res.json?.ok === true && res.json?.migrated === true, `status ${res.status} body ${res.text.slice(0, 300)}`)
+  same('rename was retried until it succeeded', attempts, 3)
+  check('the target DB holds the full snapshot', existsSync(targetDb) && JSON.stringify(dumpDb(targetDb)) === JSON.stringify(sourceBefore))
+  check('the old DB still holds its data (cleanup is deferred)', JSON.stringify(dumpDb(defaultDb)) === JSON.stringify(sourceBefore))
+  same('no temp files remain after the retried rename', migrationLeftovers(targetDir), [])
+  same('config was saved after the retry', editor.config.dataDir, targetDir)
+  await unmount(h)
+}
+
+// ============ L: persistent rename failure is diagnostic and recoverable ===
+async function scenarioPersistentRenameFailure() {
+  console.log('--- L. persistent rename failure is diagnostic, leaves the old store usable ---')
+  const { defaultDir, defaultDb } = setHome('rename-fail')
+  await seedDb(defaultDb)
+  const editor = createEditor()
+  const h = await mount({ editor })
+  const sourceBefore = dumpDb(defaultDb)
+  const targetDir = join(SCRATCH, 'rename-fail-data', 'target')
+  const targetDb = join(targetDir, 'daily_report.db')
+  let attempts = 0
+  let res
+  await withFsFaults({
+    renameSync(path, destination) {
+      if (isMigrationTemp(path) && String(destination) === targetDb) {
+        attempts += 1
+        return fsFaultError('EPERM', 'operation not permitted (injected persistent lock)', 'rename', String(path), String(destination))
+      }
+      return undefined
+    },
+  }, async () => {
+    res = await postDir(h, { dir: targetDir })
+  })
+  check('persistent rename failure responds with an error', res.status === 500, `status ${res.status} body ${res.text.slice(0, 300)}`)
+  same('error code stays data-dir-migration-failed', res.json?.code, 'data-dir-migration-failed')
+  same('error carries the failing stage', res.json?.stage, 'rename')
+  check('error message names the stage, system code and underlying error', String(res.json?.error ?? '').includes('rename') && String(res.json?.error ?? '').includes('EPERM') && String(res.json?.error ?? '').includes('injected persistent lock'), JSON.stringify(res.json))
+  check('detail keeps the full stage error', typeof res.json?.detail === 'string' && res.json.detail.includes('EPERM') && res.json.detail.includes('injected persistent lock'), JSON.stringify(res.json))
+  same('rename was attempted the bounded number of times', attempts, 6)
+  check('config editor was never called', editor.calls.length === 0, `calls=${editor.calls.length}`)
+  same('config.dataDir is unchanged', editor.config.dataDir, '')
+  check('the target DB was not created', !existsSync(targetDb))
+  same('no temp files are left in the target dir', migrationLeftovers(targetDir), [])
+  same('source DB is untouched', dumpDb(defaultDb), sourceBefore)
+  let { storage } = await getStorage(h)
+  same('storage still points at the default DB', storage.dbPath, defaultDb)
+  same('storage still reports the default dir', storage.dataDir, defaultDir)
+  // The original store keeps serving writes after the failed move.
+  await h.service.saveEntry({ date: '2026-12-17', kind: 'done', text: '迁移失败后仍可写入' })
+  const afterFailedWrite = dumpDb(defaultDb)
+  check('a write through the running service succeeds after the failure', afterFailedWrite.entries.some(([key, value]) => key.startsWith('2026-12-17#') && value.text === '迁移失败后仍可写入'), JSON.stringify(afterFailedWrite.entries.map(([k]) => k)))
+  ;({ storage } = await getStorage(h))
+  same('storage counts include the new entry', storage.counts.entries, 2)
+  // Recovery on the same instance once the lock is gone.
+  const goodDir = join(SCRATCH, 'rename-fail-data', 'recovered')
+  const good = await postDir(h, { dir: goodDir })
+  check('a later migration succeeds once rename is possible again', good.status === 200 && good.json?.ok === true && good.json?.migrated === true, `status ${good.status} body ${good.text.slice(0, 300)}`)
+  check('recovered target holds the data written after the failed attempt', JSON.stringify(dumpDb(join(goodDir, 'daily_report.db'))) === JSON.stringify(afterFailedWrite))
+  await unmount(h)
+}
+
+// =================== M: cleanup-marker failure is diagnostic, rolls back ===
+async function scenarioMarkerFailure() {
+  console.log('--- M. cleanup-marker failure is diagnostic and rolls back the new DB ---')
+  const { defaultDir, defaultDb } = setHome('marker-fail')
+  await seedDb(defaultDb)
+  const editor = createEditor()
+  const h = await mount({ editor })
+  const sourceBefore = dumpDb(defaultDb)
+  const targetDir = join(SCRATCH, 'marker-fail-data', 'target')
+  const targetDb = join(targetDir, 'daily_report.db')
+  const marker = join(targetDir, '.daily-report-cleanup.json')
+  let res
+  await withFsFaults({
+    writeFileSync(path) {
+      if (String(path) === marker) return fsFaultError('EACCES', 'permission denied (injected marker failure)', 'open', String(path))
+      return undefined
+    },
+  }, async () => {
+    res = await postDir(h, { dir: targetDir })
+  })
+  check('marker failure responds with an error', res.status === 500, `status ${res.status}`)
+  same('error code stays data-dir-migration-failed', res.json?.code, 'data-dir-migration-failed')
+  same('error carries stage marker', res.json?.stage, 'marker')
+  check('error names the marker stage and system error', String(res.json?.error ?? '').includes('marker') && String(res.json?.error ?? '').includes('EACCES') && String(res.json?.error ?? '').includes('injected marker failure'), JSON.stringify(res.json))
+  check('detail keeps the system error', typeof res.json?.detail === 'string' && res.json.detail.includes('injected marker failure'), JSON.stringify(res.json))
+  check('the migrated target DB was rolled back', !existsSync(targetDb))
+  check('no marker was left behind', !existsSync(marker))
+  same('target dir is empty after rollback', existsSync(targetDir) ? readdirSync(targetDir) : [], [])
+  check('config editor was never called', editor.calls.length === 0, `calls=${editor.calls.length}`)
+  same('config.dataDir is unchanged', editor.config.dataDir, '')
+  same('source DB is untouched', dumpDb(defaultDb), sourceBefore)
+  const { storage } = await getStorage(h)
+  same('storage still points at the default DB', storage.dbPath, defaultDb)
+  same('storage still reports the default dir', storage.dataDir, defaultDir)
+  await h.service.saveEntry({ date: '2026-12-18', kind: 'done', text: '标记失败后仍可写入' })
+  const afterWrite = dumpDb(defaultDb)
+  check('the old store still accepts writes after the marker failure', afterWrite.entries.some(([key, value]) => key.startsWith('2026-12-18#') && value.text === '标记失败后仍可写入'))
+  await unmount(h)
+}
+
+// ============= N: opening the new DB failure is diagnostic, rolls back ===
+async function scenarioNewDatabaseOpenFailure() {
+  console.log('--- N. opening the new DB failure is diagnostic and rolls back ---')
+  const { defaultDir, defaultDb } = setHome('open-new-fail')
+  await seedDb(defaultDb)
+  const editor = createEditor()
+  const h = await mount({ editor })
+  const sourceBefore = dumpDb(defaultDb)
+  const targetDir = join(SCRATCH, 'open-new-fail-data', 'target')
+  const targetDb = join(targetDir, 'daily_report.db')
+  const marker = join(targetDir, '.daily-report-cleanup.json')
+  const require = createRequire(import.meta.url)
+  const { DatabaseSync } = require('node:sqlite')
+  const originalPrepare = DatabaseSync.prototype.prepare
+  let injected = 0
+  DatabaseSync.prototype.prepare = function (sql, ...rest) {
+    if (typeof sql === 'string' && /PRAGMA\s+journal_mode\s*=\s*WAL/i.test(sql)) {
+      injected += 1
+      throw fsFaultError('EACCES', 'unable to open database file (injected WAL failure)', 'prepare', String(sql))
+    }
+    return originalPrepare.call(this, sql, ...rest)
+  }
+  let res
+  try {
+    res = await postDir(h, { dir: targetDir })
+  } finally {
+    DatabaseSync.prototype.prepare = originalPrepare
+  }
+  check('open-new failure responds with an error', res.status === 500, `status ${res.status}`)
+  same('the fresh WAL open was attempted once (only after temp build/verify)', injected, 1)
+  same('error code stays data-dir-migration-failed', res.json?.code, 'data-dir-migration-failed')
+  same('error carries stage open-new', res.json?.stage, 'open-new')
+  check('error names the open-new stage and system error', String(res.json?.error ?? '').includes('open-new') && String(res.json?.error ?? '').includes('EACCES') && String(res.json?.error ?? '').includes('injected WAL failure'), JSON.stringify(res.json))
+  check('detail keeps the system error', typeof res.json?.detail === 'string' && res.json.detail.includes('injected WAL failure'), JSON.stringify(res.json))
+  check('the new DB was rolled back', !existsSync(targetDb))
+  check('the marker was rolled back', !existsSync(marker))
+  same('target dir is empty after rollback', existsSync(targetDir) ? readdirSync(targetDir) : [], [])
+  check('config editor was never called', editor.calls.length === 0, `calls=${editor.calls.length}`)
+  same('config.dataDir is unchanged', editor.config.dataDir, '')
+  same('source DB is untouched', dumpDb(defaultDb), sourceBefore)
+  const { storage } = await getStorage(h)
+  same('storage still points at the default DB', storage.dbPath, defaultDb)
+  same('storage still reports the default dir', storage.dataDir, defaultDir)
+  await h.service.saveEntry({ date: '2026-12-19', kind: 'done', text: '打开新库失败后仍可写入' })
+  check('the old store still accepts writes after the open-new failure', dumpDb(defaultDb).entries.some(([key, value]) => key.startsWith('2026-12-19#') && value.text === '打开新库失败后仍可写入'))
+  // Recovery after the failure source is gone.
+  const goodDir = join(SCRATCH, 'open-new-fail-data', 'recovered')
+  const good = await postDir(h, { dir: goodDir })
+  check('a later migration succeeds once the new DB can be opened', good.status === 200 && good.json?.ok === true && good.json?.migrated === true, `status ${good.status} body ${good.text.slice(0, 300)}`)
+  await unmount(h)
+}
+
+// ====== O: a target with only stale WAL/SHM/journal must be refused ======
+async function scenarioResidualTargetSidecars() {
+  console.log('--- O. residual target sidecars are refused before any write ---')
+  for (const suffix of ['-wal', '-shm', '-journal']) {
+    const label = `sidecar ${suffix}`
+    const { defaultDb } = setHome(`residual-${suffix.slice(1)}`)
+    await seedDb(defaultDb)
+    const editor = createEditor()
+    const h = await mount({ editor })
+    const sourceBefore = dumpDb(defaultDb)
+    const targetDir = join(SCRATCH, `residual-${suffix.slice(1)}-data`)
+    mkdirSync(targetDir, { recursive: true })
+    const targetDb = join(targetDir, 'daily_report.db')
+    const sidecar = `${targetDb}${suffix}`
+    writeFileSync(sidecar, 'stale journal bytes', 'utf8')
+    const res = await postDir(h, { dir: targetDir })
+    check(`[${label}] responds 409 without touching the target`, res.status === 409, `status ${res.status} body ${res.text.slice(0, 200)}`)
+    same(`[${label}] error code is data-dir-target-sidecars`, res.json?.code, 'data-dir-target-sidecars')
+    check(`[${label}] error names the residual file`, String(res.json?.error ?? '').includes(`daily_report.db${suffix}`), JSON.stringify(res.json))
+    check(`[${label}] the stale sidecar is left byte-for-byte intact`, existsSync(sidecar) && readFileSync(sidecar, 'utf8') === 'stale journal bytes')
+    check(`[${label}] no main database is created`, !existsSync(targetDb))
+    same(`[${label}] no migration temp or marker is left`, readdirSync(targetDir), [`daily_report.db${suffix}`])
+    same(`[${label}] config editor was never called`, editor.calls.length, 0)
+    same(`[${label}] config.dataDir is unchanged`, editor.config.dataDir, '')
+    same(`[${label}] source DB is untouched`, dumpDb(defaultDb), sourceBefore)
+    await unmount(h)
+  }
+}
+
+// ==== P: a corrupt source row reports table/key/stage and writes nothing ====
+async function scenarioSchemaFailureContext() {
+  console.log('--- P. schema failure names the table/key and leaves both DBs untouched ---')
+  const require = createRequire(import.meta.url)
+  const { DatabaseSync } = require('node:sqlite')
+  const { defaultDb } = setHome('schema-fail')
+  await seedDb(defaultDb)
+  const raw = new DatabaseSync(defaultDb)
+  const row = raw.prepare('SELECT record FROM reports WHERE key = ?').get('2026-12-15')
+  const bad = JSON.parse(row.record)
+  bad.stats.sessions = 'many'
+  raw.prepare('UPDATE reports SET record = ? WHERE key = ?').run(JSON.stringify(bad), '2026-12-15')
+  raw.close()
+  const sourceBefore = dumpDb(defaultDb)
+  const editor = createEditor()
+  const h = await mount({ editor })
+  const targetDir = join(SCRATCH, 'schema-fail-data')
+  const res = await postDir(h, { dir: targetDir })
+  check('schema failure responds 500', res.status === 500, `status ${res.status} body ${res.text.slice(0, 160)}`)
+  same('error code stays data-dir-migration-failed', res.json?.code, 'data-dir-migration-failed')
+  same('error stage is write', res.json?.stage, 'write')
+  check('error names table and row key', String(res.json?.error ?? '').includes('table reports row 2026-12-15 failed schema validation'), JSON.stringify(res.json))
+  check('detail keeps the schema reason', typeof res.json?.detail === 'string' && /schema validation/i.test(res.json.detail) && res.json.detail.includes('reports'), JSON.stringify(res.json))
+  check('no target database is created', !existsSync(join(targetDir, 'daily_report.db')))
+  same('no temp or marker is left in the target dir', existsSync(targetDir) ? readdirSync(targetDir) : [], [])
+  same('config editor was never called', editor.calls.length, 0)
+  same('source DB is untouched', dumpDb(defaultDb), sourceBefore)
+  await unmount(h)
+}
+
+// ===== Q: legacy push records with `error: null` are still migratable =====
+async function scenarioLegacyNullPushError() {
+  console.log('--- Q. legacy push records with error:null migrate unchanged ---')
+  const require = createRequire(import.meta.url)
+  const { DatabaseSync } = require('node:sqlite')
+  const { defaultDb } = setHome('legacy-null-push')
+  await seedDb(defaultDb)
+  const raw = new DatabaseSync(defaultDb)
+  const row = raw.prepare('SELECT record FROM reports WHERE key = ?').get('2026-12-15')
+  const record = JSON.parse(row.record)
+  record.pushes = [{ target: 't-1', ok: false, at: 1, error: null }]
+  raw.prepare('UPDATE reports SET record = ? WHERE key = ?').run(JSON.stringify(record), '2026-12-15')
+  raw.close()
+  const editor = createEditor()
+  const h = await mount({ editor })
+  const targetDir = join(SCRATCH, 'legacy-null-push-data')
+  const targetDb = join(targetDir, 'daily_report.db')
+  const res = await postDir(h, { dir: targetDir })
+  check('a legacy null push.error does not block migration', res.status === 200 && res.json?.ok === true && res.json?.migrated === true, `status ${res.status} body ${res.text.slice(0, 300)}`)
+  const migrated = dumpDb(targetDb)
+  same('the legacy push record survives byte-for-byte with error:null', migrated.reports.find(([key]) => key === '2026-12-15')?.[1]?.pushes, canonical([{ target: 't-1', ok: false, at: 1, error: null }]))
+  await unmount(h)
+}
+
+// ==== R: target altered after rename is caught by verify-new and rolled back ====
+async function scenarioOpenedTargetChanged() {
+  console.log('--- R. target changed after rename is caught by verify-new and rolled back ---')
+  const require = createRequire(import.meta.url)
+  const { DatabaseSync } = require('node:sqlite')
+  const { defaultDb } = setHome('verify-new-fail')
+  await seedDb(defaultDb)
+  const sourceBefore = dumpDb(defaultDb)
+  const editor = createEditor()
+  const h = await mount({ editor })
+  const targetDir = join(SCRATCH, 'verify-new-fail-data')
+  const targetDb = join(targetDir, 'daily_report.db')
+  const originalRename = fs.renameSync
+  let injected = 0
+  fs.renameSync = function (from, to) {
+    originalRename.call(fs, from, to)
+    if (String(to) === targetDb && isMigrationTemp(from)) {
+      const db = new DatabaseSync(targetDb)
+      try {
+        db.prepare('UPDATE schedule SET record = ? WHERE key = ?').run(JSON.stringify({ enabled: true, time: '07:30', updatedAt: 3 }), 'schedule')
+      } finally {
+        db.close()
+      }
+      injected += 1
+    }
+  }
+  syncBuiltinESMExports()
+  let res
+  try {
+    res = await postDir(h, { dir: targetDir })
+  } finally {
+    fs.renameSync = originalRename
+    syncBuiltinESMExports()
+  }
+  same('the target was altered exactly once after rename', injected, 1)
+  check('verify-new failure responds 500', res.status === 500, `status ${res.status} body ${res.text.slice(0, 200)}`)
+  same('error code stays data-dir-migration-failed', res.json?.code, 'data-dir-migration-failed')
+  same('error stage is verify-new', res.json?.stage, 'verify-new')
+  check('error and detail name the differing table', String(res.json?.error ?? '').includes('verify-new') && String(res.json?.detail ?? '').includes('table schedule: row schedule differs in the target'), JSON.stringify(res.json))
+  check('the altered target DB was rolled back', !existsSync(targetDb))
+  check('the cleanup marker was rolled back', !existsSync(join(targetDir, '.daily-report-cleanup.json')))
+  same('target dir is empty after rollback', existsSync(targetDir) ? readdirSync(targetDir) : [], [])
+  same('config editor was never called', editor.calls.length, 0)
+  same('config.dataDir is unchanged', editor.config.dataDir, '')
+  same('source DB is untouched', dumpDb(defaultDb), sourceBefore)
+  await h.service.saveEntry({ date: '2026-12-20', kind: 'done', text: 'verify-new 失败后仍可写入' })
+  check('the old store still accepts writes after verify-new failure', dumpDb(defaultDb).entries.some(([key, value]) => key.startsWith('2026-12-20#') && value.text === 'verify-new 失败后仍可写入'))
+  await unmount(h)
+}
+
+// ============ S: Windows path semantics are deterministic on macOS ============
+function scenarioWindowsPathSemantics() {
+  console.log('--- S. Windows drive paths and case-insensitive same-directory checks ---')
+  check('win32 treats D:/test/ and d:\\\\test as the same directory', sameDirectory('D:/test/', 'd:\\test', 'win32'))
+  check('win32 keeps different folders distinct', !sameDirectory('D:\\test', 'D:\\test2', 'win32'))
+  check('posix keeps case-sensitive paths distinct', !sameDirectory('/tmp/Test', '/tmp/test', 'darwin'))
+  const bad = validateDataDirInput('D:test')
+  check('drive-relative D:test is rejected with a slash hint', bad.ok === false && bad.error.includes('slash'))
+  const good = validateDataDirInput('D:\\test')
+  check('rooted D:\\\\test is accepted', good.ok === true && good.dir === 'D:\\test')
+  same('win32 expands d:/test/ to a canonical rooted path', expandDataDir('d:/test/', { platform: 'win32', home: 'C:\\Users\\zhouzhou' }), 'd:\\test')
+}
+
 // ======================================================================= main ===
 try {
   await scenarioPrecedence()
@@ -748,6 +1177,16 @@ try {
   await scenarioEnvOverrideRefuses()
   await scenarioSaveFailure()
   await scenarioCleanupMarker()
+  await scenarioTempDatabaseIsSingleFile()
+  await scenarioTransientRenameRetry()
+  await scenarioPersistentRenameFailure()
+  await scenarioMarkerFailure()
+  await scenarioNewDatabaseOpenFailure()
+  await scenarioResidualTargetSidecars()
+  await scenarioSchemaFailureContext()
+  await scenarioLegacyNullPushError()
+  await scenarioOpenedTargetChanged()
+  scenarioWindowsPathSemantics()
 } catch (error) {
   failures += 1
   console.log(`  FAIL unexpected exception — ${error?.stack ?? error}`)

@@ -22,6 +22,18 @@ window.__ModuleLoader__.load({
     const NS = 'daily-report'
     /** sessionStorage slot that carries a data-folder outcome across a plugin reload. */
     const DATA_DIR_NOTICE_KEY = 'dsh-daily-report.data-dir-notice'
+    /** Backend migration stages → dictionary keys for the failure detail. */
+    const DATA_DIR_STAGE_KEYS = Object.freeze({
+      'open-temp': 'dbDataDirStageOpenTemp',
+      write: 'dbDataDirStageWrite',
+      'close-temp': 'dbDataDirStageCloseTemp',
+      verify: 'dbDataDirStageVerify',
+      'close-verify': 'dbDataDirStageCloseVerify',
+      rename: 'dbDataDirStageRename',
+      marker: 'dbDataDirStageMarker',
+      'open-new': 'dbDataDirStageOpenNew',
+      'verify-new': 'dbDataDirStageVerifyNew',
+    })
 
     const zh = {
       title: '日报',
@@ -221,7 +233,7 @@ window.__ModuleLoader__.load({
       dbDataDirHint: '日报数据（SQLite 数据库 daily_report.db）保存在这个目录。更改后会先把现有数据复制到新目录并校验，再切换过去；旧目录里的数据库文件会在下次启动 DSH 时清理。恢复默认会把数据迁回默认目录。',
       dbDataDirPlaceholder: '输入数据目录路径，默认是 {dir}',
       dbDataDirPlaceholderGeneric: '输入数据目录的完整路径，例如 /Users/你/文档/日报数据 或 D:\\日报数据',
-      dbDataDirInvalid: '请输入有效的数据目录路径（最多 1024 个字符）。',
+      dbDataDirInvalid: '请输入有效的数据目录绝对路径（最多 1024 个字符；Windows 盘符后请带反斜杠，例如 D:\\test）。',
       dbDataDirEditLink: '更改目录',
       dbDataDirResetLink: '恢复默认',
       dbDataDirSave: '保存并迁移',
@@ -238,9 +250,22 @@ window.__ModuleLoader__.load({
       dbDataDirConfirmReset: '将把日报数据迁回默认目录 {dir}，同样先复制并校验再切换。',
       dbDataDirConfirmYes: '确认迁移',
       dbDataDirTargetExists: '目标目录里已经有 daily_report.db 文件。请换一个空目录，或先备份并移走那里的数据库。',
+      dbDataDirTargetSidecars: '目标目录里残留了数据库日志文件（daily_report.db-wal / -shm / -journal）。为避免旧日志覆盖新数据，已停止迁移；请先备份并移走这些文件，或换一个空目录后重试。',
       dbDataDirUnavailable: '当前环境无法保存配置，数据目录不能在这里更改。',
       dbDataDirUnusable: '无法创建或写入这个数据目录，请检查路径和权限后重试。',
       dbDataDirMigrationFailed: '迁移数据失败，当前仍使用原来的数据目录。请检查目标目录的权限和剩余空间后重试。',
+      dbDataDirMigrationDetail: '失败阶段：{stage}。系统错误：{detail}',
+      dbDataDirStageOpenTemp: '创建临时数据库',
+      dbDataDirStageWrite: '写入数据',
+      dbDataDirStageCloseTemp: '关闭临时数据库',
+      dbDataDirStageVerify: '校验新数据库',
+      dbDataDirStageCloseVerify: '关闭校验连接',
+      dbDataDirStageRename: '重命名到目标数据库',
+      dbDataDirStageMarker: '写入清理标记',
+      dbDataDirStageOpenNew: '打开新数据库',
+      dbDataDirStageVerifyNew: '校验打开后的新数据库',
+      dbDataDirStageUnknown: '未知阶段',
+      dbDataDirDetailUnknown: '未提供系统错误',
       dbDataDirSaveFailed: '新的数据目录设置没能保存。请检查配置后重试。',
       scheduleTitle: '每日定时',
       scheduleHint: '每天到点自动生成当天的日报，并推送给已启用的地址。按这台电脑的本地时间计算。',
@@ -597,7 +622,7 @@ window.__ModuleLoader__.load({
       dbDataDirHint: 'Report data (the SQLite database daily_report.db) lives in this folder. When you change it, the existing data is first copied to the new folder and verified, then the app switches over; the old database file is cleaned up at the next DSH start. Restoring the default moves the data back to the default folder.',
       dbDataDirPlaceholder: 'Enter a data folder path; the default is {dir}',
       dbDataDirPlaceholderGeneric: 'Enter the full data folder path, e.g. /Users/you/Documents/daily-data or D:\\daily-data',
-      dbDataDirInvalid: 'Enter a valid data folder path (at most 1024 characters).',
+      dbDataDirInvalid: 'Enter a valid absolute data folder path (at most 1024 characters; after a Windows drive letter include a backslash, e.g. D:\\test).',
       dbDataDirEditLink: 'Change folder',
       dbDataDirResetLink: 'Restore default',
       dbDataDirSave: 'Save and move',
@@ -614,9 +639,22 @@ window.__ModuleLoader__.load({
       dbDataDirConfirmReset: 'Report data will be moved back to the default folder {dir}, again copied and verified before switching.',
       dbDataDirConfirmYes: 'Confirm move',
       dbDataDirTargetExists: 'The target folder already contains daily_report.db. Choose an empty folder, or back up and move that database first.',
+      dbDataDirTargetSidecars: 'The target folder contains leftover database journal files (daily_report.db-wal / -shm / -journal). The move stopped so old journal data cannot overwrite the new copy; back up and move those files away, or choose an empty folder and try again.',
       dbDataDirUnavailable: 'Configuration cannot be saved in this environment, so the data folder cannot be changed here.',
       dbDataDirUnusable: 'The data folder cannot be created or written. Check the path and permissions and try again.',
       dbDataDirMigrationFailed: 'The data could not be moved; the current data folder is still in use. Check the target folder permissions and free space and try again.',
+      dbDataDirMigrationDetail: 'Failed stage: {stage}. System error: {detail}',
+      dbDataDirStageOpenTemp: 'open the temporary database',
+      dbDataDirStageWrite: 'write the rows',
+      dbDataDirStageCloseTemp: 'close the temporary database',
+      dbDataDirStageVerify: 'verify the new database',
+      dbDataDirStageCloseVerify: 'close the verification connection',
+      dbDataDirStageRename: 'rename the database into the target folder',
+      dbDataDirStageMarker: 'write the cleanup marker',
+      dbDataDirStageOpenNew: 'open the new database',
+      dbDataDirStageVerifyNew: 'verify the reopened target database',
+      dbDataDirStageUnknown: 'unknown stage',
+      dbDataDirDetailUnknown: 'no system error reported',
       dbDataDirSaveFailed: 'The new data folder setting could not be saved. Check the configuration and try again.',
       scheduleTitle: 'Daily schedule',
       scheduleHint: 'Build today’s report at the set time and deliver it to enabled push targets. Uses this computer’s local time.',
@@ -797,6 +835,8 @@ window.__ModuleLoader__.load({
     function apiFailure(parsed, status) {
       const failure = new Error(parsed?.error ?? `HTTP ${status}`)
       if (typeof parsed?.code === 'string' && parsed.code.length > 0) failure.code = parsed.code
+      if (typeof parsed?.stage === 'string' && parsed.stage.length > 0) failure.stage = parsed.stage
+      if (typeof parsed?.detail === 'string' && parsed.detail.length > 0) failure.detail = parsed.detail
       return failure
     }
 
@@ -983,9 +1023,23 @@ window.__ModuleLoader__.load({
       if (cause?.code === 'invalid-data-dir') return t('dbDataDirInvalid')
       if (cause?.code === 'data-dir-env-override') return t('dbDataDirEnvLocked')
       if (cause?.code === 'data-dir-target-exists') return t('dbDataDirTargetExists')
+      if (cause?.code === 'data-dir-target-sidecars') return t('dbDataDirTargetSidecars')
       if (cause?.code === 'data-dir-unavailable') return t('dbDataDirUnavailable')
       if (cause?.code === 'data-dir-unusable') return t('dbDataDirUnusable')
-      if (cause?.code === 'data-dir-migration-failed') return t('dbDataDirMigrationFailed')
+      if (cause?.code === 'data-dir-migration-failed') {
+        // Keep the actionable translated guidance, but append the failing stage
+        // and the real system error so a failure can be diagnosed. Both fields
+        // are optional so an older backend still produces the plain sentence.
+        const base = t('dbDataDirMigrationFailed')
+        const stage = typeof cause?.stage === 'string' ? cause.stage.trim() : ''
+        const detail = typeof cause?.detail === 'string' ? cause.detail.trim() : ''
+        if (stage.length === 0 && detail.length === 0) return base
+        const stageLabel = stage.length === 0
+          ? t('dbDataDirStageUnknown')
+          : (Object.prototype.hasOwnProperty.call(DATA_DIR_STAGE_KEYS, stage) ? t(DATA_DIR_STAGE_KEYS[stage]) : stage)
+        const detailText = detail.length === 0 ? t('dbDataDirDetailUnknown') : detail
+        return `${base} ${fill(t('dbDataDirMigrationDetail'), { stage: stageLabel, detail: detailText })}`
+      }
       if (cause?.code === 'data-dir-save-failed') return t('dbDataDirSaveFailed')
       // tmeet sync failures carry a stable `code`; map it instead of leaking the
       // raw server string, mirroring tmeetLoginFailureText.
