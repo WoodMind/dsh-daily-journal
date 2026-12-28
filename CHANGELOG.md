@@ -2,6 +2,19 @@
 
 版本号与 `package.json` 的 `version` 保持一致，封版时打 `v<version>` 标签。
 
+## 0.7.1 — 2026-12-28
+
+**CI 修复补发：在 `daily_report` 工具的输出 schema 中补齐 `export-ics` 的交接字段，用户可见功能与 0.7.0 相同。**
+
+### 修复
+
+- `daily_report` 工具 `export-ics` 的输出 schema 漏声明了 `mode` 与 `opened` 两个字段。非 macOS 平台（Windows、Linux 等）的「同步日历」只导出 `.ics` 并尝试交给系统默认日历应用打开，实际返回的 `data` 含 `mode: "ics"` 与 `opened`（是否成功交给默认应用），超出 schema 声明范围，导致 `test/host.mjs` 在 Linux 模拟环境下输出校验失败、0.7.0 的 CI 门禁未通过。现已在 `index.js` 的工具输出 schema 中显式声明 `mode: { type: "string" }` 与 `opened: { type: "boolean" }`，与实现及文档一致；macOS 写入日历的 `mode`/`action` 行为不变。
+- 无数据库结构、存储版本、配置项或用户数据迁移变化；已发布到 npm 的 0.7.0 不重发，以 0.7.1 补发。
+
+### 测试
+
+- `test/host.mjs` 新增 30 行回归断言：非 macOS `export-ics` 的真实输出包含 `mode`、`opened` 并通过输出 schema 校验；Linux 模拟 host 已 exit 0。
+
 ## 0.7.0 — 2026-12-28
 
 ### 数据目录

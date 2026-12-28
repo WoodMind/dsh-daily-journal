@@ -113,7 +113,7 @@ sh test/preview/shoot.sh [输出目录]   # 离线预览截图，默认写到 te
 | [CONTRIBUTING.md](CONTRIBUTING.md) | 贡献指南 |
 | [RELEASING.md](RELEASING.md) | 发布流程 |
 
-当前版本见 [package.json](package.json)（`0.7.0`）。
+当前版本见 [package.json](package.json)（`0.7.1`）。
 
 ## 第三方许可
 

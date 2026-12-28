@@ -1,6 +1,6 @@
 {
   "name": "dsh-daily-journal",
-  "version": "0.7.0",
+  "version": "0.7.1",
   "description": "Turns a day of DeepSeek Harness work into a categorized daily report in a right-sidebar tab or full page. Edit entries in place, export to Word or Markdown, sync calendar events, push to WeCom, Feishu or any webhook, and generate on a daily schedule.",
   "type": "module",
   "main": "index.js",
