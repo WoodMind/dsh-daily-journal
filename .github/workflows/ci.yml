@@ -1,0 +1,78 @@
+name: CI
+
+# Runs on every push to main and on every pull request.
+# Node.js 22/24: lib/sqlite-store.js uses the built-in `node:sqlite` driver
+# (DatabaseSync), which needs Node.js >= 22.5 and is unflagged from 22.13/23.4.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Read-only token: CI never needs to write to the repository.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Test (Node ${{ matrix.node }}, Ubuntu)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - node: 24 # LTS, the version this workflow is tuned for
+          - node: 22 # minimum line: node:sqlite without flags since 22.13 (setup-node picks the latest 22.x)
+    env:
+      # test/layout.mjs and test/heat-054-browser.mjs run pixel geometry checks
+      # only when a Chrome binary is found. A sentinel path makes that skip
+      # deterministic on hosted runners (some images ship Chrome); locally the
+      # same tests run through `npm test` without this variable.
+      CHROME_PATH: /nonexistent/chrome-for-ci
+      NO_COLOR: '1'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js ${{ matrix.node }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: Install package dependencies
+        # No lockfile is committed and every peer dependency is optional, so
+        # this is a no-op today; it keeps the workflow honest once package.json
+        # gains real dependencies.
+        run: npm install --no-audit --no-fund --no-package-lock
+
+      - name: Prepare @deepseek-ai/schemastery where the tests look for it
+        # index.js imports @deepseek-ai/schemastery (optional peer). The tests
+        # that load the real plugin (test/host.mjs, routing-050.mjs, tmeet*.mjs,
+        # export-061.mjs, report-edit.mjs, schedule-054.mjs) symlink it from
+        # ~/.dsh/profiles/desktop/node_modules, which exists on a machine with
+        # DSH installed but not on a hosted runner. Install the published package
+        # from the npm registry without touching package.json, then place it at
+        # that path. Keep this step after the install above: `npm install`
+        # prunes packages that are not in package.json.
+        run: |
+          set -euo pipefail
+          npm install --no-save --no-audit --no-fund --no-package-lock @deepseek-ai/schemastery@3.21.0
+          mkdir -p "$HOME/.dsh/profiles/desktop/node_modules/@deepseek-ai"
+          ln -sfn "$GITHUB_WORKSPACE/node_modules/@deepseek-ai/schemastery" \
+            "$HOME/.dsh/profiles/desktop/node_modules/@deepseek-ai/schemastery"
+          node -e "import('@deepseek-ai/schemastery').then((m) => console.log('schemastery resolved:', typeof m.default === 'function'))"
+
+      - name: Check release metadata consistency
+        # package.json version == newest CHANGELOG.md version heading ==
+        # docs/market/index.json entry for this plugin. A `## 未发布` section on
+        # top of CHANGELOG.md is skipped. See RELEASING.md.
+        run: npm run check:release
+
+      - name: "Test (CI-safe entry: same list as npm test, macOS-only QR test skipped)"
+        run: npm run test:ci

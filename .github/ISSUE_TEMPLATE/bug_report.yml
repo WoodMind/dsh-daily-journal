@@ -1,0 +1,94 @@
+name: 问题反馈 / Bug report
+description: 报告插件运行异常、界面错误或数据问题
+title: "[Bug] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！提交前请先看 [README](https://github.com/WoodMind/dsh-daily-journal#readme) 与 [CHANGELOG](https://github.com/WoodMind/dsh-daily-journal/blob/main/CHANGELOG.md)。
+
+        > **请勿粘贴任何敏感信息**：Token、授权链接、Cookie、webhook 完整地址、个人日报正文、`daily_report.db*` 数据库或其导出文件。日志与截图请先脱敏（打码或用占位符替换）。
+
+        安全漏洞请不要公开开 issue，按 [CONTRIBUTING 的「隐私与安全」](https://github.com/WoodMind/dsh-daily-journal/blob/main/CONTRIBUTING.md#隐私与安全) 私下联系维护者。
+  - type: input
+    id: plugin-version
+    attributes:
+      label: 插件版本
+      description: 插件设置页、市场条目或 package.json 中的版本号
+      placeholder: "0.6.4"
+    validations:
+      required: true
+  - type: input
+    id: dsh-version
+    attributes:
+      label: DeepSeek Harness 版本
+      description: 在 DSH 关于页或安装包信息中查看
+      placeholder: "0.4.0-rc.1"
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: 操作系统与 Node.js 版本
+      placeholder: "macOS 15.2 (Apple Silicon) / Node 22.23.5"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: 问题涉及的模块
+      options:
+        - 安装 / 加载 / 升级
+        - 日报生成 / 内容
+        - 右侧栏面板与交互
+        - 导出（Word / Markdown / CSV / Excel）
+        - 推送（企业微信 / 飞书 / Webhook）
+        - 日历（macOS 日历）
+        - 定时生成
+        - 腾讯会议（tmeet）
+        - 设置 / 数据存储 / 备份恢复
+        - 其他
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 打开 …
+        2. 点击 …
+        3. 看到 …
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: 预期结果
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果
+      description: 有报错信息或截图可以直接贴（请先去掉敏感内容）
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 脱敏后的日志或补充信息（可选）
+      description: 例如 `node --version`、`npm run check:release` 的输出。不要粘贴 webhook 地址、授权链接、Token、Cookie、个人日报内容或数据库文件。
+      render: text
+    validations:
+      required: false
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: 提交前确认
+      options:
+        - label: 我已确认以上内容不包含密钥、Token、授权链接、webhook 地址、个人日报内容或数据库文件
+          required: true
+        - label: 我已搜索现有 issue，没有发现重复问题
+          required: true
+        - label: 这不是安全漏洞（安全漏洞请私下报告，不要公开开 issue）
+          required: true

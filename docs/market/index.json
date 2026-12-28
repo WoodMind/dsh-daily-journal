@@ -12,8 +12,8 @@
         "zh": "DSH 日报"
       },
       "description": {
-        "en": "Turns a day of DeepSeek Harness work into a Markdown report in a right-sidebar tab, organized by built-in or custom categories, with session counts and git commits. Each report detail item can be edited in place, manual entries can be edited too, and an optional advanced full-Markdown editor is available; export to Word or Markdown, write category-scoped all-day Calendar events, push category-scoped reports to WeCom, Feishu or any webhook, and build itself daily.",
-        "zh": "把一天的工作汇成右侧栏里的一页 Markdown 日报：按内置或自定义分类组织，列出会话、git 提交与可编辑的手写事项，明细可逐条原位编辑，也保留可选的整篇 Markdown 高级编辑与一键恢复自动生成。可导出 Word 或 Markdown、按分类写入日历全天事件、按分类推送到企业微信/飞书/任意 webhook，并按天自动生成。"
+        "en": "Turns a day of DeepSeek Harness work into a categorized daily report in a right-sidebar tab or full page. Edit entries in place, export to Word or Markdown, sync calendar events, push to WeCom, Feishu or any webhook, and generate on a daily schedule.",
+        "zh": "把 DeepSeek Harness 一天的工作痕迹汇成右侧栏或整页的分类日报。支持逐条原位编辑、导出 Word / Markdown、同步日历、推送至企业微信 / 飞书 / 任意 webhook，并可每天定时生成。"
       },
       "author": "WoodMind",
       "homepage": "https://github.com/WoodMind/dsh-daily-journal#readme",

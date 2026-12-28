@@ -1434,7 +1434,7 @@ export async function apply(ctx, config) {
               },
               date: {
                 type: 'string',
-                description: 'Target day as YYYY-MM-DD. Defaults to yesterday for "build" and today for the rest.',
+                description: 'Target day as YYYY-MM-DD. Defaults to yesterday for "build" and "export-ics", today for the rest.',
               },
               dir: {
                 type: 'string',

@@ -1,0 +1,72 @@
+name: Release
+
+# Creates the GitHub Release for a version tag that was pushed to origin.
+#
+# Trigger: pushing an annotated tag `vX.Y.Z` (see RELEASING.md).
+# The workflow:
+#   1. verifies the tag against the tagged commit: package.json version,
+#      newest CHANGELOG.md version heading and docs/market/index.json must all
+#      be X.Y.Z, and the tag must be vX.Y.Z and annotated. Any mismatch fails
+#      the job and no Release is created (the tag itself is left alone — never
+#      move a published tag; ship a patch release instead).
+#   2. extracts that CHANGELOG section as the release notes.
+#   3. creates the GitHub Release with the built-in GITHUB_TOKEN, idempotently:
+#      if a Release for the tag already exists it skips instead of failing.
+#
+# No third-party actions and no custom secrets: only actions/checkout,
+# actions/setup-node and the token GitHub provides automatically. The npm
+# publish is a separate manual step and is NOT done here.
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: GitHub Release ${{ github.ref_name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout tagged commit (full history for tags)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Verify tag matches package.json, CHANGELOG.md and docs/market/index.json
+        # Fails when GITHUB_REF_NAME (the pushed tag) differs from
+        # v<package.json version>, when the tag is not annotated, when the
+        # newest CHANGELOG version heading is not the package version, or when
+        # the market index does not list that version. `## 未发布` is skipped.
+        run: node tools/check-release.mjs --tag
+
+      - name: Extract release notes from CHANGELOG.md
+        run: node tools/check-release.mjs --notes > "$RUNNER_TEMP/release-notes.md"
+
+      - name: Create GitHub Release (skipped when it already exists)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "GitHub Release $tag already exists — nothing to do."
+            exit 0
+          fi
+          gh release create "$tag" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "$tag" \
+            --notes-file "$RUNNER_TEMP/release-notes.md" \
+            --verify-tag

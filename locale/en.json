@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Daily Report",
-    "description": "Fold a day of work — sessions, file changes, git commits, todos — into one readable report, and put it in macOS Calendar. Left-sidebar page, hand-written entries, commits from directories you name, Markdown / Word / .ics export, webhook / WeCom / Feishu push, and optional Tencent Meeting notes from finished meetings.",
+    "description": "Turns a day of DeepSeek Harness work into a categorized daily report in a right-sidebar tab or full page. Edit entries in place, export to Word or Markdown, sync calendar events, push to WeCom, Feishu or any webhook, and generate on a daily schedule.",
     "detail": "docs/DETAIL.md"
   }
 }

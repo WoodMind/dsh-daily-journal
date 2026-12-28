@@ -2,6 +2,18 @@
 
 版本号与 `package.json` 的 `version` 保持一致，封版时打 `v<version>` 标签。
 
+## 未发布
+
+### 文档与维护
+
+- 重写 `README.md`：按核心能力、安装、快速上手、配置、数据与备份、环境要求与已知限制、开发与测试、文档导航重新组织；移除逐版本过程记录，修正设置页签名称与 DSH 兼容范围说明。
+- 精简插件概述：更新 `package.json` 的 `description`、`locale/zh.json` 与 `locale/en.json` 的 `meta.description`，同步 `docs/market/index.json` 与 `.github/market-entry.yml` 的中英文描述。
+- 新增 GitHub 维护规范：CI 工作流（Node 22 / 24）、tag 触发自动创建 GitHub Release、Issue 表单、PR 模板、`CONTRIBUTING.md` 与 `RELEASING.md`。
+- 新增 `npm run check:release`（三处版本号与 tag 一致性校验）和 `npm run test:ci`（复用 `npm test` 清单并适配 CI 平台差异）。
+- `reports/` 内部验证截图与日志不再纳入版本控制（`.gitignore` 忽略，本地文件保留）。
+- 修正 `daily_report` 工具的 `date` 参数说明：`export-ics` 与 `build` 一样默认昨天，其余 action 默认今天（与实现和 README 对齐）。
+- `check:release` 解析 CHANGELOG 时跳过 Markdown 围栏代码块内的 `##` 行，避免发布说明被截断；新增 `test/release-check.mjs` 回归用例并接入 `npm test`。
+
 ## 0.6.4 — 2026-12-28
 
 **DeepSeek Harness 0.4.0-rc.1 兼容补发：扩展 peer 版本范围，用户可见功能与 0.6.3 相同。**

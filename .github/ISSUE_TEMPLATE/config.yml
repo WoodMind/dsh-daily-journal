@@ -1,0 +1,9 @@
+# 未使用表单模板时，引导用户走 Bug / 功能建议表单，而不是空白 issue
+blank_issues_enabled: false
+contact_links:
+  - name: 使用文档（README）
+    url: https://github.com/WoodMind/dsh-daily-journal#readme
+    about: 安装、配置、导出、推送、日历与常见问题先看这里
+  - name: 更新记录（CHANGELOG）
+    url: https://github.com/WoodMind/dsh-daily-journal/blob/main/CHANGELOG.md
+    about: 查看每个版本改了什么、升级注意事项
