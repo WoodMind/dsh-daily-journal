@@ -20,6 +20,8 @@ window.__ModuleLoader__.load({
     const KIND = 'daily-report'
     /** Locale namespace for this plugin's copy. */
     const NS = 'daily-report'
+    /** sessionStorage slot that carries a data-folder outcome across a plugin reload. */
+    const DATA_DIR_NOTICE_KEY = 'dsh-daily-report.data-dir-notice'
 
     const zh = {
       title: '日报',
@@ -75,6 +77,8 @@ window.__ModuleLoader__.load({
       exportIcs: '同步日历',
       icsTo: '日历已写入,文件在',
       icsFailed: '日历未写入',
+      icsExportedOpened: '已导出并打开默认日历应用，文件在',
+      icsExportedManual: '已导出 .ics 文件，可双击打开或手动导入日历应用，文件在',
       checking: '正在检查……',
       badLabel: '有问题',
       emptyReport: '导出、日历和推送都要先生成日报。',
@@ -85,7 +89,7 @@ window.__ModuleLoader__.load({
       statsCommits: '提交',
       workingBuild: '正在生成……',
       workingExport: '正在导出……',
-      workingCalendar: '正在同步日历……',
+      workingCalendar: '正在导出日历……',
       workingPush: '正在推送……',
       workingSave: '正在保存……',
       workingRemove: '正在删除……',
@@ -104,8 +108,8 @@ window.__ModuleLoader__.load({
       errForbidden: '请求被拒绝：面板没有拿到会话凭据。刷新页面再试。',
       errNotFound: '找不到这一天的日报。',
       errNetwork: '连不上本机服务。请确认 DSH 还在运行。',
-      errCalendar: '日历写入失败。通常是 macOS 缺少自动化权限:系统设置 → 隐私与安全性 → 自动化。',
-      errNoCalendar: '只有 macOS 能写入日历。',
+      errCalendar: '日历写入失败。在 macOS 上通常是缺少自动化权限:系统设置 → 隐私与安全性 → 自动化。',
+      errNoCalendar: '无法直接写入系统日历。请使用导出的 .ics 文件：双击它，或在日历应用中手动导入。',
       errEmptyText: '内容不能为空。',
       errTextTooLong: '一条录入最多 500 字，请拆成多条。',
       errGeneric: '操作失败',
@@ -170,7 +174,7 @@ window.__ModuleLoader__.load({
       tabTmeet: '会议',
       tabStorage: '导出',
       storageTitle: '日报存在哪里、导出去哪',
-      storageHint: '这里能看到日报文件存在本机哪里、导出的文件放到哪个文件夹。只读信息，不会改动任何内容。',
+      storageHint: '这里能看到日报文件存在本机哪里、导出的文件放到哪个文件夹。数据目录和导出文件夹也可以在这里更改，日报内容始终保存在本机。',
       dbBlockTitle: '已保存的内容（只读）',
       dbPathLabel: '数据文件位置（备份/求助时给客服看）',
       dbPathMissing: '你还没有生成过日报，所以暂时还没有保存的数据文件。生成第一份日报后这里会显示。',
@@ -210,6 +214,34 @@ window.__ModuleLoader__.load({
       dbRevealDir: '打开文件夹',
       dbExportDirResetLink: '改回默认',
       dbExportDirEditLink: '修改路径',
+      dbDataDirLabel: '数据目录',
+      dbDataDirCurrent: '数据保存在：',
+      dbDataDirDefaultTag: '默认位置',
+      dbDataDirCustomTag: '自定义位置',
+      dbDataDirHint: '日报数据（SQLite 数据库 daily_report.db）保存在这个目录。更改后会先把现有数据复制到新目录并校验，再切换过去；旧目录里的数据库文件会在下次启动 DSH 时清理。恢复默认会把数据迁回默认目录。',
+      dbDataDirPlaceholder: '输入数据目录路径，默认是 {dir}',
+      dbDataDirPlaceholderGeneric: '输入数据目录的完整路径，例如 /Users/你/文档/日报数据 或 D:\\日报数据',
+      dbDataDirInvalid: '请输入有效的数据目录路径（最多 1024 个字符）。',
+      dbDataDirEditLink: '更改目录',
+      dbDataDirResetLink: '恢复默认',
+      dbDataDirSave: '保存并迁移',
+      dbDataDirSaving: '正在迁移…',
+      dbDataDirEnvLocked: '数据目录由环境变量 DSH_DAILY_REPORT_DB 指定，界面里不能更改。要调整请修改这个环境变量后重启 DSH。',
+      dbDataDirReadOnly: '暂时无法更改数据目录（存储信息未读取或当前环境不允许修改）。',
+      dbDataDirFailed: '更改数据目录失败：{error}',
+      dbDataDirMigrated: '数据已迁移到 {dir}。',
+      dbDataDirSwitched: '数据目录已切换为 {dir}。',
+      dbDataDirUnchanged: '数据目录没有变化：{dir}。',
+      dbDataDirRestored: '已恢复默认数据目录：{dir}。',
+      dbDataDirRestoredMigrated: '已恢复默认数据目录，数据已迁移到 {dir}。',
+      dbDataDirConfirmSave: '将把日报数据迁移到 {dir}：先复制并校验新数据库，成功后再切换；旧目录里的数据库文件会在下次启动 DSH 时清理。',
+      dbDataDirConfirmReset: '将把日报数据迁回默认目录 {dir}，同样先复制并校验再切换。',
+      dbDataDirConfirmYes: '确认迁移',
+      dbDataDirTargetExists: '目标目录里已经有 daily_report.db 文件。请换一个空目录，或先备份并移走那里的数据库。',
+      dbDataDirUnavailable: '当前环境无法保存配置，数据目录不能在这里更改。',
+      dbDataDirUnusable: '无法创建或写入这个数据目录，请检查路径和权限后重试。',
+      dbDataDirMigrationFailed: '迁移数据失败，当前仍使用原来的数据目录。请检查目标目录的权限和剩余空间后重试。',
+      dbDataDirSaveFailed: '新的数据目录设置没能保存。请检查配置后重试。',
       scheduleTitle: '每日定时',
       scheduleHint: '每天到点自动生成当天的日报，并推送给已启用的地址。按这台电脑的本地时间计算。',
       scheduleEnabledLabel: '自动生成日报',
@@ -421,6 +453,8 @@ window.__ModuleLoader__.load({
       exportIcs: 'To Calendar',
       icsTo: 'Calendar updated, file at',
       icsFailed: 'Calendar not updated',
+      icsExportedOpened: 'Calendar file exported and opened in the default calendar app, file at',
+      icsExportedManual: 'Calendar file (.ics) exported — double-click it or import it manually into your calendar app, file at',
       checking: 'Checking…',
       badLabel: 'has issues',
       emptyReport: 'Export, Calendar and push all need a report first.',
@@ -431,7 +465,7 @@ window.__ModuleLoader__.load({
       statsCommits: 'commits',
       workingBuild: 'Building…',
       workingExport: 'Exporting…',
-      workingCalendar: 'Updating Calendar…',
+      workingCalendar: 'Exporting calendar…',
       workingPush: 'Pushing…',
       workingSave: 'Saving…',
       workingRemove: 'Removing…',
@@ -450,8 +484,8 @@ window.__ModuleLoader__.load({
       errForbidden: 'The request was rejected: the panel has no session credentials. Reload and try again.',
       errNotFound: 'No report found for that day.',
       errNetwork: 'Could not reach the local service. Check that DSH is still running.',
-      errCalendar: 'Calendar write failed. Usually macOS automation permission is missing: Settings → Privacy & Security → Automation.',
-      errNoCalendar: 'Only macOS can be written to Calendar.',
+      errCalendar: 'Calendar write failed. On macOS this usually means automation permission is missing: Settings → Privacy & Security → Automation.',
+      errNoCalendar: 'The system calendar cannot be written directly. Use the exported .ics file instead: double-click it or import it manually into your calendar app.',
       errEmptyText: 'The text cannot be empty.',
       errTextTooLong: 'An entry can be at most 500 characters; split it into several entries.',
       errGeneric: 'Something went wrong',
@@ -516,7 +550,7 @@ window.__ModuleLoader__.load({
       tabTmeet: 'Meetings',
       tabStorage: 'Export',
       storageTitle: 'Where reports live and where exports go',
-      storageHint: 'See where your report files live on this computer and which folder exported files go to. Read-only — nothing here is modified.',
+      storageHint: 'See where your report files live on this computer and which folder exported files go to. You can change the data folder and the export folder here; your report content always stays on this computer.',
       dbBlockTitle: 'Saved content (read-only)',
       dbPathLabel: 'Data file location (for backups or support)',
       dbPathMissing: 'You have not built a report yet, so there is no saved data file yet. It will appear here after the first report is built.',
@@ -556,6 +590,34 @@ window.__ModuleLoader__.load({
       dbRevealDir: 'Open folder',
       dbExportDirResetLink: 'Back to default',
       dbExportDirEditLink: 'Change path',
+      dbDataDirLabel: 'Data folder',
+      dbDataDirCurrent: 'Data is stored in: ',
+      dbDataDirDefaultTag: 'default location',
+      dbDataDirCustomTag: 'custom location',
+      dbDataDirHint: 'Report data (the SQLite database daily_report.db) lives in this folder. When you change it, the existing data is first copied to the new folder and verified, then the app switches over; the old database file is cleaned up at the next DSH start. Restoring the default moves the data back to the default folder.',
+      dbDataDirPlaceholder: 'Enter a data folder path; the default is {dir}',
+      dbDataDirPlaceholderGeneric: 'Enter the full data folder path, e.g. /Users/you/Documents/daily-data or D:\\daily-data',
+      dbDataDirInvalid: 'Enter a valid data folder path (at most 1024 characters).',
+      dbDataDirEditLink: 'Change folder',
+      dbDataDirResetLink: 'Restore default',
+      dbDataDirSave: 'Save and move',
+      dbDataDirSaving: 'Moving…',
+      dbDataDirEnvLocked: 'The data folder is set by the DSH_DAILY_REPORT_DB environment variable and cannot be changed here. Change that variable and restart DSH.',
+      dbDataDirReadOnly: 'The data folder cannot be changed right now (storage information is unavailable or changes are not allowed here).',
+      dbDataDirFailed: 'Could not change the data folder: {error}',
+      dbDataDirMigrated: 'Data moved to {dir}.',
+      dbDataDirSwitched: 'Data folder changed to {dir}.',
+      dbDataDirUnchanged: 'Data folder unchanged: {dir}.',
+      dbDataDirRestored: 'Restored the default data folder: {dir}.',
+      dbDataDirRestoredMigrated: 'Restored the default data folder and moved the data to {dir}.',
+      dbDataDirConfirmSave: 'Report data will be moved to {dir}: the new database is copied and verified first, then the app switches over; the old database file is cleaned up at the next DSH start.',
+      dbDataDirConfirmReset: 'Report data will be moved back to the default folder {dir}, again copied and verified before switching.',
+      dbDataDirConfirmYes: 'Confirm move',
+      dbDataDirTargetExists: 'The target folder already contains daily_report.db. Choose an empty folder, or back up and move that database first.',
+      dbDataDirUnavailable: 'Configuration cannot be saved in this environment, so the data folder cannot be changed here.',
+      dbDataDirUnusable: 'The data folder cannot be created or written. Check the path and permissions and try again.',
+      dbDataDirMigrationFailed: 'The data could not be moved; the current data folder is still in use. Check the target folder permissions and free space and try again.',
+      dbDataDirSaveFailed: 'The new data folder setting could not be saved. Check the configuration and try again.',
       scheduleTitle: 'Daily schedule',
       scheduleHint: 'Build today’s report at the set time and deliver it to enabled push targets. Uses this computer’s local time.',
       scheduleEnabledLabel: 'Build the daily report automatically',
@@ -916,6 +978,15 @@ window.__ModuleLoader__.load({
       // actionable sentence (apiFailure puts parsed.error in message), so show
       // it; only fall back when it is missing.
       if (cause?.code === 'export-dir-failed') return raw.length > 0 ? raw : t('dbExportDirInvalid')
+      // Data folder refusals and failures carry stable codes; show the sentence
+      // that tells the reader what to do instead of the host's English prose.
+      if (cause?.code === 'invalid-data-dir') return t('dbDataDirInvalid')
+      if (cause?.code === 'data-dir-env-override') return t('dbDataDirEnvLocked')
+      if (cause?.code === 'data-dir-target-exists') return t('dbDataDirTargetExists')
+      if (cause?.code === 'data-dir-unavailable') return t('dbDataDirUnavailable')
+      if (cause?.code === 'data-dir-unusable') return t('dbDataDirUnusable')
+      if (cause?.code === 'data-dir-migration-failed') return t('dbDataDirMigrationFailed')
+      if (cause?.code === 'data-dir-save-failed') return t('dbDataDirSaveFailed')
       // tmeet sync failures carry a stable `code`; map it instead of leaking the
       // raw server string, mirroring tmeetLoginFailureText.
       if (cause?.code === 'not-logged-in') return t('tmeetNotLoggedIn')
@@ -3961,9 +4032,10 @@ html.dark .dsh-dr-menu-range-inputs input[type="date"]::-webkit-calendar-picker-
       const [entriesPending, setEntriesPending] = useState(false)
       const [entriesError, setEntriesError] = useState('')
       const [settings, setSettings] = useState(undefined)
-      // 0.6.x storage pane: the read-only storage report, the export folder
-      // draft and their independent busy/error/notice lines. Loading is lazy:
-      // only when the storage pane is opened, so other panes never pay for it.
+      // 0.6.x storage pane: the storage report (data folder, database metadata),
+      // the export folder draft and their independent busy/error/notice lines.
+      // Loading is lazy: only when the storage pane is opened, so other panes
+      // never pay for it.
       const [storage, setStorage] = useState(undefined)
       const [storageError, setStorageError] = useState('')
       const [storageLoading, setStorageLoading] = useState(false)
@@ -3977,6 +4049,16 @@ html.dark .dsh-dr-menu-range-inputs input[type="date"]::-webkit-calendar-picker-
       const [exportDirError, setExportDirError] = useState('')
       const [exportDirNotice, setExportDirNotice] = useState('')
       const [storageNotice, setStorageNotice] = useState('')
+      const [dataDirDraft, setDataDirDraft] = useState('')
+      // Whether the data-folder path input is revealed, plus its own busy,
+      // error and notice lines. Saving may reload the plugin, so the outcome is
+      // also parked in sessionStorage until the storage pane is shown again.
+      const [dataDirEditing, setDataDirEditing] = useState(false)
+      const [dataDirBusy, setDataDirBusy] = useState(false)
+      const [dataDirError, setDataDirError] = useState('')
+      const [dataDirNotice, setDataDirNotice] = useState('')
+      // '' | 'save' | 'reset': a data move waits for an explicit confirmation.
+      const [dataDirConfirm, setDataDirConfirm] = useState('')
       const [schedEnabled, setSchedEnabled] = useState(true)
       const [schedTime, setSchedTime] = useState('09:00')
       const [tmeet, setTmeet] = useState(undefined)
@@ -4021,6 +4103,8 @@ html.dark .dsh-dr-menu-range-inputs input[type="date"]::-webkit-calendar-picker-
       const [fallbackRef] = useState(() => ({ current: '' }))
       const [timer] = useState(() => ({ id: null }))
       const [addLock] = useState(() => ({ active: false }))
+      const [dataDirLock] = useState(() => ({ active: false }))
+      const [dataDirTimer] = useState(() => ({ id: null }))
       const [sheetFrom] = useState(() => ({ current: '' }))
       // Full-report editing (0.5.1): a sheet of its own so the existing quick-add
       // sheet stays exactly as it was.
@@ -4072,7 +4156,8 @@ html.dark .dsh-dr-menu-range-inputs input[type="date"]::-webkit-calendar-picker-
 
       useEffect(() => () => {
         if (timer.id !== null) { clearTimeout(timer.id); timer.id = null }
-      }, [timer])
+        if (dataDirTimer.id !== null) { clearTimeout(dataDirTimer.id); dataDirTimer.id = null }
+      }, [timer, dataDirTimer])
 
       const act = useCallback(async (label, run) => {
         setBusy(label)
@@ -4174,7 +4259,11 @@ html.dark .dsh-dr-menu-range-inputs input[type="date"]::-webkit-calendar-picker-
       // The host answers with the database location, its size, per-table row
       // counts and the effective export folder. Only plain metadata is read;
       // the pane never lists records themselves.
-      const loadStorage = useCallback(async () => {
+      // `quiet` is for the post-migration refresh: the plugin may be reloading,
+      // so a failed probe is retried silently instead of showing an error while
+      // the service is briefly away. Resolves to whether the read succeeded.
+      const loadStorage = useCallback(async (options) => {
+        const quiet = options !== null && typeof options === 'object' && options.quiet === true
         setStorageLoading(true)
         try {
           const result = await call('storage')
@@ -4182,8 +4271,10 @@ html.dark .dsh-dr-menu-range-inputs input[type="date"]::-webkit-calendar-picker-
           if (info === null || typeof info !== 'object' || info.counts === null || typeof info.counts !== 'object') throw new Error('unexpected response')
           setStorage(info)
           setStorageError('')
+          return true
         } catch {
-          setStorageError(t('dbError'))
+          if (!quiet) setStorageError(t('dbError'))
+          return false
         } finally {
           setStorageLoading(false)
         }
@@ -4249,6 +4340,172 @@ html.dark .dsh-dr-menu-range-inputs input[type="date"]::-webkit-calendar-picker-
           setExportDirBusy(false)
         }
       }, [exportDirBusy, t, loadStorage])
+
+      // ---------------------------------------------- data folder (0.7.0) ---
+      // The SQLite data folder. Saving asks the host to build a fresh database
+      // in the target folder, verify it and switch over; the host then saves the
+      // setting and may reload the plugin. A synchronous lock guards the two
+      // buttons so a double click posts only once.
+      const dataDirOutcome = (result, wasReset, fallbackTo) => {
+        const reported = typeof result?.to === 'string' && result.to.length > 0
+          ? result.to
+          : (typeof result?.dataDir === 'string' && result.dataDir.length > 0 ? result.dataDir : '')
+        const to = reported.length > 0 ? reported : fallbackTo
+        const from = typeof result?.from === 'string' ? result.from : ''
+        const moved = result?.migrated === true
+        let message
+        if (wasReset) {
+          message = moved ? fill(t('dbDataDirRestoredMigrated'), { dir: to }) : fill(t('dbDataDirRestored'), { dir: to })
+        } else if (moved) {
+          message = fill(t('dbDataDirMigrated'), { dir: to })
+        } else if (from !== '' && to !== '' && from !== to) {
+          message = fill(t('dbDataDirSwitched'), { dir: to })
+        } else {
+          message = fill(t('dbDataDirUnchanged'), { dir: to })
+        }
+        return { to, message }
+      }
+
+      // Keep the outcome for the storage pane if saving the setting reloads the
+      // plugin: sessionStorage survives that, the component state does not.
+      const rememberDataDirNotice = (message) => {
+        try {
+          const store = typeof window !== 'undefined' && window !== null ? window.sessionStorage : undefined
+          if (store !== null && store !== undefined && typeof store.setItem === 'function') {
+            store.setItem(DATA_DIR_NOTICE_KEY, message)
+          }
+        } catch {
+          // No sessionStorage here: the notice still shows in the current pane.
+        }
+      }
+
+      // Refresh everything the store answers from after the folder changed. The
+      // save can reload the plugin, so the storage probe retries quietly and the
+      // other readers run only once the service answers again.
+      const scheduleDataDirRefresh = (delay, attempt = 0) => {
+        if (dataDirTimer.id !== null) clearTimeout(dataDirTimer.id)
+        dataDirTimer.id = setTimeout(() => {
+          dataDirTimer.id = null
+          void (async () => {
+            const ok = await loadStorage({ quiet: true })
+            if (!ok) {
+              if (attempt < 6) scheduleDataDirRefresh(700, attempt + 1)
+              else setStorageError(t('dbError'))
+              return
+            }
+            void refreshList().catch(() => {})
+            void loadTargets().catch(() => {})
+            void loadRepos().catch(() => {})
+            // Settings only, without touching an export-folder editor that may
+            // still be open with a draft of its own.
+            void call('config').then((result) => { setSettings(result?.config ?? {}) }).catch(() => {})
+            void loadTmeet()
+            void loadCategories()
+            if (date) {
+              void loadReport(date)
+              void loadEntries(date).catch(() => {})
+            }
+          })()
+        }, delay)
+      }
+
+      const applyDataDirSuccess = (result, wasReset, fallbackTo) => {
+        const outcome = dataDirOutcome(result, wasReset, fallbackTo)
+        setDataDirNotice(outcome.message)
+        setDataDirError('')
+        setDataDirEditing(false)
+        setDataDirDraft('')
+        rememberDataDirNotice(outcome.message)
+        // Paint the new location right away; a reload can arrive before the
+        // refresh below gets an answer.
+        setStorage((prev) => {
+          if (prev === null || typeof prev !== 'object') return prev
+          const next = { ...prev }
+          if (outcome.to !== '') next.dataDir = outcome.to
+          if (typeof result?.dbPath === 'string' && result.dbPath.length > 0) next.dbPath = result.dbPath
+          if (wasReset) {
+            next.dataDirIsDefault = true
+            next.dataDirCustom = false
+          } else {
+            next.dataDirIsDefault = false
+            next.dataDirCustom = true
+          }
+          return next
+        })
+        scheduleDataDirRefresh(350)
+      }
+
+      // The buttons first ask for confirmation; only "Confirm move" posts.
+      const requestSaveDataDir = () => {
+        if (dataDirLock.active) return
+        const dir = dataDirDraft.trim()
+        if (dir.length === 0 || dir.length > 1024 || dir.includes('\0')) {
+          setDataDirError(t('dbDataDirInvalid'))
+          setDataDirNotice('')
+          return
+        }
+        setDataDirError('')
+        setDataDirNotice('')
+        setDataDirConfirm('save')
+      }
+
+      const requestResetDataDir = () => {
+        if (dataDirLock.active) return
+        setDataDirError('')
+        setDataDirNotice('')
+        setDataDirConfirm('reset')
+      }
+
+      const saveDataDir = async () => {
+        if (dataDirLock.active) return
+        const dir = dataDirDraft.trim()
+        if (dir.length === 0 || dir.length > 1024 || dir.includes('\0')) {
+          setDataDirConfirm('')
+          setDataDirError(t('dbDataDirInvalid'))
+          setDataDirNotice('')
+          return
+        }
+        dataDirLock.active = true
+        setDataDirBusy(true)
+        setDataDirError('')
+        setDataDirNotice('')
+        try {
+          const result = await call('data-dir', { dir })
+          setDataDirConfirm('')
+          applyDataDirSuccess(result, false, dir)
+        } catch (cause) {
+          setDataDirConfirm('')
+          setDataDirError(fill(t('dbDataDirFailed'), { error: describeError(cause, t) }))
+          // Keep the editor open with the typed value so the reader can fix it.
+          setDataDirEditing(true)
+        } finally {
+          dataDirLock.active = false
+          setDataDirBusy(false)
+        }
+      }
+
+      // "Restore default" sends an empty dir, which the backend resolves to the
+      // default data folder and migrates the data there.
+      const resetDataDir = async () => {
+        if (dataDirLock.active) return
+        const fallback = storage !== null && typeof storage === 'object' && typeof storage.defaultDataDir === 'string'
+          ? storage.defaultDataDir
+          : ''
+        dataDirLock.active = true
+        setDataDirBusy(true)
+        setDataDirError('')
+        setDataDirNotice('')
+        setDataDirConfirm('')
+        try {
+          const result = await call('data-dir', { dir: '' })
+          applyDataDirSuccess(result, true, fallback)
+        } catch (cause) {
+          setDataDirError(fill(t('dbDataDirFailed'), { error: describeError(cause, t) }))
+        } finally {
+          dataDirLock.active = false
+          setDataDirBusy(false)
+        }
+      }
 
       // Ask the host to reveal a server-computed location (the database file or
       // the export folder). No path ever comes from the client here.
@@ -4415,9 +4672,23 @@ html.dark .dsh-dr-menu-range-inputs input[type="date"]::-webkit-calendar-picker-
       }, [loadTargets, loadRepos, loadSettings, loadTmeet, loadTmeetLogin, loadCategories])
 
       // The storage pane reads its metadata only while it is on screen; every
-      // visit refreshes it so file size and row counts stay current.
+      // visit refreshes it so file size and row counts stay current. A data
+      // folder change that reloaded the plugin left its outcome in
+      // sessionStorage, shown once when the pane comes back.
       useEffect(() => {
         if (view !== 'manage' || pane !== 'storage') return undefined
+        try {
+          const store = typeof window !== 'undefined' && window !== null ? window.sessionStorage : undefined
+          if (store !== null && store !== undefined && typeof store.getItem === 'function') {
+            const pending = store.getItem(DATA_DIR_NOTICE_KEY)
+            if (typeof pending === 'string' && pending.length > 0) {
+              if (typeof store.removeItem === 'function') store.removeItem(DATA_DIR_NOTICE_KEY)
+              setDataDirNotice(pending)
+            }
+          }
+        } catch {
+          // Without sessionStorage the result notice simply is not carried over.
+        }
         void loadStorage()
         return undefined
       }, [view, pane, loadStorage])
@@ -4760,6 +5031,14 @@ html.dark .dsh-dr-menu-range-inputs input[type="date"]::-webkit-calendar-picker-
 
       const exportIcs = () => act('ics', async () => {
         const result = await call('ics', { date, sessionId: props.sessionId })
+        // Windows (and other hosts without Apple Calendar) export the .ics and
+        // hand it to the default calendar app when they can. `opened` only says
+        // whether that hand-off worked; either way the calendar file was
+        // exported, so this is never a "calendar not written" failure.
+        if (result.calendar?.mode === 'ics') {
+          const lead = result.calendar.opened === true ? t('icsExportedOpened') : t('icsExportedManual')
+          return `${lead} ${result.file}`
+        }
         if (result.calendar?.ok === false) {
           return `${t('icsFailed')}: ${result.calendar.error ?? '?'} · ${t('icsTo')} ${result.file}`
         }
@@ -6242,9 +6521,11 @@ html.dark .dsh-dr-menu-range-inputs input[type="date"]::-webkit-calendar-picker-
         h('div', { key: 'actions', className: 'dsh-dr-paneactions' }, actions),
       ])
 
-      // The storage pane: read-only database metadata (path, size, row counts)
-      // plus the export folder setting. All values come from GET storage /
-      // config; no table contents or secrets are requested or shown.
+      // The storage pane: database metadata (path, size, row counts), the data
+      // folder setting (0.7.0: view, change with an explicit move confirmation,
+      // restore default, or a locked explanation under an env override) plus the
+      // export folder setting. All values come from GET storage / config; no
+      // table contents or secrets are requested or shown.
       const formatBytes = (value) => {
         const n = typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null
         if (n === null) return '—'
@@ -6266,6 +6547,132 @@ html.dark .dsh-dr-menu-range-inputs input[type="date"]::-webkit-calendar-picker-
           : (settings !== undefined && typeof settings.exportDir === 'string' ? settings.exportDir : '')
         const exportIsDefault = info !== null && info.exportDirIsDefault === true
         const canEditExportDir = settings !== undefined
+        // ---- data folder (0.7.0) ----
+        const dataDir = info !== null && typeof info.dataDir === 'string' && info.dataDir.length > 0
+          ? info.dataDir
+          : (dbPath !== '' ? dbPath.replace(/[\\/][^\\/]*$/, '') : '')
+        const defaultDataDir = info !== null && typeof info.defaultDataDir === 'string' ? info.defaultDataDir : ''
+        const dataDirIsDefault = info !== null && info.dataDirIsDefault === true
+        // Only a true dataDirCustom marks a custom folder: under an env override
+        // the backend reports both flags false, and that is neither tag.
+        const dataDirIsCustom = info !== null && (info.dataDirCustom === true
+          || (typeof info.dataDirCustom === 'string' && info.dataDirCustom.trim().length > 0))
+        const dataDirTag = dataDirIsDefault ? t('dbDataDirDefaultTag') : (dataDirIsCustom ? t('dbDataDirCustomTag') : '')
+        const canEditDataDir = info !== null && info.dataDirEditable === true
+        const envLocked = info !== null && (info.envOverride === true
+          || (typeof info.envOverride === 'string' && info.envOverride.trim().length > 0))
+        // The data-folder controls exist only when the host reports the
+        // 0.7.0 storage fields (GET storage: dataDir, dataDirEditable, ...).
+        // A host that only sends the old metadata keeps the old pane as-is.
+        const hasDataDirSettings = info !== null && typeof info.dataDir === 'string'
+        const dataDirControls = []
+        if (!hasDataDirSettings) {
+          // nothing to show: the pane keeps its pre-0.7.0 shape
+        } else {
+          if (dataDir !== '') {
+            dataDirControls.push(h('div', { key: 'dd-current', className: 'dsh-dr-storagefield' }, [
+              h('span', { key: 'l', className: 'dsh-dr-storagelabel' }, t('dbDataDirCurrent')),
+              h('p', { key: 'v', className: 'dsh-dr-storagevalue' }, dataDirTag !== '' ? `${dataDir} · ${dataDirTag}` : dataDir),
+            ]))
+          }
+          if (!dataDirEditing) {
+            if (canEditDataDir) {
+              dataDirControls.push(h('div', { key: 'dd-actions', className: 'dsh-dr-storageactions' }, [
+                h('button', {
+                  key: 'edit', type: 'button', className: 'dsh-dr-linkbtn', disabled: dataDirBusy,
+                  onClick: () => {
+                    setDataDirDraft(dataDir)
+                    setDataDirError('')
+                    setDataDirNotice('')
+                    setDataDirConfirm('')
+                    setDataDirEditing(true)
+                  },
+                }, t('dbDataDirEditLink')),
+                !dataDirIsDefault ? h('button', {
+                  key: 'reset', type: 'button', className: 'dsh-dr-linkbtn', disabled: dataDirBusy,
+                  onClick: () => { requestResetDataDir() },
+                }, t('dbDataDirResetLink')) : null,
+              ]))
+            }
+          } else {
+            dataDirControls.push(h('div', { key: 'dd-field', className: 'dsh-dr-storagefield' }, [
+              h('label', { key: 'l', htmlFor: `${uid}-data-dir`, className: 'dsh-dr-storagelabel' }, t('dbDataDirLabel')),
+              h('input', {
+                key: 'i', id: `${uid}-data-dir`, type: 'text', className: 'dsh-dr-input', value: dataDirDraft,
+                placeholder: defaultDataDir !== '' ? fill(t('dbDataDirPlaceholder'), { dir: defaultDataDir }) : t('dbDataDirPlaceholderGeneric'),
+                disabled: dataDirBusy || !canEditDataDir, spellCheck: false, 'aria-label': t('dbDataDirLabel'),
+                onChange: (event) => {
+                  setDataDirDraft(String(event.target.value ?? ''))
+                  setDataDirError('')
+                  setDataDirNotice('')
+                  setDataDirConfirm('')
+                },
+                onKeyDown: (event) => {
+                  if (event.key === 'Enter') {
+                    if (typeof event.preventDefault === 'function') event.preventDefault()
+                    requestSaveDataDir()
+                  } else if (event.key === 'Escape') {
+                    if (typeof event.preventDefault === 'function') event.preventDefault()
+                    if (dataDirBusy) return
+                    setDataDirDraft(dataDir)
+                    setDataDirError('')
+                    setDataDirNotice('')
+                    setDataDirConfirm('')
+                    setDataDirEditing(false)
+                  }
+                },
+              }),
+              h('div', { key: 'btns', className: 'dsh-dr-storageactions' }, [
+                h('button', {
+                  key: 'save', type: 'button', className: 'dsh-dr-primary', disabled: dataDirBusy || !canEditDataDir,
+                  onClick: () => { requestSaveDataDir() },
+                }, dataDirBusy ? t('dbDataDirSaving') : t('dbDataDirSave')),
+                !dataDirIsDefault ? h('button', {
+                  key: 'reset', type: 'button', className: 'dsh-dr-ghost', disabled: dataDirBusy,
+                  onClick: () => { requestResetDataDir() },
+                }, t('dbDataDirResetLink')) : null,
+                h('button', {
+                  key: 'cancel', type: 'button', className: 'dsh-dr-ghost', disabled: dataDirBusy,
+                  onClick: () => {
+                    setDataDirDraft(dataDir)
+                    setDataDirError('')
+                    setDataDirNotice('')
+                    setDataDirConfirm('')
+                    setDataDirEditing(false)
+                  },
+                }, t('cancel')),
+              ]),
+            ]))
+          }
+          // The move waits here for an explicit yes: the copy-and-verify steps
+          // and the cleanup of the old file are spelled out before anything is
+          // sent to the host.
+          if (dataDirConfirm !== '') {
+            const target = dataDirConfirm === 'reset'
+              ? (defaultDataDir !== '' ? defaultDataDir : dataDir)
+              : dataDirDraft.trim()
+            dataDirControls.push(h('div', {
+              key: 'dd-confirm', className: 'dsh-dr-confirm', role: 'group', 'aria-label': t('dbDataDirLabel'),
+            }, [
+              h('span', { key: 't', className: 'dsh-dr-confirmtext' }, dataDirConfirm === 'reset'
+                ? fill(t('dbDataDirConfirmReset'), { dir: target })
+                : fill(t('dbDataDirConfirmSave'), { dir: target })),
+              h('button', {
+                key: 'yes', type: 'button', className: 'dsh-dr-primary', disabled: dataDirBusy,
+                onClick: () => { void (dataDirConfirm === 'reset' ? resetDataDir() : saveDataDir()) },
+              }, dataDirBusy ? t('dbDataDirSaving') : t('dbDataDirConfirmYes')),
+              h('button', {
+                key: 'no', type: 'button', className: 'dsh-dr-ghost', disabled: dataDirBusy,
+                onClick: () => { setDataDirConfirm('') },
+              }, t('cancel')),
+            ]))
+          }
+          if (!canEditDataDir) {
+            dataDirControls.push(h('p', { key: 'dd-locked', className: 'dsh-dr-storagefoot' }, envLocked ? t('dbDataDirEnvLocked') : t('dbDataDirReadOnly')))
+          }
+        }
+        if (dataDirError !== '') dataDirControls.push(h('p', { key: 'dd-error', className: 'dsh-dr-storageerror', role: 'alert' }, dataDirError))
+        if (dataDirNotice !== '') dataDirControls.push(h('p', { key: 'dd-notice', className: 'dsh-dr-storagenotice', role: 'status' }, dataDirNotice))
         const countRows = [
           ['reports', t('dbCountReports')],
           ['entries', t('dbCountEntries')],
@@ -6315,6 +6722,11 @@ html.dark .dsh-dr-menu-range-inputs input[type="date"]::-webkit-calendar-picker-
               storageNotice !== '' ? h('p', { key: 'notice', className: 'dsh-dr-storagenotice', role: 'status' }, storageNotice) : null,
               h('p', { key: 'hint', className: 'dsh-dr-storagefoot' }, t('dbHint')),
             ]),
+            hasDataDirSettings ? h('div', { key: 'datadir', className: 'dsh-dr-storageblock' }, [
+              h('h4', { key: 'title', className: 'dsh-dr-storageblocktitle' }, t('dbDataDirLabel')),
+              ...dataDirControls,
+              h('p', { key: 'hint', className: 'dsh-dr-storagefoot' }, t('dbDataDirHint')),
+            ]) : null,
             h('div', { key: 'exportdir', className: 'dsh-dr-storageblock' }, [
               h('h4', { key: 'title', className: 'dsh-dr-storageblocktitle' }, t('dbExportDirLabel')),
               // Main view: the current destination as one friendly line plus

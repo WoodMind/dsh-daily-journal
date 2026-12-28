@@ -2,10 +2,20 @@
 
 版本号与 `package.json` 的 `version` 保持一致，封版时打 `v<version>` 标签。
 
-## 未发布
+## 0.7.0 — 2026-12-28
+
+### 数据目录
+
+- 支持在「设置 → 导出」页更改日报 SQLite 数据目录。默认仍为用户主目录下的 `.dsh/storages/daily_report.db`，Windows 通常为 `C:\Users\<用户名>\.dsh\storages\daily_report.db`（默认在 C 盘，实际以用户主目录所在盘为准）。保存新目录时把现有七张表迁移到新目录的 `daily_report.db` 并校验，成功切换后旧目录里的 `daily_report.db`、`-wal`、`-shm` 于下一次插件启动时清理（旧目录里的其他文件不动）；目标目录已有 `daily_report.db` 时不覆盖，迁移失败或配置保存失败时保留原库。
+- 数据目录优先级为 `DSH_DAILY_REPORT_DB` → 配置 `dataDir` → 默认目录。设置 `DSH_DAILY_REPORT_DB` 后路径以环境变量为准，界面里的数据目录只读并说明原因；配置无法保存或读取时界面同样只读并说明原因。
+
+### 日历
+
+- Windows 等非 macOS 平台的「同步日历」改为先导出 `.ics`，再尝试交给系统默认日历应用打开；默认应用打不开、没有关联程序或系统没有打开能力时仍视为导出成功，可手动双击 `.ics` 导入。仅 macOS 自动写入 Apple 日历，并在生成日报时自动同步；其他平台生成日报时不再尝试写系统日历。同步结果与 `daily_report` 工具的 `export-ics` 消息按「已交给默认应用打开」「未能自动打开、可手动双击导入」与 macOS 的「已写入 / 已更新日历」区分。
 
 ### 文档与维护
 
+- 同步文档：`README.md`、`docs/BACKUP.md`、`docs/DETAIL.md` 补充 Windows 默认数据路径、自定义数据目录的迁移/清理与优先级、只读条件，以及 Windows 日历只导出 `.ics` 的行为说明。
 - 重写 `README.md`：按核心能力、安装、快速上手、配置、数据与备份、环境要求与已知限制、开发与测试、文档导航重新组织；移除逐版本过程记录，修正设置页签名称与 DSH 兼容范围说明。
 - 精简插件概述：更新 `package.json` 的 `description`、`locale/zh.json` 与 `locale/en.json` 的 `meta.description`，同步 `docs/market/index.json` 与 `.github/market-entry.yml` 的中英文描述。
 - 新增 GitHub 维护规范：CI 工作流（Node 22 / 24）、tag 触发自动创建 GitHub Release、Issue 表单、PR 模板、`CONTRIBUTING.md` 与 `RELEASING.md`。

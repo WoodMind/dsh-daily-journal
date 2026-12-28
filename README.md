@@ -20,7 +20,7 @@
 ### 导出、日历与推送
 
 - **导出**：面板或 `daily_report` 工具可导出 Markdown / Word / CSV / Excel；默认落在 `~/Downloads`，可在「设置 → 导出」改为其它目录（旧目录中的文件不迁移、不删除）。
-- **同步日历**：在 Calendar.app 创建全天事件（默认日历名 `DSH 日报`），同时在导出目录留一份 `.ics`。仅 macOS 可用。
+- **同步日历**：macOS 在 Calendar.app 创建全天事件（默认日历名 `DSH 日报`），同时在导出目录留一份 `.ics`；Windows 等其他平台只先导出 `.ics`，再尝试交给系统默认日历应用打开。默认应用打不开或没有关联程序时仍视为导出成功，可手动双击 `.ics` 导入日历；不会自动写入系统日历。
 - **推送**：支持通用 Webhook、企业微信（WeCom）、飞书；可在「设置 → 推送地址」管理目标并限定接收分类，停用目标不推送。也可让智能体用 `daily_report` 的 `targets` / `add-target` / `remove-target` 管理。
 
 ### 定时与腾讯会议
@@ -56,17 +56,19 @@ plugin_manager install_bundle target="dsh-daily-journal"
 | `scheduleEnabled` | `true` | 仅首次启动的默认值；之后以「设置 → 定时」保存到 `schedule` 表的值为准 |
 | `scheduleTime` | `'09:00'` | 仅首次启动的默认时间；之后同样以 `schedule` 表为准 |
 | `exportDir` | `'Downloads'` | 首次使用的导出目录（相对家目录，支持 `~`）；在「设置 → 导出」保存过之后以 `preferences.exportDir` 为准 |
+| `dataDir` | `''`（用户主目录下的 `.dsh/storages`） | 日报 SQLite 数据库所在目录，可在「设置 → 导出」更改；`DSH_DAILY_REPORT_DB` 设置后以环境变量为准 |
 | `maxSessions` | `40` | 一次最多收集的会话数 |
 | `excludeCwd` | `[]` | 不参与统计的工作目录 |
 | `pushEnabled` | `true` | 生成日报后自动推送 |
-| `calendarEnabled` | `true` | 生成日报后写入日历（非 macOS 不写） |
+| `calendarEnabled` | `true` | 生成日报后自动写入 Apple 日历；仅 macOS 生效，其他平台生成时不自动写日历（手动「同步日历」导出 `.ics`） |
 | `calendarName` | `'DSH 日报'` | 写进哪个日历 |
 | `pushTargets` | `[]` | 推送目标（`kind`: `webhook` / `wecom` / `feishu`）；仅首次启动的种子，之后以面板中管理的为准 |
 
 ## 数据与备份
 
-- 所有数据都在本地 SQLite 数据库 `~/.dsh/storages/daily_report.db`（可用环境变量 `DSH_DAILY_REPORT_DB` 覆盖路径），同目录还有 `-wal`、`-shm` 附属文件。库内共七张表：`reports`、`entries`、`repos`、`targets`、`schedule`、`tmeet`、`preferences`。
-- **不要只拷贝 `.db` 文件**：最新写入可能还在 `-wal` 中。请用 SQLite 在线备份，或先退出 DSH 再一并复制：`sqlite3 ~/.dsh/storages/daily_report.db ".backup /path/daily_report-backup.db"`。
+- 所有数据都在本地 SQLite 数据库 `daily_report.db`，同目录还有 `-wal`、`-shm` 附属文件。默认目录是用户主目录下的 `.dsh/storages`：macOS / Linux 为 `~/.dsh/storages/daily_report.db`，Windows 通常为 `C:\Users\<用户名>\.dsh\storages\daily_report.db`（默认在 C 盘，实际以用户主目录所在盘为准）。
+- 可在「设置 → 导出」页把数据目录改到其他位置：保存时会把现有数据迁移到新目录，迁移验证通过后，旧目录里的 `daily_report.db` 及其 `-wal`、`-shm` 在下次插件启动时清理（旧目录里的其他文件不动）。目标目录已有 `daily_report.db` 时不会覆盖。`DSH_DAILY_REPORT_DB` 设置后优先级最高：路径以它为准，界面里的数据目录只读并说明原因；配置无法保存或读取时界面也显示只读并给出原因。
+- **不要只拷贝 `.db` 文件**：最新写入可能还在 `-wal` 中。请用 SQLite 在线备份，或先退出 DSH 再一并复制（下例为 macOS / Linux 默认路径，其他位置换成实际路径）：`sqlite3 ~/.dsh/storages/daily_report.db ".backup /path/daily_report-backup.db"`。
 - 卸载或禁用插件不会删除数据库，重新安装后继续使用。旧版本的 `daily_report.json` 可用 `node tools/migrate-to-sqlite.mjs` 一次性迁入（成功后旧文件改名为 `daily_report.json.bak`）。
 - 仓库自带**不导入插件、不联网、不改源文件**的离线取数命令，但只面向旧版 `daily_report.json`（0.6.0 起的 SQLite 库不在其范围内）：
 
@@ -82,7 +84,7 @@ plugin_manager install_bundle target="dsh-daily-journal"
 
 - **DeepSeek Harness 兼容范围**：以 `package.json` 的 peer 范围为准——`@deepseek-ai/dsh-tools` 为 `^0.2.0-rc.1 || ^0.3.0-0 || ^0.4.0-rc.1`（另声明 `@deepseek-ai/cordis ^4.0.1`、`@deepseek-ai/schemastery >=3.18.4 <4`、`react ^18.2.0`，均为可选 peer）。DSH 会按该范围校验并可能拒载不满足的版本。当前在 DeepSeek Harness 桌面版 **0.4.0-rc.1** 上实测：插件加载、日报面板、日期切换、导出菜单与 7 个设置页签正常（见 [CHANGELOG.md](CHANGELOG.md) 的 0.6.4 条目）；其它版本按范围推断，未逐一实测。
 - **数据库**使用 Node 内置 `node:sqlite`，由 DSH 提供的 Node 运行时执行。
-- **写日历**需要 macOS；**读提交**需要 `git`，没有时提交栏为空；**腾讯会议**为可选能力，需要本机可用的 `tmeet` CLI。缺失或失败只影响对应部分，不影响日报其余内容。
+- **自动写日历**（写入 Apple 日历）只在 macOS 上生效；Windows 等其他平台点「同步日历」会导出 `.ics` 并尝试用默认应用打开，打不开也算导出成功，可手动双击导入。**读提交**需要 `git`，没有时提交栏为空；**腾讯会议**为可选能力，需要本机可用的 `tmeet` CLI。缺失或失败只影响对应部分，不影响日报其余内容。
 - **腾讯会议边界**：只读同账号已结束会议，不创建、录音或取消会议；不读取 token，登录状态、临时授权链接与二维码只在当前 DSH 进程内存中，重载插件或重启 DSH 后需重新登录；「取消授权」只清本机 `tmeet` 凭证，不撤销账号侧授权，也不删除日报或设置。
 - **尚未真机验证**：腾讯会议扫码授权流程由离线测试覆盖，尚未真机验证；会议纪要（`minutes get`）的真实响应与时延尚未实测（当时元宝纪要额度耗尽），相关边界由离线模拟覆盖。真机仅验证过同账号已结束会议的读取。
 - 日报最多采集 20 场已结束会议的纪要，纪要阶段总预算 20 秒、单场 6 秒，摘要最多 500 码点；读取失败只降级会议部分。
@@ -111,7 +113,7 @@ sh test/preview/shoot.sh [输出目录]   # 离线预览截图，默认写到 te
 | [CONTRIBUTING.md](CONTRIBUTING.md) | 贡献指南 |
 | [RELEASING.md](RELEASING.md) | 发布流程 |
 
-当前版本见 [package.json](package.json)（`0.6.4`）。
+当前版本见 [package.json](package.json)（`0.7.0`）。
 
 ## 第三方许可
 

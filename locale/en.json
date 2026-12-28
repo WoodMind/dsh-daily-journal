@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Daily Report",
-    "description": "Turns a day of DeepSeek Harness work into a categorized daily report in a right-sidebar tab or full page. Edit entries in place, export to Word or Markdown, sync calendar events, push to WeCom, Feishu or any webhook, and generate on a daily schedule.",
+    "description": "Turns a day of DeepSeek Harness work into a categorized daily report in a right-sidebar tab or full page. Edit entries in place, export to Word or Markdown, export calendar events (written straight to Apple Calendar on macOS; exported as an .ics file and offered to the default calendar app on Windows and other platforms), push to WeCom, Feishu or any webhook, and generate on a daily schedule. The SQLite data folder can be changed in Storage settings.",
     "detail": "docs/DETAIL.md"
   }
 }

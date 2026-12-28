@@ -15,11 +15,22 @@
 import z from '@deepseek-ai/schemastery'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { writeFile, mkdir, realpath } from 'node:fs/promises'
-import { existsSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, isAbsolute, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 
-import { defaultSqlitePath, openStore } from './lib/domain.js'
+import { dailyReportDomain, openStore } from './lib/domain.js'
+import {
+  DB_FILENAME,
+  cleanupOldDataDir,
+  dataDirState,
+  expandDataDir,
+  migrateStoreTo,
+  removeCleanupMarker,
+  removeDatabaseFiles,
+  validateDataDirInput,
+  writeCleanupMarker,
+} from './lib/data-dir.js'
 import { collect } from './lib/collector.js'
 import { collectMeetings } from './lib/meetings.js'
 import { createTmeetLogin } from './lib/tmeet-login.js'
@@ -83,6 +94,15 @@ export const Config = z.object({
   scheduleEnabled: z.boolean().default(true),
   scheduleTime: z.string().default('09:00'),
   exportDir: z.string().default('Downloads'),
+  /**
+   * Folder holding the plugin's own SQLite database (`daily_report.db`).
+   *
+   * Empty means the historical default, `~/.dsh/storages`. A non-empty value
+   * (absolute, `~`-relative or relative to the home directory) is opened as a
+   * SQLite store directly and never falls back to the legacy json file.
+   * `DSH_DAILY_REPORT_DB` still overrides the whole path while it is set.
+   */
+  dataDir: z.string().default(''),
   maxSessions: z.number().default(40),
   excludeCwd: z.array(z.string()).default([]),
   pushEnabled: z.boolean().default(true),
@@ -250,11 +270,37 @@ function isJsonContentType(req) {
  */
 export async function apply(ctx, config) {
   const lifetime = new AbortController()
-  const store = await openStore(ctx)
+  // Storage location: env var > config.dataDir > the default folder. A
+  // configured folder is always opened as SQLite at <dataDir>/daily_report.db;
+  // only the default and the env override keep the historical auto backend
+  // (and with it the one-time legacy json fallback).
+  // `configDataDir` is the saved setting; `let` because a successful move
+  // re-points this instance at the new folder without waiting for the host to
+  // restart the plugin. Everything request-scoped (storage overview, reveal,
+  // data-dir) recomputes the effective layout from the current environment
+  // and this value, so a `DSH_DAILY_REPORT_DB` changed at runtime is honoured
+  // immediately; only opening the store and the startup cleanup are fixed at
+  // apply time, when the store is created.
+  let configDataDir = typeof config.dataDir === 'string' ? config.dataDir : ''
+  const currentDataDir = () => dataDirState({ ...config, dataDir: configDataDir })
+  const dataDir = currentDataDir()
+  const store = dataDir.dataDirCustom
+    ? await openStore(ctx, { backend: 'sqlite', sqlitePath: dataDir.dbPath })
+    : await openStore(ctx)
   ctx.effect(() => () => store.close(), 'daily-report: domainClose')
   ctx.effect(() => () => lifetime.abort(), 'daily-report: lifetime')
 
   const logger = ctx.logger ?? console
+  // A finished data-directory move leaves a marker in the new folder. Remove
+  // the old database files here, once the new store is open; a file still
+  // locked by the outgoing process keeps the marker for the next start.
+  if (!dataDir.envOverride) {
+    try {
+      cleanupOldDataDir(dataDir.dataDir, dataDir.dbPath, logger)
+    } catch (error) {
+      logger.warn?.(`daily-report: could not clean up the old data directory: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
 
   // ------------------------------------------------------ runtime schedule ---
   //
@@ -583,7 +629,10 @@ export async function apply(ctx, config) {
     // web API and the panel button all land the same day in the same place.
     // A failure is logged and ignored: the report itself is already stored, and
     // no calendar problem is worth losing it over.
-    if (config.calendarEnabled) {
+    // Only macOS has a calendar this plugin can write into directly. On every
+    // other platform an automatic build just stores the report: no warning on
+    // each scheduled run about a feature those systems never had.
+    if (config.calendarEnabled && process.platform === 'darwin') {
       try {
         const calendar = await putInCalendar(date)
         if (!calendar.ok) logger.warn(`daily-report: could not write ${date} into Calendar: ${calendar.error ?? 'unknown error'}`)
@@ -1320,18 +1369,63 @@ export async function apply(ctx, config) {
   }
 
   /**
-   * Put one report into Calendar.app, and leave an `.ics` beside it.
+   * Hand an exported `.ics` to the system's default application.
    *
-   * The file is for readers other than Calendar — another machine, another app.
-   * Building a report only writes the event, because a folder filling up with
-   * one file per day is not what anyone asked for.
+   * Windows: `cmd.exe /d /c start "" <basename>` with the working directory set
+   * to the file's folder. `cmd` treats `& | < > ^ %` as metacharacters and
+   * Node does not quote arguments without spaces, so the full path (which
+   * contains the user-chosen export folder) never reaches `cmd`: only the
+   * basename the plugin itself generated (`日报-<YYYY-MM-DD>.ics`), resolved
+   * against the spawn's cwd. Other non-macOS systems use `xdg-open` with the
+   * full path as a single argv element (no shell involved).
+   *
+   * The spawn goes through the host's subprocess capability like every other
+   * external command. Whether the file opened is reported, never required:
+   * the export already succeeded on disk. Failures (no subprocess capability,
+   * spawn refused, non-zero exit, timeout) all come back as `false`.
+   * @param {string} file - absolute path of the written `.ics`.
+   * @returns {Promise<boolean>} whether the opener reported success.
+   */
+  async function openCalendarFile(file) {
+    const subprocess = ctx.get('subprocess') ?? undefined
+    if (subprocess === undefined || subprocess === null) return false
+    const argv = process.platform === 'win32'
+      ? ['cmd.exe', '/d', '/c', 'start', '', basename(file)]
+      : ['xdg-open', file]
+    try {
+      const handle = subprocess.spawn({
+        argv,
+        cwd: dirname(file),
+        stdio: { stdin: 'ignore', stdout: { maxBytes: 4096 }, stderr: { maxBytes: 4096 } },
+        graceMs: 5000,
+        signal: lifetime.signal,
+      })
+      const outcome = await Promise.resolve(handle?.done).catch(() => ({ exitCode: null }))
+      return outcome?.exitCode === 0
+    } catch {
+      return false
+    }
+  }
+
+  /**
+   * Put one report into the calendar, and leave an `.ics` beside it.
+   *
+   * macOS: the event is written into Calendar.app through `osascript`, with
+   * the `.ics` left next to it for other readers. Everywhere else: the `.ics`
+   * *is* the result, and the default calendar application is asked to open
+   * it. A system that refuses to open the file still has a successful export,
+   * so the result is `{ ok: true, mode: 'ics', opened }` rather than an error.
    *
    * @param {string} date - the report's day.
    * @param {string} [dir] - destination directory override for the `.ics`.
-   * @returns {Promise<{ file: string, calendar: { ok: boolean, action?: string, error?: string } }>}
+   * @returns {Promise<{ file: string, calendar: { ok: boolean, action?: string, error?: string, mode?: 'ics', opened?: boolean } }>}
    */
   async function syncCalendar(date, dir) {
     const file = await exportCalendar(date, dir)
+    if (process.platform !== 'darwin') {
+      const opened = await openCalendarFile(file)
+      return { file, calendar: { ok: true, mode: 'ics', opened } }
+    }
     const calendar = await putInCalendar(date)
     if (!calendar.ok) {
       logger.warn(`daily-report: could not write ${date} into Calendar: ${calendar.error ?? 'unknown error'}`)
@@ -1635,9 +1729,13 @@ export async function apply(ctx, config) {
                 if (action === 'export-ics') {
                   const { file, calendar } = await syncCalendar(date, args.dir)
                   const where = calendar.ok
-                    ? calendar.action === 'updated'
-                      ? `已更新日历事件(${config.calendarName})`
-                      : `已写入日历(${config.calendarName})`
+                    ? calendar.mode === 'ics'
+                      ? calendar.opened === true
+                        ? '已导出 .ics 并交给默认应用打开'
+                        : '已导出 .ics(未能自动打开,可手动双击导入)'
+                      : calendar.action === 'updated'
+                        ? `已更新日历事件(${config.calendarName})`
+                        : `已写入日历(${config.calendarName})`
                     : `日历未写入:${calendar.error ?? '未知原因'}`
                   return { ok: calendar.ok, action, date, file, calendar, message: `${where},文件已导出到 ${file}` }
                 }
@@ -1903,7 +2001,8 @@ export async function apply(ctx, config) {
                 // Read-only visibility into the local store: where the file is,
                 // how large it is and how many rows each table holds. Never
                 // sends record contents (targets can carry webhook tokens).
-                const dbPath = defaultSqlitePath()
+                const current = currentDataDir()
+                const dbPath = current.dbPath
                 let exists = false
                 let sizeBytes = 0
                 let walBytes = 0
@@ -1921,6 +2020,12 @@ export async function apply(ctx, config) {
                   ok: true,
                   storage: {
                     dbPath,
+                    dataDir: current.dataDir,
+                    dataDirCustom: current.dataDirCustom,
+                    dataDirIsDefault: current.dataDirIsDefault,
+                    defaultDataDir: current.defaultDataDir,
+                    dataDirEditable: current.dataDirEditable,
+                    envOverride: current.envOverride,
                     exists,
                     sizeBytes,
                     walBytes,
@@ -1984,6 +2089,187 @@ export async function apply(ctx, config) {
                 sendJson(res, 200, { ok: true, config: publicConfig() })
                 return
               }
+              if (method === 'data-dir' && req.method === 'POST') {
+                // Move the SQLite database to a folder the user picks. The
+                // request only ever moves the plugin's own seven tables: the
+                // new file is built and verified beside the target, renamed
+                // into place, and the new folder's config is saved. The old
+                // file keeps serving this process until the host restarts
+                // the plugin with the new config; the cleanup marker in the
+                // new folder removes it on that next start.
+                if (!isJsonContentType(req)) {
+                  sendJson(res, 415, { ok: false, error: 'content-type must be application/json' })
+                  return
+                }
+                if (!sameOriginRequest(req)) {
+                  sendJson(res, 403, { ok: false, error: 'forbidden' })
+                  return
+                }
+                const body = await readJsonObject(req)
+                const input = validateDataDirInput(body?.dir)
+                if (!input.ok) {
+                  sendJson(res, 400, { ok: false, code: 'invalid-data-dir', error: input.error })
+                  return
+                }
+                // Recompute at request time: DSH_DAILY_REPORT_DB may have been
+                // changed since apply (tests do this). While it is set it owns
+                // the location: the setting is read-only and no migration may
+                // run behind it.
+                const before = currentDataDir()
+                if (before.envOverride) {
+                  sendJson(res, 409, {
+                    ok: false,
+                    code: 'data-dir-env-override',
+                    error: 'DSH_DAILY_REPORT_DB overrides the data directory',
+                  })
+                  return
+                }
+                const restoreDefault = input.dir.length === 0
+                const targetDir = restoreDefault ? before.defaultDataDir : expandDataDir(input.dir)
+                const targetDb = join(targetDir, DB_FILENAME)
+                const nextValue = restoreDefault ? '' : input.dir
+                const from = before.dataDir
+                // Same effective folder: nothing to copy and nothing to save,
+                // even when the request spells the path differently.
+                if (targetDir === from) {
+                  sendJson(res, 200, {
+                    ok: true,
+                    migrated: false,
+                    from,
+                    to: targetDir,
+                    dbPath: targetDb,
+                    dataDir: targetDir,
+                  })
+                  return
+                }
+                // An existing database in the target folder is someone else's
+                // data (or a previous install's): never overwrite it.
+                if (existsSync(targetDb)) {
+                  sendJson(res, 409, {
+                    ok: false,
+                    code: 'data-dir-target-exists',
+                    error: 'the target data directory already contains daily_report.db',
+                  })
+                  return
+                }
+                // Saving goes through the host's config editor; without it
+                // the move cannot be committed, so refuse before copying.
+                const entry = ctx.fiber?.entry
+                const editor = ctx.get?.('configEditor')
+                if (entry === undefined || entry === null || editor === undefined || editor === null || typeof editor.edit !== 'function') {
+                  sendJson(res, 409, {
+                    ok: false,
+                    code: 'data-dir-unavailable',
+                    error: 'configuration cannot be saved in this profile',
+                  })
+                  return
+                }
+                try {
+                  mkdirSync(targetDir, { recursive: true })
+                } catch (error) {
+                  sendJson(res, 400, {
+                    ok: false,
+                    code: 'data-dir-unusable',
+                    error: `data directory cannot be created: ${error instanceof Error ? error.message : String(error)}`,
+                  })
+                  return
+                }
+                try {
+                  migrateStoreTo({
+                    reports: store.table,
+                    targets: store.targets,
+                    repos: store.repos,
+                    entries: store.entries,
+                    schedule: store.schedule,
+                    tmeet: store.tmeet,
+                    preferences: store.preferences,
+                  }, targetDb, dailyReportDomain.tables)
+                } catch (error) {
+                  removeDatabaseFiles(targetDb)
+                  sendJson(res, 500, {
+                    ok: false,
+                    code: 'data-dir-migration-failed',
+                    error: `data could not be migrated: ${error instanceof Error ? error.message : String(error)}`,
+                  })
+                  return
+                }
+                // The marker is written before the config changes so the new
+                // plugin instance (started by the config edit) always sees it.
+                try {
+                  writeCleanupMarker(targetDir, from)
+                } catch (error) {
+                  removeDatabaseFiles(targetDb)
+                  sendJson(res, 500, {
+                    ok: false,
+                    code: 'data-dir-migration-failed',
+                    error: `the cleanup marker could not be written: ${error instanceof Error ? error.message : String(error)}`,
+                  })
+                  return
+                }
+                // Open the verified copy before saving, so a database that
+                // cannot be opened still leaves the config untouched.
+                let fresh
+                try {
+                  fresh = await openStore(ctx, { backend: 'sqlite', sqlitePath: targetDb })
+                } catch (error) {
+                  removeCleanupMarker(targetDir)
+                  removeDatabaseFiles(targetDb)
+                  sendJson(res, 500, {
+                    ok: false,
+                    code: 'data-dir-migration-failed',
+                    error: `the new database could not be opened: ${error instanceof Error ? error.message : String(error)}`,
+                  })
+                  return
+                }
+                try {
+                  await editor.edit(entry, (current) => ({ ...current, dataDir: nextValue }))
+                } catch (error) {
+                  // The config still points at the old folder, so the new
+                  // files are unreferenced: remove them and the marker.
+                  try { await fresh.close() } catch { /* best effort */ }
+                  removeCleanupMarker(targetDir)
+                  removeDatabaseFiles(targetDb)
+                  sendJson(res, 409, {
+                    ok: false,
+                    code: 'data-dir-save-failed',
+                    error: `configuration was not saved: ${error instanceof Error ? error.message : String(error)}`,
+                  })
+                  return
+                }
+                // Commit in this process as well. A host that restarts the
+                // plugin on a config edit builds a replacement that opens the
+                // new database itself; any other caller (and the tests) keeps
+                // this instance, so the existing store facade is re-pointed at
+                // the new database and the old connection is closed. Every
+                // service closure reads `store.<table>` lazily, which is what
+                // makes the swap visible to all of them at once.
+                if (lifetime.signal.aborted) {
+                  // Disposed while the config was being saved: this instance
+                  // is already shut down, do not re-point it or leak `fresh`.
+                  try { await fresh.close() } catch { /* best effort */ }
+                } else {
+                  const closeOld = store.close
+                  store.table = fresh.table
+                  store.targets = fresh.targets
+                  store.repos = fresh.repos
+                  store.entries = fresh.entries
+                  store.schedule = fresh.schedule
+                  store.tmeet = fresh.tmeet
+                  store.preferences = fresh.preferences
+                  store.close = fresh.close
+                  try { await closeOld() } catch { /* the old file is no longer ours */ }
+                }
+                configDataDir = nextValue
+                sendJson(res, 200, {
+                  ok: true,
+                  migrated: true,
+                  from,
+                  to: targetDir,
+                  dbPath: targetDb,
+                  dataDir: targetDir,
+                })
+                return
+              }
               if (method === 'reveal' && req.method === 'POST') {
                 if (!isJsonContentType(req)) {
                   sendJson(res, 415, { ok: false, error: 'content-type must be application/json' })
@@ -2007,7 +2293,7 @@ export async function apply(ctx, config) {
                 }
                 let location
                 if (target === 'db') {
-                  location = defaultSqlitePath()
+                  location = currentDataDir().dbPath
                   if (!existsSync(location)) {
                     sendJson(res, 404, { ok: false, code: 'db-not-created', error: 'database file has not been created yet' })
                     return

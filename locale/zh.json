@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "日报",
-    "description": "把 DeepSeek Harness 一天的工作痕迹汇成右侧栏或整页的分类日报。支持逐条原位编辑、导出 Word / Markdown、同步日历、推送至企业微信 / 飞书 / 任意 webhook，并可每天定时生成。",
+    "description": "把 DeepSeek Harness 一天的工作痕迹汇成右侧栏或整页的分类日报。支持逐条原位编辑、导出 Word / Markdown、导出日历（macOS 直接写入 Apple 日历，Windows 等平台导出 .ics 文件并尝试打开默认日历应用）、推送至企业微信 / 飞书 / 任意 webhook，并可每天定时生成；SQLite 数据目录可在存储设置中更改。",
     "detail": "docs/DETAIL.md"
   }
 }
