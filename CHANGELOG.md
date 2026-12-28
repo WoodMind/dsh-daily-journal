@@ -2,13 +2,26 @@
 
 版本号与 `package.json` 的 `version` 保持一致，封版时打 `v<version>` 标签。
 
+## 0.6.4 — 2026-12-28
+
+**DeepSeek Harness 0.4.0-rc.1 兼容补发：扩展 peer 版本范围，用户可见功能与 0.6.3 相同。**
+
+### 兼容
+
+- `peerDependencies["@deepseek-ai/dsh-tools"]` 扩展为 `^0.2.0-rc.1 || ^0.3.0-0 || ^0.4.0-rc.1`，让 DSH 0.4.0-rc.1 的插件版本校验通过。旧范围会在加载时被判不兼容；0.6.3 已发布到 npm、不可覆盖，因此以 0.6.4 补发。没有数据库结构、存储版本或用户数据迁移变化。
+- 在真实 DSH 0.4.0-rc.1 桌面应用中验证：日报面板、日期切换、导出菜单（Excel → 范围选择器 → 导出按钮）和 7 个设置页签均正常。
+
+### 测试
+
+- 全量 `npm test` exit 0、0 FAIL，逐脚本 ok 行合计 **4170**；`test/host.mjs` 的 **156** 项检查 0 FAIL（不打印逐条 ok，不计入 4170）；`test/locale.mjs` 的 **340** 个 key 中英对称。`test/client.mjs` 新增 `export-dir-missing`（400）/ `export-dir-failed` 前端回归断言（中英文案、编辑态保留、不误报成功），client **937 ok**。真实用户库测试前后 MD5 `bcf9a21a64cffe07811cbf4c81cb179a` 不变。
+
 ## 0.6.3 — 2026-12-24
 
 **设置页面向非程序员优化轮：全页签去行话、导出文件夹默认态主视图、导出目录存在性校验。**
 
 ### 新增
 
-- **设置页可用性审计与改造**（`client.js`，依据 `reports/settings-063-audit.md` 27 条问题）：「存储」页签更名「导出」并整体降级——WAL 展示删除、「各表行数」芯片改为「25 篇日报 / 10 条录入」式用户语言、数据库路径降为只读脚注并加「请不要手动修改」提示；导出文件夹改「默认态主视图」：默认时只显示「导出到：下载文件夹（系统默认）」+「打开文件夹」+「自定义路径…」链接，输入框隐藏，自定义态才露出路径编辑与「改回下载文件夹」；推送页 webhook 术语改「群机器人网址」并说明去哪获取；Git 目录页去 git 行话、探测徽章「正常 · 近 7 天 N 次提交」、后端 probe.reason 英文串前端映射（`repoReason` 查表）；腾讯会议页去 tmeet 裸词并补安装指引。
+- **设置页可用性审计与改造**（`client.js`，依据 `reports/settings-063-audit.md` 27 条问题）：「存储」页签更名「导出」并整体降级——WAL 展示删除、「各表行数」芯片改为「25 篇日报 / 10 条录入」式用户语言、数据库路径降为只读脚注并加「请不要手动修改」提示；导出文件夹改「默认态主视图」：默认时只显示「导出到：下载文件夹（默认）」+「打开文件夹」+「自定义路径…」链接，输入框隐藏，自定义态才露出路径编辑与「改回下载文件夹」；推送页 webhook 术语改「群机器人网址」并说明去哪获取；Git 目录页去 git 行话、探测徽章「正常 · 近 7 天 N 次提交」、后端 probe.reason 英文串前端映射（`repoReason` 查表）；腾讯会议页去 tmeet 裸词并补安装指引。
 - **导出目录存在性校验**（`index.js`）：`POST export-dir` 非空路径保存前按 `exportDirOf` 同一解析（`~` 展开、相对路径按 home）校验目录存在且为目录，否则 400 `code=export-dir-missing` 且不落库；前端 `describeError` 接该 code（「这个文件夹不存在，请检查路径。」）并有不以 `/` `~` `X:\` 开头的预校验提醒（`exportDirLooksOff`）。
 - **设置页徽章口径统一**：会议/定时/导出三个状态页签 count 为空时不渲染徽章节点；错误码映射扩充 7 条（invalid-export-dir / export-dir-missing / reveal-unavailable / db-not-created / not-logged-in / not-installed / no-url）；推送 URL 超 40 字符截断展示；「在访达中显示」等链接按钮补 ≥32px 点击区；tabcount/gcount/badge/catlock 低对比修复至 AA。
 
@@ -19,7 +32,7 @@
 
 ### 测试
 
-- 全量 `npm test` exit 0、0 FAIL、4154 ok；`test/host.mjs` 新增 export-dir 三态断言（缺失路径/是文件/真实目录，被拒不落库、恢复默认回基线）；`test/locale.mjs` 340 key 中英对称无缺失；真实用户库测试前后 MD5 `297952820c2ef9b2dafb7b73975cd343` 不变。
+- 全量 `npm test` exit 0、0 FAIL、4160 ok；`test/host.mjs` 新增 export-dir 三态断言（缺失路径/是文件/真实目录，被拒不落库、恢复默认回基线）；`test/locale.mjs` 340 key 中英对称无缺失；真实用户库测试前后 MD5 `297952820c2ef9b2dafb7b73975cd343` 不变。
 
 ## 0.6.2 — 2026-12-24
 

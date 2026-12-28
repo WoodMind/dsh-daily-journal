@@ -119,13 +119,13 @@ npm test    # 全部 Node 用例：宿主装配、采集器、手动录入、存
 
 `test/preview/` 是不用进 DSH 的离线预览：`sh test/preview/shoot.sh [输出目录]` 一次出一组截图（默认写到 `test/preview/shots/`），覆盖整页、侧栏、设置页（手动录入 / Git 目录 / 推送地址 / 定时等）、记一条 sheet、空日、失败和暗色；`index.html` 支持 `?mode=page|tab|narrow`、`?theme=dark`、`?none=1`、`?fail=1`、`?pane=定时`（打开「设置」对应页），`measure.html` 输出真实布局量测。用法和开关细节见 [docs/DETAIL.md](docs/DETAIL.md)。会议页签样张由带模拟状态的离线 fixture 另拍，不在默认脚本里：[docs/preview-tmeet.png](docs/preview-tmeet.png)（380px 亮色）、[docs/preview-tmeet-dark.png](docs/preview-tmeet-dark.png)（暗色）与 [docs/preview-tmeet-wide.png](docs/preview-tmeet-wide.png)（560px 整页）；这三张仍是 0.4.0 的会议读取成功态样张，**不含 0.4.2 的内嵌 Browser 登录/取消授权界面、0.4.3 的本地二维码扫码界面、0.4.5 的会议摘要子项，也不展示 0.5.0 的分类、录入编辑或接收分类**；0.4.5 至 0.5.1 没有新增或替换会议页截图。`docs/preview-sidebar.png`、`preview-wide.png`、`preview-dark.png`、`preview-sheet.png` 也是 0.4.x 白卡界面样张，不展示 0.5.0 的分类页、录入编辑、0.5.1 的「编辑日报」弹层，也不展示 0.5.3 的逐条铅笔、只读摘要标记、明细底部「高级编辑（Markdown）」入口或恢复自动生成确认态；它们也不展示 0.5.4 的全年热力窄栏上下两带、月份标签加宽，或「自动生成当天的日报」文案。0.5.2 至 0.5.4 没有新增或替换预览图。备份方案见 [docs/BACKUP.md](docs/BACKUP.md)；会议接入的用户说明见 [docs/TMEET.md](docs/TMEET.md)。
 
-0.5.4 封版时 `npm test` exit 0，**27 个子测试脚本全部 exit 0**，整套逐条 **3927 条 ok、0 FAIL**（日志 4238 行）。新增或更新的热力与定时回归：`heat-054 111/111`（另含内嵌浏览器检查 141 条）、`schedule-054 38/38`、`heat-052 21/21`；`client 801` 条加其内 `layout 780` 条 = 1581 条，`inline-edit-053 57/57`、`report-edit 265/265`、`routing-050 219/219`、`ui-050 40/40`、`tmeet-login 382/382`、`tmeet-logout 130/130`、`tmeet-qr 82/82`、`tmeet-summary 82/82`。`host` 与 `locale` 只输出无编号的集成结果/一致性检查、exit 0，不计入 3927。
+0.6.4 封版时整套 `npm test` exit 0、0 FAIL，逐脚本 ok 行合计 **4170 条 ok、0 FAIL**；`test/host.mjs` 的 156 项检查 0 FAIL（不打印逐条 ok，不计入 4170），`test/locale.mjs` 的 340 个 key 中英对称；真实用户库测试前后 MD5 `bcf9a21a64cffe07811cbf4c81cb179a` 不变。
 
 设计上的取舍写在 [docs/DETAIL.md](docs/DETAIL.md)。
 
 ## 版本
 
-当前版本 **0.6.1**（2026-12-24，修复 0.6.0 真机走查的两个问题：明细展开时「＋ 记一条」不再重复出现——新报告的入口只在常驻折叠头，旧报告仍保留页签栏入口；左栏「关键进展 / 完成」不再逐条列出提交，改为一句「完成 N 次提交」汇总，逐条提交明细只出现在右栏明细区，左右两栏不再内容重叠）。0.6.0 的四段结构、sqlite 落库、表格导出与热力跨年保持不变）。每个封版版本的变更见 [CHANGELOG.md](CHANGELOG.md)；版本号与 `package.json` 一致。
+当前版本 **0.6.4**（2026-12-28，DeepSeek Harness 0.4.0-rc.1 兼容补发：`@deepseek-ai/dsh-tools` 的 peer 范围加入 `^0.4.0-rc.1`，使 DSH 0.4.0-rc.1 的插件版本校验通过；因 0.6.3 已发布到 npm 不可覆盖，改以 0.6.4 发布，用户可见功能与 0.6.3 相同）。0.6.0 的四段结构、SQLite 落库、表格导出与热力跨年保持不变。每个封版版本的变更见 [CHANGELOG.md](CHANGELOG.md)；版本号与 `package.json` 一致。
 
 ## 第三方许可
 

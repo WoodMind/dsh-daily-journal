@@ -252,6 +252,7 @@ const server = {
   },
   storageFails: false,
   exportDirFails: false,
+  exportDirMissing: false,
   revealFails: false,
 }
 
@@ -441,6 +442,9 @@ const sandbox = {
         return reply(200, { ok: true, report: reportFor(row) })
       }
       if (path === 'export-dir') {
+        // 0.6.x: the host refuses a folder that does not exist with 400
+        // { ok: false, code: 'export-dir-missing', error: 'export dir folder does not exist' }.
+        if (server.exportDirMissing) return reply(400, { ok: false, code: 'export-dir-missing', error: 'export dir folder does not exist' })
         if (server.exportDirFails) return reply(500, { ok: false, code: 'export-dir-failed', error: 'export dir boom' })
         const dir = String(payload?.dir ?? '').trim()
         const saved = dir.length === 0 ? '/Users/liyu/Downloads' : (dir.startsWith('~') ? '/Users/liyu' + dir.slice(1) : dir)
@@ -640,6 +644,7 @@ function baseline(overrides = {}) {
   }
   server.storageFails = false
   server.exportDirFails = false
+  server.exportDirMissing = false
   server.revealFails = false
   reveals.length = 0
   server.failWith = ''
@@ -4486,8 +4491,29 @@ console.log('panel: the export folder can be changed, reset to default and valid
   await sleep(40); rows = await rerender()
   const exportAlert = rows.find((n) => n.props?.role === 'alert')
   check('a failed save shows the server error line', exportAlert !== undefined && textOf(exportAlert).includes('export dir boom'), textOf(exportAlert ?? {}))
+  check('a failed save keeps the host message verbatim instead of replacing it', exportAlert !== undefined && textOf(exportAlert) === 'export dir boom', textOf(exportAlert ?? {}))
   check('a failed save leaves the editor open with the typed value', input() !== undefined && input()?.props?.value === '/tmp/not-allowed')
+  check('a failed save does not claim the folder was saved', !hasText(rows, '导出文件夹已保存。') && !hasText(rows, '已恢复默认的下载文件夹。') && rowsByClass(rows, 'dsh-dr-storagenotice').length === 0)
   server.exportDirFails = false
+
+  // A folder the host says does not exist: 400 { code: 'export-dir-missing' }.
+  // The pane shows its own sentence (never the raw host prose or code), keeps
+  // the editor open with the typed value, and does not claim success.
+  server.exportDirMissing = true
+  const missingDir = '/Users/liyu/Documents/不存在的文件夹'
+  rows = await typeInto(input(), missingDir)
+  saveButton()?.props?.onClick?.()
+  await sleep(40); rows = await rerender()
+  const missingAlert = rows.find((n) => n.props?.role === 'alert')
+  const missingPost = posts.filter((p) => p.path === 'export-dir').pop()
+  check('a missing export folder posts the typed dir', JSON.stringify(missingPost?.body) === JSON.stringify({ dir: missingDir }), JSON.stringify(missingPost?.body ?? null))
+  check('a missing export folder shows the friendly sentence, not the raw host text', missingAlert !== undefined && textOf(missingAlert) === '这个文件夹不存在，请检查路径。' && !hasText(rows, 'export dir folder does not exist') && !hasText(rows, 'export-dir-missing'), textOf(missingAlert ?? {}))
+  check('a missing export folder keeps the editor open with the typed value', input() !== undefined && input()?.props?.value === missingDir)
+  check('a missing export folder does not claim the folder was saved', !hasText(rows, '导出文件夹已保存。') && !hasText(rows, '已恢复默认的下载文件夹。') && rowsByClass(rows, 'dsh-dr-storagenotice').length === 0)
+  // Cancelling brings back the previous effective folder, untouched by the refusal.
+  rows = await clickButton(paneButtons(rows).find((b) => textOf(b) === '取消'))
+  check('cancelling after a missing-folder refusal keeps the previous effective folder', input() === undefined && hasText(rows, '导出到：') && hasText(rows, 'not-a-path') && !hasText(rows, '不存在的文件夹'), textsOf(rows).filter((x) => x.includes('导出到') || x.includes('not-a-path') || x.includes('不存在')).join(' | ').slice(0, 160))
+  server.exportDirMissing = false
 }
 
 console.log('panel: the export pane speaks English and needs no new read before opening')
@@ -4500,9 +4526,23 @@ console.log('panel: the export pane speaks English and needs no new read before 
   check('the Export tab exists in English', tabOf(rows, 'Export') !== undefined)
   tabOf(rows, 'Export')?.props?.onClick?.()
   await sleep(20); rows = await rerender()
-  ctx.locale.active = 'zh'
   check('the English pane shows its title and saved-content block', hasText(rows, 'Where reports live and where exports go') && hasText(rows, 'Saved content (read-only)'))
   check('the English pane labels its export folder and actions', hasText(rows, 'Export folder') && findButton(rows, 'Copy path') !== undefined && findButton(rows, 'Refresh') !== undefined)
+  // The missing-folder refusal is translated too: English sentence, editor
+  // kept open with the typed value, and no success notice.
+  const enInput = () => inputsOf(rows).find((n) => String(n.props?.id ?? '').includes('-export-dir'))
+  const enPaneButtons = (list) => [...rowsByClass(list, 'dsh-dr-storageactions'), ...rowsByClass(list, 'dsh-dr-storagefield')].flatMap((group) => buttonsOf(flatten(group)))
+  server.exportDirMissing = true
+  rows = await clickButton(enPaneButtons(rows).find((b) => textOf(b) === 'Custom path…'))
+  rows = await typeInto(enInput(), '/Users/liyu/Documents/missing')
+  enPaneButtons(rows).find((b) => textOf(b) === 'Save folder')?.props?.onClick?.()
+  await sleep(40); rows = await rerender()
+  const enMissingAlert = rows.find((n) => n.props?.role === 'alert')
+  check('a missing export folder shows the English sentence', enMissingAlert !== undefined && textOf(enMissingAlert) === 'This folder does not exist. Please check the path.', textOf(enMissingAlert ?? {}))
+  check('a missing export folder keeps the English editor open with the typed value', enInput() !== undefined && enInput()?.props?.value === '/Users/liyu/Documents/missing')
+  check('a missing export folder is not reported as saved in English', !hasText(rows, 'Export folder saved.') && !hasText(rows, 'Restored the default Downloads folder.') && rowsByClass(rows, 'dsh-dr-storagenotice').length === 0)
+  server.exportDirMissing = false
+  ctx.locale.active = 'zh'
 }
 
 console.log('')

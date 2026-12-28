@@ -1,6 +1,6 @@
 {
   "name": "dsh-daily-journal",
-  "version": "0.6.3",
+  "version": "0.6.4",
   "description": "Daily report for DeepSeek Harness: collects the day's sessions, file changes, git commits and todos into a readable report, with a right-sidebar tab, exports and webhook push.",
   "type": "module",
   "main": "index.js",
@@ -44,7 +44,7 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.1",
-    "@deepseek-ai/dsh-tools": "^0.2.0-rc.1 || ^0.3.0-0",
+    "@deepseek-ai/dsh-tools": "^0.2.0-rc.1 || ^0.3.0-0 || ^0.4.0-rc.1",
     "@deepseek-ai/schemastery": ">=3.18.4 <4",
     "react": "^18.2.0"
   },
