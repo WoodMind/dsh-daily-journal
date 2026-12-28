@@ -12,6 +12,7 @@ import { tmpdir, homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { inflateRawSync } from 'node:zlib'
+import { simulatePlatform } from './support/platform.mjs'
 
 const PLUGIN_SRC = fileURLToPath(new URL('..', import.meta.url))
 const PROFILE = join(homedir(), '.dsh/profiles/desktop/node_modules')
@@ -665,6 +666,12 @@ const calendarSubprocess = {
   },
 }
 subprocessCapability = calendarSubprocess
+// From here until the reset below the script drives the Apple Calendar
+// adapter through its osascript stub. That adapter is macOS-only on a real
+// host (lib/calendar.js refuses elsewhere), so the scenario declares the host
+// it stands in for; the reveal checks further down run under the real
+// platform again and expect xdg-open / open accordingly.
+const restoreCalendarHost = simulatePlatform('darwin')
 // The original calendar assertions above ran before this fake was installed;
 // with no subprocess the event write failed but the route still returned 200.
 const { readFileSync: readIcsFile } = await import('node:fs')
@@ -1340,6 +1347,7 @@ hostCheck(
   icsManualWorkText.slice(icsManualWorkText.indexOf('DESCRIPTION'), 240),
 )
 await post('categories', { op: 'calendar-scope', categories: [] })
+restoreCalendarHost()
 
 // Reset: render again from the current snapshot, live entries and categories.
 const resetReply = await post('report-edit', { date: day, reset: true })

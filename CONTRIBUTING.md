@@ -48,7 +48,7 @@ npm install --no-package-lock --no-audit --no-fund
 ## 测试
 
 ```bash
-npm test        # 全量：按 package.json scripts.test 的 29 个脚本依次执行
+npm test        # 全量：按 package.json scripts.test 的 30 个脚本依次执行
 npm run test:ci # CI 安全入口：同一份清单，按平台跳过 macOS 专属脚本
 npm run check:release  # 发布元数据一致性（见 RELEASING.md）
 ```
@@ -63,7 +63,7 @@ npm run check:release  # 发布元数据一致性（见 RELEASING.md）
 | `test/client.mjs` → `test/layout.mjs`、`test/heat-054.mjs` → `test/heat-054-browser.mjs` | 无头 Chrome。按 `CHROME_PATH` 或系统常见路径查找 | 打印 `layout: headless Chrome not found; set CHROME_PATH ...` / `skip ... no Chrome` 后以 0 退出。CI 设置 `CHROME_PATH=/nonexistent/chrome-for-ci` 让流水线结果确定，本地不设该变量即可跑像素回归。 |
 | `test/tmeet-qr.mjs` | **仅 macOS**：`/Applications/Google Chrome.app`、`/usr/bin/swift`（Apple Vision） | 没有跳过逻辑，在 Linux/Windows 会失败。`npm run test:ci` 在非 macOS 上跳过它并在汇总中注明；在 macOS 上照常运行。 |
 | `test/tmeet.mjs`、`tmeet-login.mjs`、`tmeet-logout.mjs`、`tmeet-summary.mjs` | 自带 `tmeet` 桩可执行文件 | 不调用真实 `tmeet`，不需要登录、网络或腾讯会议账号，各平台都跑。 |
-| `test/calendar.mjs`、`routing-050.mjs`、`host.mjs`、`report-edit.mjs`、`schedule-054.mjs`、`export-061.mjs` 等 | 假 `osascript` / `git` / `open` 桩 | 不调用系统日历、真实 git 远端或浏览器，不需要 macOS，也不访问网络。 |
+| `test/calendar.mjs`、`routing-050.mjs`、`host.mjs`、`report-edit.mjs`、`schedule-054.mjs`、`export-061.mjs` 等 | 假 `osascript` / `git` / `open` 桩；日历场景用 `test/support/platform.mjs` 显式模拟 macOS | 不调用系统日历、真实 git 远端或浏览器，不需要 macOS，也不访问网络。日历适配器在非 macOS 上拒绝写入的契约另有断言覆盖。 |
 | 其余脚本 | 仅 Node 内置模块 | 任何平台可跑。 |
 
 `npm test` 在 Linux/Windows 上会因 `tmeet-qr.mjs` 失败，这不是回归；这些平台请用 `npm run test:ci`。在 macOS 上两者等价。
@@ -90,6 +90,7 @@ rm -rf "$CI_HOME"
 2. 把它加入 `package.json` 的 `scripts.test` 链（形如 `node test/xxx.mjs`，用 `&&` 连接）。`test:ci` 自动跟随，不需要改 runner。
 3. 只有整个脚本都无法在某平台运行时，才在 `tools/run-ci-tests.mjs` 的 `PLATFORM_SKIPS` 里登记脚本、允许的平台与原因；不要用跳过掩盖普通断言失败。
 4. 修 bug 先写能复现问题的断言；用户可见的文案改动要同步 `locale/` 的中英文（`test/locale.mjs` 会检查键一致）。
+5. 需要验证 macOS-only 适配器（如 `lib/calendar.js` 的 AppleScript 参数）时，用 `test/support/platform.mjs` 的 `simulatePlatform('darwin')` **只包住替换了外部进程桩的场景**，并在结束时恢复；同时保留一条非 macOS 下拒绝调用的断言，避免把平台守卫本身从测试里抹掉。
 
 ## 提交与分支约定
 

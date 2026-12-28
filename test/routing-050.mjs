@@ -9,6 +9,7 @@ import { mkdtempSync, cpSync, mkdirSync, symlinkSync, writeFileSync, readFileSyn
 import { tmpdir, homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { simulatePlatform } from './support/platform.mjs'
 
 const PLUGIN_SRC = fileURLToPath(new URL('..', import.meta.url))
 const PROFILE = join(homedir(), '.dsh/profiles/desktop/node_modules')
@@ -562,6 +563,10 @@ check('calendar: setting work-only scope succeeds', readJsonOk(scopedCalendar) &
   `${scopedCalendar.status} ${scopedCalendar.text}`)
 const icsDir = join(SCRATCH, '050-ics')
 mkdirSync(icsDir, { recursive: true })
+// The calendar scenarios below drive the macOS adapter through its osascript
+// stub; lib/calendar.js is platform-gated, so this section stands in for a
+// macOS host. The push checks after it run under the real platform again.
+const restoreCalendarHost = simulatePlatform('darwin')
 subprocessCalls.length = 0
 const icsRes = await api('POST', 'ics', { date: DAY, dir: icsDir })
 check('calendar: sync/export succeeds', icsRes.status === 200 && icsRes.json?.calendar?.ok === true && typeof icsRes.json?.file === 'string',
@@ -617,6 +622,7 @@ const descriptionAfterEdit = String(subprocessCalls.filter((argv) => Array.isArr
 includesText('calendar: all-scope ICS reflects a post-build entry edit', icsAfterEditText, postBuildEditText)
 includesText('calendar: all-scope description reflects a post-build entry edit', descriptionAfterEdit, postBuildEditText)
 excludesText('calendar: all-scope description no longer carries the old entry text', descriptionAfterEdit, privateResearchEntry)
+restoreCalendarHost()
 
 // The scoped push payload is generated from the live markdown too: editing a
 // work entry after build must replace the old line in a work-only target, and

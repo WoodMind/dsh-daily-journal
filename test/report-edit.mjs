@@ -9,6 +9,7 @@ import { mkdtempSync, cpSync, mkdirSync, symlinkSync, writeFileSync, readFileSyn
 import { tmpdir, homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { simulatePlatform } from './support/platform.mjs'
 
 const PLUGIN_SRC = fileURLToPath(new URL('..', import.meta.url))
 const PROFILE = join(homedir(), '.dsh/profiles/desktop/node_modules')
@@ -463,6 +464,9 @@ async function exportIcs() {
   const calls = calendarCalls()
   return { result, icsText, calls, description: String(calls.at(-1)?.[5] ?? '') }
 }
+// The ICS + Calendar section drives the macOS adapter through its osascript
+// stub; the gate in lib/calendar.js must let that scenario through on CI.
+const restoreCalendarHost = simulatePlatform('darwin')
 const full = await exportIcs()
 check('calendar(all): sync returns an ICS file and successful Calendar write', full.result.status === 200 && full.result.json?.calendar?.ok === true && typeof full.result.json?.file === 'string', `${full.result.status} ${full.result.text.slice(0, 300)}`)
 check('calendar(all): exactly one Calendar write was attempted', full.calls.length === 1, `attempts=${full.calls.length}`)
@@ -490,6 +494,7 @@ for (const needle of [PRE, TITLE, SUMMARY, STUDY, RESEARCH, OTHER, '999', '自�
   excludesText(`calendar(work): description excludes leaked content ${needle}`, scoped.description, needle)
 }
 includesText('calendar(work): scoped title uses the work-only session count', scoped.icsText, '1 个会话')
+restoreCalendarHost()
 
 const clearScope = await api('POST', 'categories', { op: 'calendar-scope', categories: [] })
 check('calendar: empty scope restores all categories', readOk(clearScope) && (clearScope.json?.calendarCategories ?? ['bad']).length === 0, clearScope.text.slice(0, 200))

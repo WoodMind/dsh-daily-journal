@@ -7,6 +7,7 @@
  * created-vs-updated reading of its output, and the error surfaces.
  */
 import { writeCalendarEvent } from '../lib/calendar.js'
+import { simulatePlatform } from './support/platform.mjs'
 
 let failures = 0
 const check = (label, actual, expected) => {
@@ -39,6 +40,12 @@ function fakeSubprocess(behaviour) {
 }
 
 const report = { date: '2026-12-01', stats: { sessions: 5 }, entries: { done: [], doing: [], note: [] } }
+
+// This script pins the macOS adapter: the osascript argv contract, the
+// created-vs-updated reading and the error surfaces. Its subprocess is a
+// stub, so the one host trait the scenarios need is the platform gate letting
+// them through; state that explicitly instead of relying on macOS developers.
+const restoreMacHost = simulatePlatform('darwin')
 
 // ---------------------------------------------------------------- happy path ---
 const created = fakeSubprocess(() => ({ stdout: 'created\n' }))
@@ -81,6 +88,20 @@ check(
   true,
 )
 check('stale two-day events are replaced, not patched in place', script.includes('delete found'), true)
+
+// ------------------------------------------------------------- platform gate ---
+// The other half of the contract: on a non-macOS host the adapter refuses
+// before touching the subprocess. CI's real runner is Linux, so pin that here
+// too instead of only exercising the simulated macOS host above.
+restoreMacHost()
+const restoreLinuxHost = simulatePlatform('linux')
+const refused = fakeSubprocess(() => ({ stdout: 'created\n' }))
+check('a non-macOS host refuses with a clear message', await writeCalendarEvent(refused, report, {}), {
+  ok: false,
+  error: 'calendar is only available on macOS',
+})
+check('the refusal never spawns osascript', refused.calls.length, 0)
+restoreLinuxHost()
 
 console.log(failures === 0 ? '\ncalendar: all checks passed' : `\ncalendar: ${failures} FAILED`)
 process.exitCode = failures === 0 ? 0 : 1

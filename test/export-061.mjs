@@ -20,6 +20,7 @@ import { tmpdir, homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { inflateRawSync } from 'node:zlib'
+import { simulatePlatform } from './support/platform.mjs'
 
 const PLUGIN_SRC = fileURLToPath(new URL('..', import.meta.url))
 const PROFILE = join(homedir(), '.dsh/profiles/desktop/node_modules')
@@ -490,7 +491,12 @@ check('manual: reset clears manualMarkdown', readJsonOk(resetRes), resetRes.text
 // ICS contract
 // ---------------------------------------------------------------------------
 console.log('export-061: ics')
+// The route writes the ICS and then asks the macOS Calendar adapter to add
+// the event; the subprocess above is the osascript stub, so this call stands
+// in for a macOS host and the rest of the script keeps the real platform.
+const restoreCalendarHost = simulatePlatform('darwin')
 const icsRes = await api('POST', 'ics', { date: DAY1, dir: OUT })
+restoreCalendarHost()
 check('ics: sync succeeds', icsRes.status === 200 && icsRes.json?.ok === true, icsRes.text.slice(0, 200))
 const icsFile = icsRes.json?.file
 check('ics: filename is 日报-<date>.ics', icsFile?.endsWith(`日报-${DAY1}.ics`), icsFile)

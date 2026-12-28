@@ -13,6 +13,7 @@
 - `reports/` 内部验证截图与日志不再纳入版本控制（`.gitignore` 忽略，本地文件保留）。
 - 修正 `daily_report` 工具的 `date` 参数说明：`export-ics` 与 `build` 一样默认昨天，其余 action 默认今天（与实现和 README 对齐）。
 - `check:release` 解析 CHANGELOG 时跳过 Markdown 围栏代码块内的 `##` 行，避免发布说明被截断；新增 `test/release-check.mjs` 回归用例并接入 `npm test`。
+- 修复 Linux 上 `test/calendar.mjs`、`test/host.mjs`、`test/routing-050.mjs`、`test/report-edit.mjs`、`test/export-061.mjs` 因未模拟 macOS 平台而失败的问题：用测试专用 `test/support/platform.mjs` 只包住日历桩场景，并新增非 macOS 拒绝写入的断言；`lib/calendar.js` 的 macOS-only 行为未变。CI/Release 工作流升级到 `actions/checkout@v7` 与 `actions/setup-node@v7`，消除 Node.js 20 action 运行时弃用警告。
 
 ## 0.6.4 — 2026-12-28
 
