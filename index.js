@@ -1611,6 +1611,8 @@ export async function apply(ctx, config) {
                       ok: { type: 'boolean' },
                       action: { type: 'string' },
                       error: { type: 'string' },
+                      mode: { type: 'string' },
+                      opened: { type: 'boolean' },
                     },
                   },
                   reports: {

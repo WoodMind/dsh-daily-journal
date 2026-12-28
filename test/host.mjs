@@ -1609,3 +1609,33 @@ hostCheck('reveal db on a missing database is 404 db-not-created', revealMissing
 await postJson('export-dir', { dir: '' })
 hostCheck('the export preference is back to the default at the end', (await configNow()).exportDirIsDefault === true)
 console.log('0.6.x storage integration finished')
+
+// export-ics on non-macOS: there is no Apple Calendar write, the `.ics` file
+// is the result and the default opener is only asked to open it. The tool
+// therefore returns `{ ok: true, mode: 'ics', opened }` inside `calendar`.
+// macOS never enters that branch, so declare the host to stand in for Linux
+// and run the tool through the same output-schema check as every other call.
+// A schema that forgets `mode`/`opened` must fail here on every host, not only
+// on the Linux CI runners.
+const restoreLinuxHost = simulatePlatform('linux')
+let icsLinuxOut
+try {
+  icsLinuxOut = await runTool({ action: 'export-ics', date: day, dir: OUT })
+} finally {
+  restoreLinuxHost()
+}
+hostCheck(
+  'export-ics on a non-darwin host returns the declared ics handoff fields',
+  icsLinuxOut?.ok === true &&
+    icsLinuxOut?.file === join(OUT, `日报-${day}.ics`) &&
+    icsLinuxOut?.calendar?.ok === true &&
+    icsLinuxOut?.calendar?.mode === 'ics' &&
+    typeof icsLinuxOut?.calendar?.opened === 'boolean',
+  JSON.stringify(icsLinuxOut?.calendar),
+)
+const icsLinuxSchemaErrors = checkValue(tool.output.schema, icsLinuxOut)
+hostCheck(
+  'export-ics on a non-darwin host satisfies the tool output schema',
+  icsLinuxSchemaErrors.length === 0,
+  icsLinuxSchemaErrors.join('; '),
+)
