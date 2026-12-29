@@ -49,6 +49,7 @@ import { descriptionOf, renderIcs, summaryOf } from './lib/ics.js'
 import { manualSections, scopedManualMarkdown } from './lib/manual.js'
 import { writeCalendarEvent } from './lib/calendar.js'
 import { catchUpDate, deliverDailyReport, startDailyRunner } from './lib/scheduler.js'
+import { cleanupLegacySchedules } from './lib/schedule-compat.js'
 import { dayWindow, localClock, localDateKey, shiftDate, windowOf } from './lib/dates.js'
 import {
   CategoryError,
@@ -1966,20 +1967,12 @@ export async function apply(ctx, config) {
   ctx.inject(['schedule'], (scheduleCtx) => {
     scheduleCtx.effect(() => {
       let disposed = false
-      const clean = async () => {
-        try {
-          const page = await scheduleCtx.schedule.list({ limit: 200 })
-          for (const task of page?.items ?? []) {
-            if (disposed) return
-            if (task.title !== LEGACY_SCHEDULE_TITLE) continue
-            await scheduleCtx.schedule.edit({ id: task.id, action: 'delete' })
-            logger.info?.(`daily-report: removed the legacy agent-delivered task "${task.title}"`)
-          }
-        } catch (error) {
-          logger.warn(`daily-report: could not clean up the legacy schedule: ${error instanceof Error ? error.message : String(error)}`)
-        }
-      }
-      void clean()
+      void cleanupLegacySchedules(scheduleCtx.schedule, LEGACY_SCHEDULE_TITLE, {
+        shouldStop: () => disposed,
+        onRemoved: (task) => logger.info?.(`daily-report: removed the legacy agent-delivered task "${task.title}"`),
+        onError: (error) =>
+          logger.warn(`daily-report: could not clean up the legacy schedule: ${error instanceof Error ? error.message : String(error)}`),
+      })
       return () => {
         disposed = true
       }
