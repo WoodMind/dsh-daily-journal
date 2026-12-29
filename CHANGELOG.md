@@ -2,6 +2,21 @@
 
 版本号与 `package.json` 的 `version` 保持一致，封版时打 `v<version>` 标签。
 
+## 0.7.3 — 2026-12-29
+
+**旧版 DSH 兼容性补强：修复 0.2.x 启动清理旧定时任务时静默失效的问题，并记录五个旧版本在隔离环境中的真实运行验证。**
+
+### 修复
+
+- 将旧定时任务清理抽到 `lib/schedule-compat.js`：兼容 0.2.x `catalog()` 返回数组并以 `delete({ sessionId, id })` 删除、0.3+/0.4 以 `edit({ id, action: 'delete' })` 删除，以及没有 `catalog()` 时 `list()` 返回数组或 `{ items }` 两种形状。单个任务删除失败只上报错误，不阻断启动，也不影响其余任务与旧版适配。
+- 无数据库结构、配置项或已有数据变化；0.7.0 的数据目录迁移与 Windows 日历导出修复保持不变。
+
+### 测试与文档
+
+- 新增 `test/schedule-compat.mjs`，覆盖 0.2.x 的 `catalog() + delete()`、0.3+/0.4 的 `catalog() + edit()`、`list()` 两种返回形状、单项删除失败隔离、无方法时的安全空操作与 `catalog()` 失败上报（9 项契约检查）。
+- `README.md` 更新为五个版本的隔离环境实测记录：0.2.0-rc.1、0.2.2-rc.5、0.2.3-alpha.4、0.3.0-rc.1、0.4.0-rc.1 的插件加载、存储/分类 API、数据目录迁移、手动条目写入及 Chrome 中的侧栏日报入口和设置页数据目录显示；并明确列出尚未逐项验证的真实模型生成、日历/推送与 0.2.x webServer 默认鉴权行为。
+- 本机 `npm run test:ci` 采用 CI 语义（不启动无头 Chrome）时 **32/33 个脚本通过**；唯一失败是本机 macOS 沙箱中 Chrome crashpad 无权写入用户 Library 的 `test/tmeet-qr.mjs`（78/79，功能断言均通过），与本次改动无关。完整 Chrome 布局/热力图回归由可启动 Chrome 的环境或 GitHub Actions 运行。
+
 ## 0.7.2 — 2026-12-28
 
 **数据目录迁移修复：解决 Windows 从 C 盘迁移到其他盘（如 `D:\test`）时因临时 SQLite sidecar 文件锁、目标残留旧日志、历史推送记录与错误信息缺失导致的失败和误判。**
